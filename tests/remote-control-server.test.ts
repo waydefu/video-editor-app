@@ -122,26 +122,34 @@ describe("RemoteControlServer", () => {
     const direct = await fetch(new URL("/api/command/cancel", auth.origin), {
       method: "POST",
       headers,
-      body: JSON.stringify({ confirmation: "CANCEL" }),
+      body: JSON.stringify({ confirmation: "CANCEL", expectedJobGeneration: state.currentJobGeneration() }),
     });
     expect(direct.status).toBe(409);
     const intentResponse = await fetch(new URL("/api/command/cancel-intent", auth.origin), {
       method: "POST",
       headers,
-      body: "{}",
+      body: JSON.stringify({ expectedJobGeneration: state.currentJobGeneration() }),
     });
     const intent = (await intentResponse.json()) as { cancelNonce: string };
     const confirmed = await fetch(new URL("/api/command/cancel", auth.origin), {
       method: "POST",
       headers,
-      body: JSON.stringify({ confirmation: "CANCEL", cancelNonce: intent.cancelNonce }),
+      body: JSON.stringify({
+        confirmation: "CANCEL",
+        cancelNonce: intent.cancelNonce,
+        expectedJobGeneration: state.currentJobGeneration(),
+      }),
     });
     expect(confirmed.status).toBe(202);
     expect(cancel).toHaveBeenCalledOnce();
     const nonceReplay = await fetch(new URL("/api/command/cancel", auth.origin), {
       method: "POST",
       headers,
-      body: JSON.stringify({ confirmation: "CANCEL", cancelNonce: intent.cancelNonce }),
+      body: JSON.stringify({
+        confirmation: "CANCEL",
+        cancelNonce: intent.cancelNonce,
+        expectedJobGeneration: state.currentJobGeneration(),
+      }),
     });
     expect(nonceReplay.status).toBe(409);
     expect(cancel).toHaveBeenCalledOnce();
@@ -166,14 +174,18 @@ describe("RemoteControlServer", () => {
     const intent = await fetch(new URL("/api/command/cancel-intent", auth.origin), {
       method: "POST",
       headers,
-      body: "{}",
+      body: JSON.stringify({ expectedJobGeneration: state.currentJobGeneration() }),
     });
     const { cancelNonce } = (await intent.json()) as { cancelNonce: string };
     state.markStarting(request);
     const response = await fetch(new URL("/api/command/cancel", auth.origin), {
       method: "POST",
       headers,
-      body: JSON.stringify({ confirmation: "CANCEL", cancelNonce }),
+      body: JSON.stringify({
+        confirmation: "CANCEL",
+        cancelNonce,
+        expectedJobGeneration: state.currentJobGeneration(),
+      }),
     });
     expect(response.status).toBe(409);
     expect(cancel).not.toHaveBeenCalled();

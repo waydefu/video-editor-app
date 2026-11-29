@@ -198,6 +198,8 @@ describe("actual FFmpeg audio processing", () => {
 
   it("creates a real stereo-monitoring preview and measured meter cache for virtual 5.1", async () => {
     const fakeStore = {
+      getProjectContext: () => ({ projectId: "project", generation: 0 }),
+      isCurrentProjectContext: () => true,
       getProject: () => ({
         sources: [
           {
@@ -225,6 +227,8 @@ describe("actual FFmpeg audio processing", () => {
 
   it("keeps a real short preview aligned, invalidates by timeline revision, and removes stale cache", async () => {
     const fakeStore = {
+      getProjectContext: () => ({ projectId: "project", generation: 0 }),
+      isCurrentProjectContext: () => true,
       getProject: () => ({
         timelineRevision: 7,
         sources: [{ id: "b".repeat(64), sourcePath: source, fileName: "stereo.mp4", kind: "VIDEO" }],
@@ -261,6 +265,8 @@ describe("actual FFmpeg audio processing", () => {
 
   it("keeps audio previews on their assigned TEMP root when later jobs switch roots", async () => {
     const fakeStore = {
+      getProjectContext: () => ({ projectId: "project", generation: 0 }),
+      isCurrentProjectContext: () => true,
       getProject: () => ({
         timelineRevision: 21,
         sources: [{ id: "c".repeat(64), sourcePath: source, fileName: "stereo.mp4", kind: "VIDEO" }],

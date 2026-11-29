@@ -47,7 +47,7 @@ export function runProcess(
       if (stdoutBytes > maxStdoutBytes) {
         overflowed = true;
         stdout = "";
-        child.kill();
+        child.kill("SIGKILL");
         return;
       }
       stdout += chunk;
@@ -61,7 +61,9 @@ export function runProcess(
       child.stdin.end(options.input, "utf8");
     }
 
-    const onAbort = () => child.kill();
+    // This runner only publishes derived artifacts after successful exit. Force
+    // termination on cancellation/deadline: a stalled media tool may ignore SIGTERM.
+    const onAbort = () => child.kill("SIGKILL");
     signal?.addEventListener("abort", onAbort, { once: true });
 
     child.once("error", (error) => {

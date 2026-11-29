@@ -15,7 +15,7 @@ import type {
 import type { CredentialProtector } from "./ai-settings";
 import { finalizePartialOutput } from "./atomic-output";
 import { SettingsTransaction } from "./settings-transaction";
-import { validateYoutubeTitle } from "../../shared/publish-rules";
+import { validateYoutubeDescription, validateYoutubeTitle } from "../../shared/publish-rules";
 import { fileVersion, sameFileVersion } from "./file-version";
 
 const YOUTUBE_UPLOAD_SCOPE = "https://www.googleapis.com/auth/youtube.upload";
@@ -493,8 +493,7 @@ export class YoutubeUploadService {
   ): Promise<YoutubeUploadResult> {
     assertNotAborted(signal);
     const title = validateYoutubeTitle(request?.title ?? "").value;
-    const description = request?.description?.trim() ?? "";
-    if (description.length > 5_000) throw new Error("YouTube 說明不可超過 5,000 個字元。");
+    const description = validateYoutubeDescription(request?.description?.trim() ?? "");
     if (request.privacyStatus !== "unlisted" && request.privacyStatus !== "private")
       throw new Error("為避免意外公開，本版只允許不公開或私人影片。");
     if (typeof request.madeForKids !== "boolean") throw new Error("請確認這支影片是否為兒童內容。");
@@ -560,6 +559,70 @@ export class YoutubeUploadService {
       if (!uploadUrl?.startsWith("https://www.googleapis.com/"))
         throw new Error("YouTube 未回傳有效的可續傳上傳位置。");
 
+      // A failed PUT may already have reached YouTube. Reconcile the remote
+      // offset before sending any more bytes, including when the final reply
+      // was lost. Keep all retries inside the existing upload session.
+      const requestResumable = async (chunk?: Buffer<ArrayBuffer>): Promise<Response> => {
+        let queryOnly = chunk === undefined;
+        let refreshed = false;
+        let lastError: unknown;
+        for (let attempt = 0; attempt < 5; attempt += 1) {
+          if (queryOnly) assertNotAborted(signal);
+          else await assertStableSource();
+          let response: Response | undefined;
+          try {
+            response = await this.fetcher(uploadUrl, {
+              method: "PUT",
+              headers: {
+                authorization: `Bearer ${accessToken}`,
+                ...(queryOnly ? {} : { "content-type": "video/mp4" }),
+                "content-length": queryOnly ? "0" : String(chunk!.length),
+                "content-range": queryOnly
+                  ? `bytes */${totalBytes}`
+                  : `bytes ${offset}-${offset + chunk!.length - 1}/${totalBytes}`,
+              },
+              body: queryOnly ? undefined : chunk,
+              redirect: "manual",
+              signal: networkSignal(signal, queryOnly ? 60_000 : 4 * 60_000),
+            });
+          } catch (error) {
+            if (signal?.aborted) throw abortError("已取消 YouTube 上傳。");
+            lastError = error;
+          }
+          if (response?.status === 401 && !refreshed && attempt < 4) {
+            await response.body?.cancel().catch(() => undefined);
+            accessToken = await this.refreshAccessToken(
+              runtime.clientId,
+              runtime.clientSecret,
+              runtime.refreshToken!,
+              signal,
+            );
+            refreshed = true;
+            queryOnly = true;
+            continue;
+          }
+          if (response && ![429, 500, 502, 503, 504].includes(response.status)) return response;
+          if (response) {
+            lastError = new Error(`YouTube 暫時錯誤 ${response.status}`);
+            await response.body?.cancel().catch(() => undefined);
+          }
+          // Never retry an uncertain data PUT directly.
+          queryOnly = true;
+          if (attempt < 4) {
+            const retryAfter = Number(response?.headers.get("retry-after"));
+            await this.delay(
+              Number.isFinite(retryAfter) && retryAfter > 0
+                ? Math.min(60_000, retryAfter * 1_000)
+                : Math.min(8_000, 500 * 2 ** attempt),
+              signal,
+            );
+          }
+        }
+        throw new Error(
+          `YouTube 上傳連線失敗：${lastError instanceof Error ? lastError.message : String(lastError)}；請至 YouTube Studio 確認是否已建立影片再重試。`,
+        );
+      };
+
       await assertStableSource();
       while (offset < totalBytes) {
         await assertStableSource();
@@ -572,42 +635,7 @@ export class YoutubeUploadService {
           bytesRead += read.bytesRead;
         }
         await assertStableSource();
-        let response: Response | undefined;
-        let lastError: unknown;
-        for (let attempt = 0; attempt < 5; attempt += 1) {
-          await assertStableSource();
-          try {
-            response = await this.fetcher(uploadUrl, {
-              method: "PUT",
-              headers: {
-                authorization: `Bearer ${accessToken}`,
-                "content-type": "video/mp4",
-                "content-length": String(length),
-                "content-range": `bytes ${offset}-${offset + length - 1}/${totalBytes}`,
-              },
-              body: chunk,
-              redirect: "manual",
-              signal: networkSignal(signal, 4 * 60_000),
-            });
-            if (![500, 502, 503, 504].includes(response.status)) break;
-            lastError = new Error(`YouTube 暫時錯誤 ${response.status}`);
-          } catch (error) {
-            if (signal?.aborted || (error instanceof Error && error.name === "AbortError"))
-              throw abortError("已取消 YouTube 上傳。");
-            lastError = error;
-          }
-          const retryAfter = Number(response?.headers.get("retry-after"));
-          await this.delay(
-            Number.isFinite(retryAfter) && retryAfter > 0
-              ? Math.min(60_000, retryAfter * 1_000)
-              : Math.min(8_000, 500 * 2 ** attempt),
-            signal,
-          );
-        }
-        if (!response)
-          throw new Error(
-            `YouTube 上傳連線失敗：${lastError instanceof Error ? lastError.message : String(lastError)}`,
-          );
+        const response = await requestResumable(chunk);
         if (response.status === 308) {
           // Google omits Range when *no bytes* were accepted. Never assume that
           // an attempted chunk was acknowledged just because the request returned 308.
@@ -648,17 +676,7 @@ export class YoutubeUploadService {
       // video ID. Query the existing session instead of claiming upload failure.
       if (!uploaded && offset === totalBytes) {
         for (let attempt = 0; attempt < 5; attempt += 1) {
-          assertNotAborted(signal);
-          const statusResponse = await this.fetcher(uploadUrl, {
-            method: "PUT",
-            headers: {
-              authorization: `Bearer ${accessToken}`,
-              "content-length": "0",
-              "content-range": `bytes */${totalBytes}`,
-            },
-            redirect: "manual",
-            signal: networkSignal(signal),
-          });
+          const statusResponse = await requestResumable();
           if (statusResponse.ok) {
             uploaded = (await statusResponse.json()) as UploadedVideoResponse;
             onProgress({ phase: "FINALIZING", bytesUploaded: totalBytes, totalBytes, percent: 100 });

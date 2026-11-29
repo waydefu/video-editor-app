@@ -6,7 +6,6 @@ import path from "node:path";
 import type {
   AudioProtectionOptions,
   BgmScopeSelection,
-  BasicMediaInfo,
   ConcatRenderProgress,
   ConcatRenderRequest,
   ConcatRenderResult,
@@ -55,7 +54,7 @@ import { ProjectStore } from "./project-store";
 import { SourceService } from "./source-service";
 import { MediaProbe } from "./media-probe";
 import { finalizePartialOutput } from "./atomic-output";
-import { fileVersion, sameFileVersion } from "./file-version";
+import { fileVersion, sameFileVersion, type FileVersion } from "./file-version";
 import { assertOutputPathNotProtected, protectedProjectPaths } from "./protected-output-path";
 import { imageDurationMs, mainRenderSelections } from "../../shared/editing-rules";
 import { introSegmentsForOutput } from "../../shared/intro-duration";
@@ -125,6 +124,8 @@ export interface ConcatInput {
   /** v0.79-v0.81 recovery evidence; never used for new v3 identity. */
   legacyCheckpointKey?: string;
   sourceStatMatchesManifest?: boolean;
+  /** Local filesystem continuity evidence; deliberately excluded from path-independent keys. */
+  observedSourceVersion?: FileVersion;
   assetId?: string;
   startMs?: number;
   durationMs: number;
@@ -1167,6 +1168,13 @@ function buildInputArguments(
   ];
 }
 
+/** A restored mtime/size alone does not prove a source predates the checkpoint.
+ * ctime and birthtime are conservative evidence of writes/replacement/moves. */
+export function sourceVersionPrecedesCheckpoint(version: FileVersion, createdAt: string): boolean {
+  const checkpointTime = Date.parse(createdAt);
+  return Number.isFinite(checkpointTime) && version.ctimeMs <= checkpointTime && version.birthtimeMs <= checkpointTime;
+}
+
 function checkpointKey(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 24);
 }
@@ -1177,6 +1185,7 @@ function legacyInputCheckpointKey(input: ConcatInput, index: number): string {
     checkpointKey: _newCheckpointKey,
     sourceRenderIdentity: _newSourceIdentity,
     sourceStatMatchesManifest: _sourceEvidence,
+    observedSourceVersion: _sourceVersion,
     legacyCheckpointKey: _legacyKey,
     ...legacyStableInput
   } = input;
@@ -1554,7 +1563,6 @@ export class ConcatRenderService {
       }
     }
     const currentPictureSignature = pictureBaseRenderSignature(project, checkpoint.request);
-    const pictureProvenSame = checkpoint.pictureBaseSignature === currentPictureSignature;
     const validity = await Promise.all(
       checkpoint.segments.map(
         async (segment) => segment.status === "COMPLETED" && (await this.checkpoints.validateSegment(segment)),
@@ -1575,11 +1583,14 @@ export class ConcatRenderService {
               Boolean(observed?.isFile()) &&
               observed!.size === asset.sizeBytes &&
               observed!.mtime.toISOString() === asset.fileModifiedAt &&
+              (!asset.sourceFileVersion || sameFileVersion(asset.sourceFileVersion, fileVersion(observed!))) &&
+              sourceVersionPrecedesCheckpoint(fileVersion(observed!), checkpoint.createdAt) &&
               Date.parse(asset.fileModifiedAt) <= Date.parse(checkpoint.createdAt)
             );
           }),
         )
       ).every(Boolean);
+    const pictureProvenSame = sourceContinuity && checkpoint.pictureBaseSignature === currentPictureSignature;
     const maximumInputs = checkpoint.request.runtimePolicy?.maxVisualInputsPerStage ?? 10;
     const expectedLegacyIds = legacyLevelOneIdsForProject(project, checkpoint.request, maximumInputs);
     const completedLevelOne = checkpoint.segments
@@ -2008,6 +2019,11 @@ export class ConcatRenderService {
     await this.checkpoints.save(checkpoint);
     // Resume from the deepest fully materialized level. Earlier levels may have
     // been dependency-collected after their validated replacements were saved.
+    const sourceContinuity = originalInputs.every(
+      (input) =>
+        !input.observedSourceVersion ||
+        sourceVersionPrecedesCheckpoint(input.observedSourceVersion, checkpoint.createdAt),
+    );
     const expectedByLevel: number[] = [];
     const expectedIdsByLevel: string[][] = [];
     const expectedLegacyIdsByLevel: string[][] = [];
@@ -2059,8 +2075,9 @@ export class ConcatRenderService {
       // this timeline. Match the deterministic per-level render keys before
       // accepting a whole completed level from a legacy checkpoint.
       const expectedIds = expectedIdsByLevel[candidateLevel - 1];
-      const v3KeysMatch = candidates.every((segment, index) => segment.id === expectedIds[index]);
+      const v3KeysMatch = sourceContinuity && candidates.every((segment, index) => segment.id === expectedIds[index]);
       const legacySourceEvidenceValid =
+        sourceContinuity &&
         (checkpoint.checkpointProducer !== "v0.82" || Boolean(checkpoint.recoveryMigration)) &&
         originalInputs.every(
           (input) =>
@@ -2134,7 +2151,7 @@ export class ConcatRenderService {
         });
         let preserveStagePartial = false;
         let segment = checkpoint.segments.find((item) => item.id === segmentId);
-        if (segment?.status === "COMPLETED" && (await this.checkpoints.validateSegment(segment))) {
+        if (sourceContinuity && segment?.status === "COMPLETED" && (await this.checkpoints.validateSegment(segment))) {
           next[groupIndex] = {
             // A v0.80 recovery checkpoint may reference a verified segment in
             // the read-only v0.79 work root. Reuse that exact path; deriving a
@@ -2846,14 +2863,18 @@ export class ConcatRenderService {
     }
     const assets = request.orderedAssetIds.map((assetId) => assetsById.get(assetId)!);
     const sourceStatMatchesManifest = new Map<string, boolean>();
+    const observedSourceVersions = new Map<string, FileVersion>();
     await Promise.all(
       [...assetsById.values()].map(async (asset) => {
         const observed = await stat(asset.sourcePath);
+        const observedVersion = fileVersion(observed);
+        observedSourceVersions.set(asset.id, observedVersion);
         sourceStatMatchesManifest.set(
           asset.id,
           observed.isFile() &&
             observed.size === asset.sizeBytes &&
-            observed.mtime.toISOString() === asset.fileModifiedAt,
+            observed.mtime.toISOString() === asset.fileModifiedAt &&
+            (!asset.sourceFileVersion || sameFileVersion(asset.sourceFileVersion, observedVersion)),
         );
       }),
     );
@@ -2938,6 +2959,7 @@ export class ConcatRenderService {
           audioChannelLayout: asset.mediaInfo?.audioChannelLayout,
         },
         sourceStatMatchesManifest: sourceStatMatchesManifest.get(asset.id) === true,
+        observedSourceVersion: observedSourceVersions.get(asset.id),
         assetId: asset.id,
         startMs,
         durationMs: outMs - startMs,
@@ -3014,6 +3036,7 @@ export class ConcatRenderService {
         assetId: _pathDerivedAssetId,
         legacyCheckpointKey: _legacyCheckpointKey,
         sourceStatMatchesManifest: _sourceStatEvidence,
+        observedSourceVersion: _sourceVersion,
         ...stableInput
       } = input;
       input.checkpointKey = checkpointKey({
@@ -3826,7 +3849,7 @@ export class ConcatRenderService {
       if (cancelled)
         completedDurationMs = (await new MediaProbe().probe(baseMasterPath!)).durationMs ?? completedDurationMs;
       let audioRemuxedWithoutVideoEncode = true;
-      let finalAudioInfo: BasicMediaInfo;
+      let expectedFinalAudioChannels: number | undefined;
       diskMonitor.releaseTempJob("base-master");
       const estimatedAudioStageBytes =
         recoveryDiskEstimate?.finalVideoBytes ??
@@ -3928,11 +3951,7 @@ export class ConcatRenderService {
             },
           },
         );
-        finalAudioInfo = await new MediaProbe().probe(audioPartialPath);
-        if (finalAudioInfo.audioChannels !== preserveNativeAsset.mediaInfo?.audioChannels)
-          throw new Error("保持原始多聲道驗證失敗：輸出聲道數與來源不一致。");
-        if (Math.abs((finalAudioInfo.durationMs ?? 0) - completedDurationMs) > 750)
-          throw new Error("保持原始多聲道後 A/V 時長差異超過安全範圍，未覆蓋成品。");
+        expectedFinalAudioChannels = preserveNativeAsset.mediaInfo?.audioChannels;
       } else {
         const baseInfo = await new MediaProbe().probe(baseMasterPath!);
         const post = buildInsertionAudioPostArguments({
@@ -3999,12 +4018,17 @@ export class ConcatRenderService {
             },
           },
         );
-        finalAudioInfo = await new MediaProbe().probe(audioPartialPath);
-        if (finalAudioInfo.audioChannels !== post.channels)
-          throw new Error(
-            `音訊輸出驗證失敗：預期 ${post.channels} 聲道，實際 ${finalAudioInfo.audioChannels ?? "未知"} 聲道。`,
-          );
+        expectedFinalAudioChannels = post.channels;
       }
+      // Capture the version BEFORE probing; the identity handed to publication
+      // must be the file whose media metadata we actually validated.
+      const finishedPartial = await stat(audioPartialPath);
+      if (!finishedPartial.isFile() || finishedPartial.size <= 0) throw new Error("成品暫存檔案驗證失敗。");
+      const finalAudioInfo = await new MediaProbe().probe(audioPartialPath);
+      if (finalAudioInfo.audioChannels !== expectedFinalAudioChannels)
+        throw new Error(
+          `音訊輸出驗證失敗：預期 ${expectedFinalAudioChannels} 聲道，實際 ${finalAudioInfo.audioChannels ?? "未知"} 聲道。`,
+        );
       if (Math.abs((finalAudioInfo.durationMs ?? 0) - completedDurationMs) > 750)
         throw new Error("音訊後處理 A/V 時長差異超過安全範圍，已停止且不會覆蓋成品。");
       emitProgress({
@@ -4013,16 +4037,25 @@ export class ConcatRenderService {
         outTimeMs: completedDurationMs,
         expectedDurationMs: basePlan.expectedDurationMs,
       });
-      // Re-check file identity at commit time, after FFmpeg, so a source linked or
-      // created during rendering is never replaced even by a confirmed overwrite.
-      await assertOutputPathNotProtected(outputPath, [
-        ...protectedProjectPaths(project),
-        ...protectedProjectPaths(this.store.getProject()),
-      ]);
       let outputFileVersion: ConcatRenderResult["outputFileVersion"];
-      const finishedPartial = await stat(audioPartialPath);
-      if (!finishedPartial.isFile() || finishedPartial.size <= 0) throw new Error("成品暫存檔案驗證失敗。");
       try {
+        // A source replaced/written after preflight cannot be attributed to
+        // the snapshot used for rendering, even if its size and mtime match.
+        const stableSources = await Promise.all(
+          [...assetsById.values()].map(async (asset) => {
+            const observed = await stat(asset.sourcePath).catch(() => undefined);
+            const expected = observedSourceVersions.get(asset.id);
+            return Boolean(observed?.isFile() && expected && sameFileVersion(expected, fileVersion(observed)));
+          }),
+        );
+        if (!stableSources.every(Boolean)) throw new Error("轉檔期間來源素材已變更，請重新整理素材後再試。");
+        // Re-check file identity at commit time, after FFmpeg, so a source linked
+        // or created during rendering is not replaced by a confirmed overwrite.
+        // Refusing this check must preserve the validated partial as well.
+        await assertOutputPathNotProtected(outputPath, [
+          ...protectedProjectPaths(project),
+          ...protectedProjectPaths(this.store.getProject()),
+        ]);
         outputFileVersion =
           (await finalizePartialOutput(audioPartialPath, outputPath, {
             allowOverwrite,
@@ -4033,6 +4066,9 @@ export class ConcatRenderService {
         preserveAudioPartial = true;
         throw error;
       }
+      // The finalizer owns removal after publication. A source path could
+      // already have been repopulated by another process; never unlink it again.
+      preserveAudioPartial = true;
       diskMonitor.releaseTempJob("audio-temp");
       const outputStat = await stat(outputPath);
       if (!outputStat.isFile() || outputStat.size <= 0) throw new Error("輸出檔案驗證失敗。");

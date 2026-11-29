@@ -1,3 +1,4 @@
+import { writeFileSync } from "node:fs";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -84,6 +85,36 @@ describe("safe AI subtitle draft storage", () => {
     expect(await readFile(result.backupPath!, "utf8")).toBe("existing official");
     expect(await readFile(official, "utf8")).toContain("河內街景");
     expect(await readFile(draft, "utf8")).toContain("河內街景");
+  });
+
+  it("never replaces an official subtitle changed while its backup is being committed", async () => {
+    const root = await temporaryRoot();
+    const official = path.join(root, "official.srt");
+    await writeFile(official, "existing official");
+    await writeSubtitleAiDraft(official, validCues);
+    await expect(
+      promoteSubtitleAiDraft(official, "BACKUP", {
+        validateBeforeCommit: () => writeFileSync(official, "new externally edited subtitle"),
+      }),
+    ).rejects.toThrow(/字幕.*變更/);
+    expect(await readFile(official, "utf8")).toBe("new externally edited subtitle");
+    expect(await readFile(subtitleAiDraftPath(official), "utf8")).toContain("河內街景");
+  });
+
+  it("revalidates project context after the asynchronous official-file check", async () => {
+    const root = await temporaryRoot();
+    const official = path.join(root, "official.srt");
+    await writeFile(official, "existing official");
+    await writeSubtitleAiDraft(official, validCues);
+    let validations = 0;
+    await expect(
+      promoteSubtitleAiDraft(official, "BACKUP", {
+        validateBeforeCommit: () => {
+          if (++validations === 2) throw new Error("專案內容已變更");
+        },
+      }),
+    ).rejects.toThrow(/專案內容已變更/);
+    expect(await readFile(official, "utf8")).toBe("existing official");
   });
 
   it("keeps official and draft untouched when promotion is cancelled", async () => {

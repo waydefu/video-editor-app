@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, stat, rename, writeFile } from "node:fs/promises
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { ConcatRenderService } from "../src/main/services/concat-render";
+import { ConcatRenderService, sourceVersionPrecedesCheckpoint } from "../src/main/services/concat-render";
 import { OutputHistoryStore, registerCompletedRender } from "../src/main/services/output-history";
 import { fileVersion } from "../src/main/services/file-version";
 import { MediaProbe } from "../src/main/services/media-probe";
@@ -134,6 +134,66 @@ describe("concat preflight and post-publication safety", () => {
 });
 
 describe("concat output identity handoff", () => {
+  it("rejects source continuity when ctime changed despite identical restored mtime and size", () => {
+    const oldTime = Date.parse("2025-01-01T00:00:00Z");
+    const version = { dev: 1, ino: 2, size: 100, mtimeMs: oldTime, ctimeMs: oldTime, birthtimeMs: oldTime };
+    const checkpointTime = "2025-01-02T00:00:00Z";
+    expect(sourceVersionPrecedesCheckpoint(version, checkpointTime)).toBe(true);
+    expect(sourceVersionPrecedesCheckpoint({ ...version, ctimeMs: oldTime + 2 * 86400000 }, checkpointTime)).toBe(
+      false,
+    );
+  });
+
+  it("refuses publication when a source changes during rendering", async () => {
+    const { dir, store, sources, request } = await setupRender("changed-source");
+    const output = path.join(dir, "existing.mp4");
+    await writeFile(output, "original");
+    let changed = false;
+    const render = new ConcatRenderService(store, sources).render(
+      request,
+      output,
+      undefined,
+      (progress) => {
+        if (progress.phase === "FINALIZING" && progress.percent === 99 && !changed) {
+          changed = true;
+          writeFileSync(store.getProject().sources[0].sourcePath, "replacement");
+        }
+      },
+      { allowOverwrite: true },
+    );
+    await expect(render).rejects.toThrow(/來源素材已變更/);
+    expect(changed).toBe(true);
+    expect(await readFile(output, "utf8")).toBe("original");
+  }, 60_000);
+
+  it("does not publish or overwrite with a partial changed after successful media-probe validation", async () => {
+    const { dir, store, sources, request } = await setupRender("changed-validated-partial");
+    const output = path.join(dir, "existing.mp4");
+    await writeFile(output, "existing render");
+    const original = MediaProbe.prototype.probe;
+    let changedPath: string | undefined;
+    const probe = vi.spyOn(MediaProbe.prototype, "probe").mockImplementation(async function (this: MediaProbe, input) {
+      const result = await original.call(this, input);
+      if (input.endsWith(".final-audio.partial.mp4") && !changedPath) {
+        changedPath = input;
+        await writeFile(input, "invalid replacement");
+      }
+      return result;
+    });
+    try {
+      await expect(
+        new ConcatRenderService(store, sources).render(request, output, undefined, () => undefined, {
+          allowOverwrite: true,
+        }),
+      ).rejects.toThrow(/變更/);
+      expect(changedPath).toBeDefined();
+      expect(await readFile(changedPath!, "utf8")).toBe("invalid replacement");
+      expect(await readFile(output, "utf8")).toBe("existing render");
+    } finally {
+      probe.mockRestore();
+    }
+  }, 60_000);
+
   it("passes the exact committed file identity and does not trust a later same-size replacement in history", async () => {
     const { dir, store, sources, request } = await setupRender("output-identity");
     const output = path.join(dir, "published.mp4");

@@ -79,6 +79,35 @@ describe("publish generation contract", () => {
       ),
     ).toThrow(/候選影格/);
   });
+  it("filters malformed hashtags and rejects descriptions invalid for YouTube", () => {
+    expect(
+      normalizePublishResponse(
+        {
+          ...validResponse(),
+          hashtags: ["#森林 trailing", "#植物#自然", " #旅行 "],
+        },
+        input,
+      ).hashtags,
+    ).toEqual(["#旅行"]);
+    expect(() =>
+      normalizePublishResponse(
+        {
+          ...validResponse(),
+          description: "森".repeat(1667),
+        },
+        input,
+      ),
+    ).toThrow();
+    expect(() =>
+      normalizePublishResponse(
+        {
+          ...validResponse(),
+          description: "森林 <自然>",
+        },
+        input,
+      ),
+    ).toThrow();
+  });
   it("sends Responses store:false, strict schema and low-res image inputs", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "publish-gen-"));
     await writeFile(path.join(root, "frame.jpg"), Buffer.from("fake"));

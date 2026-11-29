@@ -21,6 +21,7 @@ import { AiSettingsStore } from "./ai-settings";
 import { CodexCliStoryProvider, type CodexStoryRequest } from "./codex-cli-provider";
 import {
   OpenAiProvider,
+  transcriptionHasTimestamps,
   type OpenAiConnectionDiagnostic,
   type StoryFrameAnalysis,
   type TranscriptionSegment,
@@ -35,6 +36,7 @@ import { GeminiMaterialAnalysisProvider } from "./gemini-material-analysis";
 export const AI_STORY_ANALYZER_VERSION = "story-match-v3-animal-species";
 export const MATERIAL_SUBTITLE_ANALYZER_VERSION = "material-subtitle-v3-gemini-timeline-sync";
 const MAX_AUDIO_CHUNK_MS = 240_000;
+const MAX_UNTIMED_AUDIO_CHUNK_MS = 8_000;
 const DEFAULT_GENERATED_CUES = 100;
 const MAX_GENERATED_CUES = 300;
 const MAX_VOICE_INPUT_BYTES = 25 * 1024 * 1024;
@@ -307,8 +309,17 @@ export class AiStoryAnalysisService {
           options.includeSpeechTranscription &&
           ready.mediaInfo?.audioCodec
         ) {
-          for (let chunkOffsetMs = 0; chunkOffsetMs < durationMs; chunkOffsetMs += MAX_AUDIO_CHUNK_MS) {
-            const chunkDurationMs = Math.min(MAX_AUDIO_CHUNK_MS, durationMs - chunkOffsetMs);
+          // Untimed JSON transcripts represent the entire audio window; use
+          // short windows so they cannot become a four-minute or fake 1s cue.
+          const maxChunkMs = transcriptionHasTimestamps(account!.transcriptionModel)
+            ? MAX_AUDIO_CHUNK_MS
+            : MAX_UNTIMED_AUDIO_CHUNK_MS;
+          for (
+            let chunkOffsetMs = 0;
+            chunkOffsetMs < durationMs && candidates.length < requestedCueCount;
+            chunkOffsetMs += maxChunkMs
+          ) {
+            const chunkDurationMs = Math.min(maxChunkMs, durationMs - chunkOffsetMs);
             onProgress({
               phase: "EXTRACTING_AUDIO",
               processed: processedClips,
@@ -328,6 +339,7 @@ export class AiStoryAnalysisService {
                 account!,
                 project.aiStoryContext.subtitleLanguage,
                 signal,
+                chunkDurationMs,
               );
               for (const segment of segments) {
                 const candidate = this.speechCandidate(
@@ -794,7 +806,7 @@ export class AiStoryAnalysisService {
     timelineScope: SubtitleTimelineScope,
   ): Candidate | undefined {
     const localStart = Math.max(0, Math.min(chunkDurationMs, segment.startMs));
-    const localEnd = Math.max(localStart + 100, Math.min(chunkDurationMs, segment.endMs));
+    const localEnd = Math.min(chunkDurationMs, Math.max(localStart + 100, segment.endMs));
     if (localEnd <= localStart || !segment.text.trim()) return undefined;
     return {
       origin: "AI_SPEECH",

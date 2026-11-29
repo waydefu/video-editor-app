@@ -585,6 +585,8 @@ export interface SourceAsset {
   sizeBytes: number;
   fileCreatedAt: string;
   fileModifiedAt: string;
+  /** Optional for older projects; detects replaced bytes even when size and mtime are preserved. */
+  sourceFileVersion?: RenderOutputFileVersion;
   addedAt: string;
   addedOrder: number;
   sourcePolicy: SourcePolicy;

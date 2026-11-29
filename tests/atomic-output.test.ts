@@ -9,7 +9,10 @@ const renameControl = vi.hoisted(() => ({
   lockedSource: "",
   afterRename: undefined as undefined | ((to: string) => Promise<void>),
 }));
-const linkControl = vi.hoisted(() => ({ failures: [] as string[] }));
+const linkControl = vi.hoisted(() => ({
+  failures: [] as string[],
+  afterLink: undefined as undefined | ((from: string) => Promise<void>),
+}));
 // Inject a competitor immediately before the exclusive copy is attempted.
 const copyControl = vi.hoisted(() => ({
   beforeCopy: undefined as undefined | (() => void),
@@ -33,7 +36,8 @@ vi.mock("node:fs/promises", async () => {
     link: vi.fn(async (from: string, to: string) => {
       const code = linkControl.failures.shift();
       if (code) throw Object.assign(new Error(`${code}: simulated`), { code });
-      return actual.link(from, to);
+      await actual.link(from, to);
+      await linkControl.afterLink?.(from);
     }),
     copyFile: vi.fn(async (from: string, to: string, mode?: number) => {
       copyControl.beforeCopy?.();
@@ -53,6 +57,7 @@ beforeEach(() => {
   renameControl.lockedSource = "";
   renameControl.afterRename = undefined;
   linkControl.failures = [];
+  linkControl.afterLink = undefined;
   copyControl.beforeCopy = undefined;
   copyControl.failure = undefined;
 });
@@ -215,6 +220,30 @@ describe("finalizePartialOutput with allowOverwrite: false (R2-07 no-clobber com
 });
 
 describe("render publication file identity handoff", () => {
+  it.each([true, false])("rejects a changed partial before publication (overwrite=%s)", async (allowOverwrite) => {
+    const { partial, output } = await setup(allowOverwrite ? "old" : undefined);
+    const expected = fileVersion(await stat(partial));
+    await rm(partial);
+    await writeFile(partial, "unvalidated");
+    await expect(
+      finalizePartialOutput(partial, output, { allowOverwrite, captureVersion: expected }),
+    ).rejects.toThrow();
+    expect(await readFile(partial, "utf8")).toBe("unvalidated");
+    if (allowOverwrite) expect(await readFile(output, "utf8")).toBe("old");
+    else await expect(stat(output)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("preserves the existing output and changed source when cross-volume copy loses the validated version", async () => {
+    const { root, partial, output } = await setup("old");
+    renameControl.failures = ["EXDEV"];
+    const expected = fileVersion(await stat(partial));
+    copyControl.beforeCopy = () => writeFileSync(partial, "unvalidated");
+    await expect(finalizePartialOutput(partial, output, { captureVersion: expected })).rejects.toThrow();
+    expect(await readFile(output, "utf8")).toBe("old");
+    expect(await readFile(partial, "utf8")).toBe("unvalidated");
+    expect((await readdir(root)).sort()).toEqual(["out.json", "out.partial.json"]);
+  });
+
   it.each([true, false])(
     "captures the committed inode and version on same-volume publish (overwrite=%s)",
     async (allowOverwrite) => {
@@ -242,6 +271,19 @@ describe("render publication file identity handoff", () => {
     };
     await expect(finalizePartialOutput(partial, output, { captureVersion: true })).resolves.toBeNull();
     expect(await readFile(output, "utf8")).toBe("bad");
+  });
+
+  it("never removes a replacement source name after hard-link publication", async () => {
+    const { partial, output } = await setup();
+    const expected = fileVersion(await stat(partial));
+    linkControl.afterLink = async (from) => {
+      await rm(from);
+      await writeFile(from, "unrelated replacement");
+    };
+    const result = await finalizePartialOutput(partial, output, { allowOverwrite: false, captureVersion: expected });
+    expect(result).toEqual(fileVersion(await stat(output)));
+    expect(await readFile(output, "utf8")).toBe("new");
+    expect(await readFile(partial, "utf8")).toBe("unrelated replacement");
   });
 
   it("keeps an exclusive-copy publication but reports unavailable identity evidence", async () => {

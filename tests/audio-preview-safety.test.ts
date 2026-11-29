@@ -26,7 +26,10 @@ async function fixture() {
   const source = path.join(root, "source.mp4");
   await writeFile(source, "four");
   const assetId = "a".repeat(64);
+  let generation = 0;
   const fakeStore = {
+    getProjectContext: () => ({ projectId: "project", generation }),
+    isCurrentProjectContext: (context: { generation: number }) => context.generation === generation,
     getProject: () => ({ sources: [{ id: assetId, sourcePath: source, kind: "VIDEO" }], timelineRevision: 1 }),
   } as unknown as ProjectStore;
   const service = new AudioPreviewService(path.join(root, "preview"), fakeStore);
@@ -36,7 +39,15 @@ async function fixture() {
     if (args.at(-1)?.endsWith(".m4a")) await writeFile(args.at(-1)!, "audio");
     return { stdout: "", stderr: "" };
   });
-  return { root, source, service, request: { assetId, options: DEFAULT_AUDIO_PROCESSING_OPTIONS } };
+  return {
+    root,
+    source,
+    service,
+    switchProject: () => {
+      generation++;
+    },
+    request: { assetId, options: DEFAULT_AUDIO_PROCESSING_OPTIONS },
+  };
 }
 it("rejects a non-finite preview range without probing or invoking ffmpeg", async () => {
   const { service, request } = await fixture();
@@ -61,4 +72,16 @@ it("does not publish a preview when the source changes while it is being process
     return { stdout: "", stderr: "" };
   });
   await expect(service.create(request)).rejects.toThrow(/來源.*變更/);
+});
+
+it("does not publish audio from a project reopened with the same source ID during processing", async () => {
+  const { service, request, switchProject } = await fixture();
+  controls.run.mockImplementation(async (_executable: string, args: string[]) => {
+    if (args.at(-1)?.endsWith(".m4a")) {
+      await writeFile(args.at(-1)!, "audio");
+      switchProject();
+    }
+    return { stdout: "", stderr: "" };
+  });
+  await expect(service.create(request)).rejects.toThrow(/專案/);
 });

@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { stat } from "node:fs/promises";
 import type { ExternalMediaTarget, ExternalOpenResult, ExternalPlayerOption } from "../../shared/domain";
 import { PreviewCache } from "./preview-cache";
-import { ProjectStore } from "./project-store";
+import { ProjectStore, StaleProjectContextError } from "./project-store";
 import { SourceService } from "./source-service";
 import { PlayerSettingsStore } from "./player-settings";
 
@@ -44,42 +44,55 @@ export class ExternalPlayerService {
 
   async open(assetId: string, target: ExternalMediaTarget): Promise<ExternalOpenResult> {
     if (target !== "PROXY" && target !== "ORIGINAL") throw new Error("外部播放目標無效。");
+    const context = this.store.getProjectContext();
+    const assertCurrent = () => {
+      if (!this.store.isCurrentProjectContext(context)) throw new StaleProjectContextError();
+    };
     const listedAsset = this.store.getAsset(assetId);
     if (!listedAsset) throw new Error("找不到來源項目。");
     if (listedAsset.kind !== "VIDEO") throw new Error("外部播放器功能目前只開放影片來源。");
 
     let targetPath: string;
     if (target === "PROXY") {
-      await this.previews.ensure(assetId, "VIDEO_PROXY");
-      targetPath = await this.previews.resolveExisting(assetId, "VIDEO_PROXY");
+      targetPath = (await this.previews.ensureWithPath(assetId, "VIDEO_PROXY")).cachePath;
     } else {
-      targetPath = (await this.sources.refreshAsset(assetId)).sourcePath;
+      targetPath = (await this.sources.refreshAsset(assetId, context)).sourcePath;
     }
     await assertFile(targetPath, target === "PROXY" ? "App 預覽 proxy" : "來源檔");
 
-    return this.openResolvedPath(targetPath, listedAsset.extension, target);
+    assertCurrent();
+    return this.openResolvedPath(targetPath, pathExtension(targetPath), target, assertCurrent);
   }
 
   async openFile(targetPath: string): Promise<ExternalOpenResult> {
+    const context = this.store.getProjectContext();
+    const assertCurrent = () => {
+      if (!this.store.isCurrentProjectContext(context)) throw new StaleProjectContextError();
+    };
     await assertFile(targetPath, "完成的預覽影片");
-    return this.openResolvedPath(targetPath, pathExtension(targetPath), "ORIGINAL");
+    assertCurrent();
+    return this.openResolvedPath(targetPath, pathExtension(targetPath), "ORIGINAL", assertCurrent);
   }
 
   private async openResolvedPath(
     targetPath: string,
     extension: string,
     target: ExternalMediaTarget,
+    assertCurrent: () => void,
   ): Promise<ExternalOpenResult> {
     const player = await this.settings.resolve(extension);
+    assertCurrent();
     if (player.id === "SYSTEM_DEFAULT") return this.openWithSystemDefault(targetPath, target, player.label);
     if (!player.available || !player.executablePath) {
       return this.openWithSystemDefault(targetPath, target, player.label, `${player.label} 的執行檔已遺失或未安裝。`);
     }
     try {
       await assertFile(player.executablePath, "播放器執行檔");
+      assertCurrent();
       await this.startExecutable(player.executablePath, launchArguments(player, targetPath));
       return { status: "OPENED", target, playerLabel: player.label };
     } catch (error) {
+      assertCurrent();
       const reason = error instanceof Error ? error.message : String(error);
       return this.openWithSystemDefault(targetPath, target, player.label, `${player.label} 啟動失敗：${reason}`);
     }

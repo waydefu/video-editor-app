@@ -4,6 +4,7 @@ import type { ImportProgress, ImportResult, ProjectManifest, SourceAsset, Source
 import { DEFAULT_IMAGE_DURATION_MS } from "../../shared/domain";
 import { normalizedPathIdentity, previewCacheKey } from "./identity";
 import { MediaProbe } from "./media-probe";
+import { fileVersion, sameFileVersion, type FileVersion } from "./file-version";
 import {
   isStaleProjectContextError,
   StaleProjectContextError,
@@ -132,6 +133,7 @@ export class SourceService {
           continue;
         }
         const modifiedAt = fileStat.mtime.toISOString();
+        const sourceFileVersion = fileVersion(fileStat);
         assets.push({
           id,
           sourcePath: canonicalPath,
@@ -142,6 +144,7 @@ export class SourceService {
           sizeBytes: fileStat.size,
           fileCreatedAt: fileStat.birthtime.toISOString(),
           fileModifiedAt: modifiedAt,
+          sourceFileVersion,
           addedAt: new Date().toISOString(),
           addedOrder: nextOrder,
           sourcePolicy: "READ_ONLY",
@@ -151,6 +154,7 @@ export class SourceService {
             sourcePath: canonicalPath,
             sizeBytes: fileStat.size,
             modifiedAt,
+            sourceFileVersion,
           }),
           metadataState: "PENDING",
           imageDurationMs: kind === "IMAGE" ? DEFAULT_IMAGE_DURATION_MS : undefined,
@@ -201,7 +205,23 @@ export class SourceService {
     if (asset.metadataState === "READY" && hasDisplayMetadata && hasAudioMetadata) return asset;
 
     // The guard pins the exact file version the probe measured; a changed or relinked file drops the result.
-    const guard = { sourcePath: asset.sourcePath, sizeBytes: asset.sizeBytes, fileModifiedAt: asset.fileModifiedAt };
+    const guard = {
+      sourcePath: asset.sourcePath,
+      sizeBytes: asset.sizeBytes,
+      fileModifiedAt: asset.fileModifiedAt,
+      sourceFileVersion: asset.sourceFileVersion,
+    };
+    const beforeProbe = await stat(asset.sourcePath);
+    if (
+      !beforeProbe.isFile() ||
+      beforeProbe.size !== guard.sizeBytes ||
+      beforeProbe.mtime.toISOString() !== guard.fileModifiedAt ||
+      (guard.sourceFileVersion && !sameFileVersion(guard.sourceFileVersion, fileVersion(beforeProbe)))
+    ) {
+      await this.refreshAsset(assetId, ctx);
+      throw new Error("來源檔案在讀取中繼資料時已變更，請重新讀取。");
+    }
+    const version = fileVersion(beforeProbe);
     let patch: SourceTechnicalPatch;
     try {
       const mediaInfo = await this.probe.probe(asset.sourcePath, signal);
@@ -215,11 +235,7 @@ export class SourceService {
     }
     // A probe may outlive a file replacement even when no other job refreshed the manifest.
     const afterProbe = await stat(asset.sourcePath);
-    if (
-      !afterProbe.isFile() ||
-      afterProbe.size !== guard.sizeBytes ||
-      afterProbe.mtime.toISOString() !== guard.fileModifiedAt
-    ) {
+    if (!afterProbe.isFile() || !sameFileVersion(version, fileVersion(afterProbe))) {
       await this.refreshAsset(assetId, ctx);
       throw new Error("來源檔案在讀取中繼資料時已變更，請重新讀取。");
     }
@@ -236,18 +252,24 @@ export class SourceService {
     if (!this.store.isCurrentProjectContext(ctx)) throw new StaleProjectContextError();
     if (!current.isFile()) throw new Error("來源路徑已不是檔案。");
     const modifiedAt = current.mtime.toISOString();
+    const sourceFileVersion = fileVersion(current);
     const expectedPreviewCacheKey = previewCacheKey({
       assetId: asset.id,
       sourcePath: asset.sourcePath,
       sizeBytes: current.size,
       modifiedAt,
+      sourceFileVersion,
     });
-    const sourceChanged = asset.sizeBytes !== current.size || asset.fileModifiedAt !== modifiedAt;
-    if (!sourceChanged && asset.previewCacheKey === expectedPreviewCacheKey) return asset;
+    const sourceChanged =
+      asset.sizeBytes !== current.size ||
+      asset.fileModifiedAt !== modifiedAt ||
+      (asset.sourceFileVersion !== undefined && !sameFileVersion(asset.sourceFileVersion, sourceFileVersion));
+    if (!sourceChanged && asset.sourceFileVersion && asset.previewCacheKey === expectedPreviewCacheKey) return asset;
 
     const patch: SourceTechnicalPatch = {
       sizeBytes: current.size,
       fileModifiedAt: modifiedAt,
+      sourceFileVersion,
       previewCacheKey: expectedPreviewCacheKey,
       ...(sourceChanged
         ? {
@@ -261,7 +283,12 @@ export class SourceService {
     return this.applyTechnicalPatch(
       ctx,
       assetId,
-      { sourcePath: asset.sourcePath, sizeBytes: asset.sizeBytes, fileModifiedAt: asset.fileModifiedAt },
+      {
+        sourcePath: asset.sourcePath,
+        sizeBytes: asset.sizeBytes,
+        fileModifiedAt: asset.fileModifiedAt,
+        sourceFileVersion: asset.sourceFileVersion,
+      },
       patch,
     );
   }
@@ -269,12 +296,26 @@ export class SourceService {
   private async applyTechnicalPatch(
     context: ProjectContext,
     assetId: string,
-    guard: { sourcePath: string; sizeBytes?: number; fileModifiedAt?: string },
+    guard: { sourcePath: string; sizeBytes?: number; fileModifiedAt?: string; sourceFileVersion?: FileVersion },
     patch: SourceTechnicalPatch,
   ): Promise<SourceAsset> {
     const updated = await this.store.patchSourceTechnical(context, assetId, guard, patch);
-    if (!updated) throw new Error("來源項目已移除或已變更，已捨棄這次的中繼資料結果。");
-    return updated;
+    if (updated) return updated;
+    // Two refreshes may race to install the exact same file fingerprint.
+    // Accept only that already-committed technical refresh; never apply an old
+    // probe, or overwrite a different replacement on a missed CAS guard.
+    if (!this.store.isCurrentProjectContext(context)) throw new StaleProjectContextError();
+    const current = this.store.getAsset(assetId);
+    if (
+      current &&
+      current.sourcePath === guard.sourcePath &&
+      patch.sourceFileVersion &&
+      current.sourceFileVersion &&
+      sameFileVersion(patch.sourceFileVersion, current.sourceFileVersion) &&
+      patch.previewCacheKey === current.previewCacheKey
+    )
+      return current;
+    throw new Error("來源項目已移除或已變更，已捨棄這次的中繼資料結果。");
   }
 
   private async walkDirectory(

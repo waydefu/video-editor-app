@@ -104,15 +104,50 @@ async function pair(server: RemoteControlServer, pairingUrl: string) {
 }
 
 describe("remote command operation identity", () => {
+  it("rejects stale mobile commands even if a new render was prepared before the request arrived", async () => {
+    const { server, state, status } = await start();
+    const auth = await pair(server, status.pairingUrl!);
+    const startPrepared = vi.fn(async () => ({}) as never);
+    state.setHandlers({ startPrepared, resumeCheckpoint: vi.fn(), cancel: vi.fn() });
+    state.prepare(request, "a.mp4");
+    const expectedJobGeneration = state.currentJobGeneration();
+    state.prepare({ ...request, outputToken: "second" }, "b.mp4");
+    const stale = post(server, "/api/command/start", auth, JSON.stringify({ expectedJobGeneration }));
+    await stale.complete;
+    expect(stale.response.status).toBe(409);
+    expect(startPrepared).not.toHaveBeenCalled();
+    const missingIdentity = post(server, "/api/command/start", auth, "{}");
+    await missingIdentity.complete;
+    expect(missingIdentity.response.status).toBe(409);
+    expect(startPrepared).not.toHaveBeenCalled();
+    const fresh = post(
+      server,
+      "/api/command/start",
+      auth,
+      JSON.stringify({ expectedJobGeneration: state.currentJobGeneration() }),
+    );
+    await fresh.complete;
+    expect(fresh.response.status).toBe(202);
+    expect(startPrepared).toHaveBeenCalledOnce();
+  });
+
+  it("no longer advertises expired QR data or tokens", async () => {
+    const { server, status } = await start();
+    const expired = Date.parse(status.pairingExpiresAt!);
+    vi.spyOn(Date, "now").mockReturnValue(expired);
+    expect(server.status()).toMatchObject({ pairingUrl: undefined, qrDataUrl: undefined });
+  });
+
   it("does not start a different prepared render after a slow request body arrives", async () => {
     const { server, state, status } = await start();
     const auth = await pair(server, status.pairingUrl!);
     const startPrepared = vi.fn(async () => ({}) as never);
     state.setHandlers({ startPrepared, resumeCheckpoint: vi.fn(), cancel: vi.fn() });
     state.prepare(request, "a.mp4");
+    const expectedJobGeneration = state.currentJobGeneration();
     const pending = post(server, "/api/command/start", auth);
     state.prepare({ ...request, outputToken: "second" }, "b.mp4");
-    pending.req.end("{}");
+    pending.req.end(JSON.stringify({ expectedJobGeneration }));
     await pending.complete;
     expect(pending.response.status).toBe(409);
     expect(startPrepared).not.toHaveBeenCalled();
@@ -123,11 +158,12 @@ describe("remote command operation identity", () => {
     const { server, state, status } = await start();
     const auth = await pair(server, status.pairingUrl!);
     state.markStarting(request);
+    const expectedJobGeneration = state.currentJobGeneration();
     const pause = post(server, "/api/command/pause", auth);
     const intent = post(server, "/api/command/cancel-intent", auth);
     state.markStarting({ ...request, outputToken: "second" });
-    pause.req.end("{}");
-    intent.req.end("{}");
+    pause.req.end(JSON.stringify({ expectedJobGeneration }));
+    intent.req.end(JSON.stringify({ expectedJobGeneration }));
     await Promise.all([pause.complete, intent.complete]);
     expect(pause.response.status).toBe(409);
     expect(intent.response.status).toBe(409);
@@ -263,13 +299,22 @@ describe("remote event stream resource safety", () => {
     await malformed.complete;
     expect(malformed.response.status).toBe(400);
     expect(malformed.response.body).not.toContain("PRIVATE_PAYLOAD");
-    const intent = post(server, "/api/command/cancel-intent", auth, "{}");
+    const intent = post(
+      server,
+      "/api/command/cancel-intent",
+      auth,
+      JSON.stringify({ expectedJobGeneration: state.currentJobGeneration() }),
+    );
     await intent.complete;
     const cancelled = post(
       server,
       "/api/command/cancel",
       auth,
-      JSON.stringify({ confirmation: "CANCEL", cancelNonce: JSON.parse(intent.response.body).cancelNonce }),
+      JSON.stringify({
+        confirmation: "CANCEL",
+        cancelNonce: JSON.parse(intent.response.body).cancelNonce,
+        expectedJobGeneration: state.currentJobGeneration(),
+      }),
     );
     await cancelled.complete;
     expect(cancelled.response.status).toBe(400);

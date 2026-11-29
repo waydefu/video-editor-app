@@ -16,6 +16,20 @@ export function fileVersion(file: Stats): FileVersion {
   };
 }
 
+/** External manifests may contain malformed optional metadata. Never compare unchecked objects. */
+export function isFileVersion(value: unknown): value is FileVersion {
+  if (!value || typeof value !== "object") return false;
+  const candidate = value as Partial<FileVersion>;
+  return [
+    candidate.size,
+    candidate.mtimeMs,
+    candidate.ctimeMs,
+    candidate.birthtimeMs,
+    candidate.dev,
+    candidate.ino,
+  ].every((field) => typeof field === "number" && Number.isFinite(field));
+}
+
 export function sameFileVersion(a: FileVersion, b: FileVersion): boolean {
   return (
     a.size === b.size &&

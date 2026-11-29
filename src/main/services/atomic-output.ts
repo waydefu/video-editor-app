@@ -55,21 +55,27 @@ async function retryTransient(operation: () => Promise<void>): Promise<void> {
   }
 }
 
-function renameReplacing(from: string, to: string): Promise<void> {
-  return retryTransient(() => rename(from, to));
+function renameReplacing(from: string, to: string, expected?: FileVersion | null): Promise<void> {
+  return retryTransient(async () => {
+    await assertExpectedVersion(from, expected);
+    await rename(from, to);
+  });
 }
 
 // link() fails with EEXIST when the destination exists, on the same volume, so the
 // check and the publish are one filesystem operation (no stat-then-rename race).
-function linkWithoutReplacing(from: string, to: string): Promise<void> {
-  return retryTransient(() => link(from, to));
+function linkWithoutReplacing(from: string, to: string, expected?: FileVersion | null): Promise<void> {
+  return retryTransient(async () => {
+    await assertExpectedVersion(from, expected);
+    await link(from, to);
+  });
 }
 
 function noClobberFailure(error: unknown, partialPath: string, outputPath: string): Error {
   const code = codeOf(error);
   if (code === "EEXIST") return new OutputAlreadyExistsError(outputPath, partialPath);
   const failure = new Error(
-    `無法在不覆寫既有檔案的條件下發佈成品（${code ?? "未知錯誤"}）；成品暫存檔已保留於：${partialPath}。`,
+    `無法在不覆寫既有檔案的條件下發佈成品（${code ?? (error instanceof Error ? error.message : "未知錯誤")}）；成品暫存檔已保留於：${partialPath}。`,
     { cause: error },
   );
   (failure as Error & { code?: string }).code = code;
@@ -83,6 +89,13 @@ async function readVersion(filePath: string): Promise<FileVersion | null> {
   } catch {
     return null;
   }
+}
+
+async function assertExpectedVersion(filePath: string, expected: FileVersion | null | undefined): Promise<void> {
+  if (expected === undefined) return;
+  const actual = await readVersion(filePath);
+  if (!expected || !actual || !sameFileVersion(expected, actual))
+    throw new Error(`暫存成品在驗證後已變更或無法識別，已停止發佈：${filePath}`);
 }
 
 /** A rename/link may change ctime, but must preserve the file identity and data metadata. */
@@ -119,8 +132,10 @@ async function publishWithoutReplacing(
   expected: FileVersion | null | undefined,
 ): Promise<FileVersion | null | undefined> {
   let committedFrom = expected;
+  let linked = false;
   try {
-    await linkWithoutReplacing(partialPath, outputPath);
+    await linkWithoutReplacing(partialPath, outputPath, expected);
+    linked = true;
   } catch (error) {
     const code = codeOf(error);
     if (code === "EEXIST") throw new OutputAlreadyExistsError(outputPath, partialPath);
@@ -128,7 +143,14 @@ async function publishWithoutReplacing(
     if (code !== "EXDEV" && !(code && LINK_UNSUPPORTED_CODES.has(code)))
       throw noClobberFailure(error, partialPath, outputPath);
     try {
+      await assertExpectedVersion(partialPath, expected);
       await copyFile(partialPath, outputPath, constants.COPYFILE_EXCL);
+      // Exclusive copy may have published a file already; do not delete either
+      // name after a concurrent source modification, because neither is ours
+      // to safely remove. Report the incomplete verification instead.
+      await assertExpectedVersion(partialPath, expected).catch((error: unknown) => {
+        throw new Error(`複製成品時來源發生變更，輸出檔可能已存在但未通過驗證：${outputPath}。`, { cause: error });
+      });
       // Exclusive copy protects existing files but does not provide an inode
       // handoff. The render stays playable; history must require confirmation.
       if (expected !== undefined) committedFrom = null;
@@ -136,11 +158,29 @@ async function publishWithoutReplacing(
       throw noClobberFailure(copyError, partialPath, outputPath);
     }
   }
-  // Published. Removing the source name must not turn a finished output into a failure.
-  await rm(partialPath, { force: true }).catch((error: unknown) => {
-    console.warn("已完成成品寫入，但無法清理來源暫存檔。", error);
-  });
+  // The source path can be repopulated by another process immediately after
+  // publication; do not knowingly remove a different file at that path.
+  await cleanupPublishedSource(partialPath, expected, linked);
   return committedVersion(outputPath, committedFrom);
+}
+
+async function cleanupPublishedSource(
+  partialPath: string,
+  expected: FileVersion | null | undefined,
+  linked: boolean,
+): Promise<void> {
+  try {
+    if (expected !== undefined) {
+      if (linked) {
+        if (!(await committedVersion(partialPath, expected))) return;
+      } else {
+        await assertExpectedVersion(partialPath, expected);
+      }
+    }
+    await rm(partialPath, { force: true });
+  } catch (error) {
+    console.warn("已完成成品寫入，但無法安全清理來源暫存檔。", error);
+  }
 }
 
 async function publishReplacing(
@@ -153,25 +193,24 @@ async function publishReplacing(
   const crossVolumePartial = path.join(parsed.dir, `.${parsed.name}.${randomUUID()}.cross-volume.partial${parsed.ext}`);
   try {
     try {
-      await renameReplacing(partialPath, outputPath);
+      await renameReplacing(partialPath, outputPath, expected);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
       // Publish through a destination-volume partial so Final Output remains
       // atomic even when its audio mux temporary was scheduled elsewhere.
+      await assertExpectedVersion(partialPath, expected);
       await copyFile(partialPath, crossVolumePartial);
       if (expected !== undefined) {
-        const sourceAfterCopy = await readVersion(partialPath);
+        await assertExpectedVersion(partialPath, expected);
         const staged = await readVersion(crossVolumePartial);
-        committedFrom =
-          expected && sourceAfterCopy && sameFileVersion(expected, sourceAfterCopy) && staged?.size === expected.size
-            ? staged
-            : null;
+        if (!expected || !staged || staged.size !== expected.size)
+          throw new Error(`跨磁碟複製的成品大小不符，已停止發佈：${partialPath}`);
+        committedFrom = staged;
       }
-      await renameReplacing(crossVolumePartial, outputPath);
-      // Publishing already succeeded; a locked TEMP must not report render failure.
-      await rm(partialPath, { force: true }).catch((error: unknown) => {
-        console.warn("已完成成品寫入，但無法清理來源暫存檔。", error);
-      });
+      await renameReplacing(crossVolumePartial, outputPath, committedFrom);
+      // Publishing already succeeded; a locked TEMP or a replacement source
+      // must not report render failure or cause removal of an unrelated file.
+      await cleanupPublishedSource(partialPath, expected, false);
     }
   } catch (error) {
     await rm(crossVolumePartial, { force: true }).catch(() => undefined);

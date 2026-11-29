@@ -51,6 +51,32 @@ describe("secure YouTube preview upload", () => {
     await expect(pending).rejects.toMatchObject({ name: "AbortError" });
   });
 
+  it("rejects invalid titles and UTF-8 descriptions before any network requests", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "youtube-invalid-metadata-"));
+    roots.push(root);
+    const settings = new YoutubeSettingsStore(root, protector, browsers);
+    await settings.initialize();
+    const fetcher = vi.fn() as unknown as typeof fetch;
+    const upload = new YoutubeUploadService(settings, browsers, fetcher);
+    const request = {
+      jobId: "invalid",
+      title: "森林",
+      description: "",
+      privacyStatus: "private" as const,
+      madeForKids: false,
+    };
+    for (const metadata of [
+      { title: "森林<自然>" },
+      { description: "森林>自然" },
+      { description: "森".repeat(1667) },
+    ]) {
+      await expect(upload.upload(path.join(root, "not-read.mp4"), { ...request, ...metadata })).rejects.toThrow(
+        /字元|字節|位元組|UTF-8|<|>|符號|字元限制/,
+      );
+    }
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
   it("stores secrets protected and uploads a completed MP4 as unlisted with resumable parameters", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "youtube-upload-"));
     roots.push(root);
@@ -275,9 +301,10 @@ describe("secure YouTube preview upload", () => {
           headers: { location: "https://www.googleapis.com/upload/youtube/v3/videos?upload_id=finalize-test" },
         });
       ranges.push((init?.headers as Record<string, string>)["content-range"]);
-      return ranges.length === 1
-        ? new Response(null, { status: 308, headers: { range: "bytes=0-1023" } })
-        : new Response(JSON.stringify({ id: "finalized123" }), { status: 200 });
+      if (ranges.length === 1 || ranges.length === 3)
+        return new Response(null, { status: 308, headers: { range: "bytes=0-1023" } });
+      if (ranges.length === 2) return new Response(null, { status: 503 });
+      return new Response(JSON.stringify({ id: "finalized123" }), { status: 200 });
     }) as unknown as typeof fetch;
     const result = await new YoutubeUploadService(settings, browsers, mockFetch, async () => undefined).upload(
       filePath,
@@ -290,7 +317,83 @@ describe("secure YouTube preview upload", () => {
       },
     );
     expect(result.videoId).toBe("finalized123");
-    expect(ranges).toEqual(["bytes 0-1023/1024", "bytes */1024"]);
+    expect(ranges).toEqual(["bytes 0-1023/1024", "bytes */1024", "bytes */1024", "bytes */1024"]);
+  });
+
+  it("probes the existing session after a transient failure, refreshes expired tokens, and sends only unacknowledged bytes", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "youtube-retry-status-"));
+    roots.push(root);
+    const oauthPath = path.join(root, "oauth.json");
+    await writeFile(
+      oauthPath,
+      JSON.stringify({
+        installed: {
+          client_id: "12345678.apps.googleusercontent.com",
+          client_secret: "secret-value",
+        },
+      }),
+    );
+    const settings = new YoutubeSettingsStore(root, protector, browsers);
+    await settings.initialize();
+    await settings.importOAuthClient(oauthPath);
+    await settings.saveConnection("refresh", "channel-1", "漫步風光");
+    const filePath = path.join(root, "clip.mp4");
+    const bytes = Buffer.from(Array.from({ length: 1024 }, (_, i) => i % 251));
+    await writeFile(filePath, bytes);
+    let tokenRequests = 0;
+    let sessions = 0;
+    const requests: { range: string; authorization: string; body?: Buffer }[] = [];
+    const mockFetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("oauth2.googleapis.com/token"))
+        return Response.json({ access_token: `token-${++tokenRequests}` });
+      if (url.includes("uploadType=resumable")) {
+        sessions++;
+        return new Response(null, {
+          status: 200,
+          headers: {
+            location: "https://www.googleapis.com/upload/youtube/v3/videos?upload_id=transient-test",
+          },
+        });
+      }
+      const headers = init?.headers as Record<string, string>;
+      requests.push({
+        range: headers["content-range"],
+        authorization: headers.authorization,
+        body: init?.body as Buffer | undefined,
+      });
+      switch (requests.length) {
+        case 1:
+          return new Response(null, { status: 503 });
+        case 2:
+          throw new TypeError("status connection interrupted");
+        case 3:
+          return new Response(null, { status: 401 });
+        case 4:
+          return new Response(null, { status: 308, headers: { range: "bytes=0-99" } });
+        case 5:
+          throw new TypeError("final completion response lost");
+        default:
+          return Response.json({ id: "recovered123" });
+      }
+    }) as unknown as typeof fetch;
+    const result = await new YoutubeUploadService(settings, browsers, mockFetch, async () => undefined).upload(
+      filePath,
+      { jobId: "retry-job", title: "重試續傳", description: "", privacyStatus: "unlisted", madeForKids: false },
+    );
+    expect(result.videoId).toBe("recovered123");
+    expect(sessions).toBe(1);
+    expect(tokenRequests).toBe(2);
+    expect(requests.map(({ range, authorization }) => [range, authorization])).toEqual([
+      ["bytes 0-1023/1024", "Bearer token-1"],
+      ["bytes */1024", "Bearer token-1"],
+      ["bytes */1024", "Bearer token-1"],
+      ["bytes */1024", "Bearer token-2"],
+      ["bytes 100-1023/1024", "Bearer token-2"],
+      ["bytes */1024", "Bearer token-2"],
+    ]);
+    expect(requests[4].body).toEqual(bytes.subarray(100));
+    expect(requests[5].body).toBeUndefined();
   });
 
   it("stops safely after five 308 responses with no acknowledged bytes", async () => {

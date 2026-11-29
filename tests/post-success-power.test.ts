@@ -123,6 +123,20 @@ describe("post-success power scheduler", () => {
 describe("power scheduler recovery", () => {
   afterEach(() => vi.useRealTimers());
 
+  it("cancels a countdown when work becomes busy even if it finishes before the deadline", async () => {
+    vi.useFakeTimers();
+    let busy = false;
+    const executor = vi.fn(async () => undefined);
+    const scheduler = new PostSuccessPowerScheduler({ executor, isBusy: () => busy, countdownSeconds: 5 });
+    scheduler.notifySuccess("RENDER_SUCCESS", { enabled: true, trigger: "RENDER_SUCCESS", action: "SHUTDOWN" });
+    busy = true;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(scheduler.status().state).toBe("CANCELLED");
+    busy = false;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(executor).not.toHaveBeenCalled();
+  });
+
   it("clears a previous countdown when a later success is refused due to busy work", async () => {
     vi.useFakeTimers();
     let busy = false;

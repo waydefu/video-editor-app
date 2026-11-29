@@ -131,6 +131,11 @@ function audioMimeType(fileName: string): string {
   }
 }
 
+/** Only these supported transcription families provide timed segments. */
+export function transcriptionHasTimestamps(model: string): boolean {
+  return model.includes("diarize") || model === "whisper-1";
+}
+
 function diagnosticWav(): Uint8Array {
   const sampleRate = 16_000;
   const seconds = 2;
@@ -425,10 +430,19 @@ export class OpenAiProvider {
     account: AiAccountProfile & { apiKey: string },
     language: string,
     signal?: AbortSignal,
+    fallbackDurationMs?: number,
   ): Promise<TranscriptionSegment[]> {
     const bytes = await readFile(audioPath);
     return (
-      await this.transcribeBytes(bytes, path.basename(audioPath), audioMimeType(audioPath), account, language, signal)
+      await this.transcribeBytes(
+        bytes,
+        path.basename(audioPath),
+        audioMimeType(audioPath),
+        account,
+        language,
+        signal,
+        fallbackDurationMs,
+      )
     ).segments;
   }
 
@@ -439,6 +453,7 @@ export class OpenAiProvider {
     account: AiAccountProfile & { apiKey: string },
     language: string,
     signal?: AbortSignal,
+    fallbackDurationMs?: number,
   ): Promise<{ segments: TranscriptionSegment[]; requestId?: string }> {
     const form = new FormData();
     form.append(
@@ -451,9 +466,13 @@ export class OpenAiProvider {
     if (account.transcriptionModel.includes("diarize")) {
       form.append("response_format", "diarized_json");
       form.append("chunking_strategy", "auto");
-    } else {
+    } else if (account.transcriptionModel === "whisper-1") {
       form.append("response_format", "verbose_json");
       form.append("timestamp_granularities[]", "segment");
+    } else {
+      // GPT transcription models return plain JSON and reject Whisper-only
+      // verbose_json/timestamp_granularities parameters.
+      form.append("response_format", "json");
     }
     const response = await this.fetcher(`${OPENAI_BASE_URL}/audio/transcriptions`, {
       method: "POST",
@@ -482,9 +501,12 @@ export class OpenAiProvider {
           segment.endMs > segment.startMs,
       );
     if (!segments.length && typeof body.text === "string" && body.text.trim()) {
-      const durationMs = Number.isFinite(Number(body.duration))
-        ? Math.max(100, Math.round(Number(body.duration) * 1000))
-        : 1_000;
+      const durationMs =
+        typeof body.duration === "number" && Number.isFinite(body.duration) && body.duration > 0
+          ? Math.max(100, Math.round(body.duration * 1000))
+          : typeof fallbackDurationMs === "number" && Number.isFinite(fallbackDurationMs) && fallbackDurationMs > 0
+            ? Math.round(fallbackDurationMs)
+            : 1_000;
       segments.push({ startMs: 0, endMs: durationMs, text: body.text.trim() });
     }
     return { segments, requestId: response.headers.get("x-request-id") ?? undefined };

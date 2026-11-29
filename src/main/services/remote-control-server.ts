@@ -141,6 +141,7 @@ export class RemoteControlServer {
   private port?: number;
   private addresses: string[] = [];
   private qrDataUrl?: string;
+  private pairingExpiryTimer?: ReturnType<typeof setTimeout>;
   private readonly sessions = new Map<string, SessionRecord>();
   private readonly clients = new Map<ServerResponse, SessionRecord>();
   private readonly rates = new Map<string, RateRecord>();
@@ -206,6 +207,8 @@ export class RemoteControlServer {
         this.server = undefined;
         this.port = undefined;
         this.pairing = undefined;
+        clearTimeout(this.pairingExpiryTimer);
+        this.pairingExpiryTimer = undefined;
         this.rawPairingToken = undefined;
         this.qrDataUrl = undefined;
         this.notifyStatus();
@@ -224,6 +227,8 @@ export class RemoteControlServer {
     this.rates.clear();
     this.pairingRates.clear();
     this.pairing = undefined;
+    clearTimeout(this.pairingExpiryTimer);
+    this.pairingExpiryTimer = undefined;
     this.rawPairingToken = undefined;
     this.qrDataUrl = undefined;
     const server = this.server;
@@ -247,17 +252,24 @@ export class RemoteControlServer {
     this.rawPairingToken = raw;
     this.pairing = { tokenHash: hash(raw), expiresAt: Date.now() + PAIRING_TTL_MS, consumed: false };
     this.qrDataUrl = qrDataUrl;
+    clearTimeout(this.pairingExpiryTimer);
+    this.pairingExpiryTimer = setTimeout(() => {
+      this.pairingExpiryTimer = undefined;
+      this.notifyStatus();
+    }, PAIRING_TTL_MS);
+    this.pairingExpiryTimer.unref();
     this.notifyStatus();
     return this.status();
   }
 
   status(): RemoteControlStatus {
+    const activePairing = this.server && this.pairing && !this.pairing.consumed && this.pairing.expiresAt > Date.now();
     return {
       enabled: Boolean(this.server),
       port: this.port,
       addresses: [...this.addresses],
-      pairingUrl: this.server && this.pairing && !this.pairing.consumed ? this.pairingUrl() : undefined,
-      qrDataUrl: this.server && this.pairing && !this.pairing.consumed ? this.qrDataUrl : undefined,
+      pairingUrl: activePairing ? this.pairingUrl() : undefined,
+      qrDataUrl: activePairing ? this.qrDataUrl : undefined,
       pairingExpiresAt: this.pairing ? new Date(this.pairing.expiresAt).toISOString() : undefined,
       render: this.renderState.snapshot(),
     };
@@ -390,6 +402,11 @@ export class RemoteControlServer {
           return;
         }
         this.pairing.consumed = true;
+        clearTimeout(this.pairingExpiryTimer);
+        this.pairingExpiryTimer = undefined;
+        for (const [key, session] of this.sessions) {
+          if (!this.sessionValid(session)) this.sessions.delete(key);
+        }
         this.rawPairingToken = undefined;
         const sessionToken = token(36);
         const csrfToken = token(24);
@@ -415,7 +432,7 @@ export class RemoteControlServer {
         return;
       }
       if (request.method === "GET" && url.pathname === "/api/state") {
-        json(response, 200, { render: this.renderState.snapshot() });
+        json(response, 200, { render: this.wireSnapshot() });
         return;
       }
       if (request.method === "GET" && url.pathname === "/api/events") {
@@ -432,7 +449,7 @@ export class RemoteControlServer {
           Connection: "keep-alive",
           "X-Accel-Buffering": "no",
         });
-        const initial = this.renderState.snapshot();
+        const initial = this.wireSnapshot();
         const keepAlive = setInterval(() => {
           if (!this.sessionValid(authenticatedSession)) response.end();
           else this.writeEvent(response, ": keepalive\n\n");
@@ -446,12 +463,12 @@ export class RemoteControlServer {
         return;
       }
       if (request.method === "POST" && url.pathname === "/api/command/cancel-intent") {
-        await readJsonBody(request);
+        const body = await readJsonBody(request);
         if (!this.stillAuthorized(request, authenticatedSession, generation)) {
           json(response, 401, { error: "遠端控制授權已失效，請重新掃描 QR Code。" });
           return;
         }
-        if (jobGeneration !== this.renderState.currentJobGeneration()) {
+        if (body.expectedJobGeneration !== jobGeneration || jobGeneration !== this.renderState.currentJobGeneration()) {
           json(response, 409, { error: "轉檔工作已變更，請重新確認目前的工作。" });
           return;
         }
@@ -477,7 +494,7 @@ export class RemoteControlServer {
           json(response, 401, { error: "遠端控制授權已失效，請重新掃描 QR Code。" });
           return;
         }
-        if (jobGeneration !== this.renderState.currentJobGeneration()) {
+        if (body.expectedJobGeneration !== jobGeneration || jobGeneration !== this.renderState.currentJobGeneration()) {
           json(response, 409, { error: "轉檔工作已變更，請重新確認目前的工作。" });
           return;
         }
@@ -503,7 +520,7 @@ export class RemoteControlServer {
         if (command === "pause") this.renderState.requestPause();
         if (command === "resume") await this.renderState.resumeCheckpoint();
         if (command === "cancel") await this.renderState.cancel();
-        json(response, 202, { accepted: true, render: this.renderState.snapshot() });
+        json(response, 202, { accepted: true, render: this.wireSnapshot() });
         return;
       }
       json(response, 404, { error: "找不到此遠端控制功能。" });
@@ -521,8 +538,12 @@ export class RemoteControlServer {
     }
   }
 
+  private wireSnapshot(snapshot: RemoteRenderSnapshot = this.renderState.snapshot()) {
+    return { ...snapshot, jobGeneration: this.renderState.currentJobGeneration() };
+  }
+
   private broadcast(snapshot: RemoteRenderSnapshot): void {
-    const packet = `id: ${snapshot.revision}\nevent: snapshot\ndata:${JSON.stringify(snapshot)}\n\n`;
+    const packet = `id: ${snapshot.revision}\nevent: snapshot\ndata:${JSON.stringify(this.wireSnapshot(snapshot))}\n\n`;
     for (const [client, session] of this.clients) {
       if (!this.sessionValid(session)) client.end();
       else this.writeEvent(client, packet);

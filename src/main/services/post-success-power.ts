@@ -144,6 +144,12 @@ export class PostSuccessPowerScheduler {
 
   private async tick(): Promise<void> {
     if (this.current.state !== "SCHEDULED" || !this.current.executeAt || !this.current.action) return;
+    // Cancel on the first busy observation, not only at the deadline. A shorter
+    // task may complete before the deadline, but must not leave the old shutdown armed.
+    if (this.isBusy()) {
+      this.cancel("倒數期間開始了新的工作；已安全取消電源動作。");
+      return;
+    }
     const remaining = Math.max(0, Math.ceil((Date.parse(this.current.executeAt) - this.now()) / 1_000));
     if (remaining > 0) {
       this.setStatus({ ...this.current, secondsRemaining: remaining });
@@ -151,16 +157,6 @@ export class PostSuccessPowerScheduler {
     }
     const { action, trigger } = this.current;
     this.clearTimer();
-    if (this.isBusy()) {
-      this.setStatus({
-        state: "CANCELLED",
-        action,
-        trigger,
-        secondsRemaining: 0,
-        message: "倒數期間開始了新的轉檔或上傳；已安全取消電源動作。",
-      });
-      return;
-    }
     this.setStatus({
       state: "EXECUTING",
       action,

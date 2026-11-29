@@ -14,7 +14,7 @@ import { finalizePartialOutput } from "./atomic-output";
 import { fileVersion, sameFileVersion } from "./file-version";
 import { ProcessFailure, runProcess } from "./process-runner";
 import { MediaProbe } from "./media-probe";
-import { ProjectStore } from "./project-store";
+import { ProjectStore, StaleProjectContextError, type ProjectContext } from "./project-store";
 import { SourceService } from "./source-service";
 import { TaskPool } from "./task-pool";
 import { resolveMediaOrientation } from "../../shared/media-orientation";
@@ -143,15 +143,29 @@ export class PreviewCache {
     await mkdir(this.cacheRoot, { recursive: true });
   }
 
+  private assertProject(context: ProjectContext): void {
+    if (!this.store.isCurrentProjectContext(context)) throw new StaleProjectContextError();
+  }
+
   /** Pin the bytes being decoded and the manifest cache key across the FFmpeg await. */
-  private async pinSourceVersion(asset: SourceAsset, signal?: AbortSignal): Promise<() => Promise<void>> {
+  private async pinSourceVersion(
+    asset: SourceAsset,
+    context: ProjectContext,
+    signal?: AbortSignal,
+  ): Promise<() => Promise<void>> {
     const initial = await stat(asset.sourcePath);
-    if (!initial.isFile() || initial.size !== asset.sizeBytes || initial.mtime.toISOString() !== asset.fileModifiedAt)
+    if (
+      !initial.isFile() ||
+      initial.size !== asset.sizeBytes ||
+      initial.mtime.toISOString() !== asset.fileModifiedAt ||
+      (asset.sourceFileVersion && !sameFileVersion(asset.sourceFileVersion, fileVersion(initial)))
+    )
       throw new Error("來源已變更，請重新建立預覽。");
     const version = fileVersion(initial);
     const validate = async () => {
       if (signal?.aborted) throw new DOMException("工作已取消。", "AbortError");
       const latest = await stat(asset.sourcePath);
+      this.assertProject(context);
       if (
         !latest.isFile() ||
         !sameFileVersion(version, fileVersion(latest)) ||
@@ -166,10 +180,12 @@ export class PreviewCache {
   async ensure(assetId: string, variant: PreviewVariant, signal?: AbortSignal): Promise<PreviewResult> {
     assertSafeHexId(assetId, "Asset ID");
     if (variant === "VIDEO_CLIP_PROXY") throw new Error("區段代理必須包含安全的片段時間範圍。");
+    const context = this.store.getProjectContext();
     return this.pool.run(async () => {
+      this.assertProject(context);
       const before = this.store.getAsset(assetId);
       if (!before) throw new Error("找不到來源項目。");
-      let asset = await this.sources.refreshAsset(assetId);
+      let asset = await this.sources.refreshAsset(assetId, context);
       const invalidated = before.previewCacheKey !== asset.previewCacheKey;
 
       if (variant === "IMAGE_PREVIEW" && asset.kind !== "IMAGE") {
@@ -183,10 +199,10 @@ export class PreviewCache {
         (variant === "THUMBNAIL" || variant === "VIDEO_PROXY") &&
         asset.metadataState !== "READY"
       ) {
-        asset = await this.sources.ensureMetadata(assetId, signal);
+        asset = await this.sources.ensureMetadata(assetId, signal, context);
       }
 
-      const assertSourceUnchanged = await this.pinSourceVersion(asset, signal);
+      const assertSourceUnchanged = await this.pinSourceVersion(asset, context, signal);
       for (const directory of this.cacheDirectories(asset.previewCacheKey)) {
         const outputPath = assertWithinRoot(directory, path.join(directory, OUTPUT_NAMES[variant]));
         const markerPath = assertWithinRoot(directory, path.join(directory, `${variant.toLowerCase()}.json`));
@@ -239,9 +255,11 @@ export class PreviewCache {
     variant: PreviewVariant,
     signal?: AbortSignal,
   ): Promise<PreviewResult & { cachePath: string }> {
+    const context = this.store.getProjectContext();
     const result = await this.ensure(assetId, variant, signal);
     const expectedKey = new URL(result.url).searchParams.get("key");
     const assertCurrentKey = () => {
+      this.assertProject(context);
       if (!expectedKey || this.store.getAsset(assetId)?.previewCacheKey !== expectedKey)
         throw new Error("來源已變更，請重新建立預覽。");
       if (signal?.aborted) throw new DOMException("工作已取消。", "AbortError");
@@ -256,10 +274,12 @@ export class PreviewCache {
     assertSafeHexId(assetId, "Asset ID");
     const startMs = Math.round(inMs);
     const endMs = Math.round(outMs);
+    const context = this.store.getProjectContext();
     return this.pool.run(async () => {
-      let asset = await this.sources.refreshAsset(assetId);
+      this.assertProject(context);
+      let asset = await this.sources.refreshAsset(assetId, context);
       if (asset.kind !== "VIDEO") throw new Error("只有影片可以建立區段代理。");
-      asset = await this.sources.ensureMetadata(assetId, signal);
+      asset = await this.sources.ensureMetadata(assetId, signal, context);
       const durationMs = asset.mediaInfo?.durationMs;
       if (
         !durationMs ||
@@ -271,7 +291,7 @@ export class PreviewCache {
       ) {
         throw new Error("區段代理時間必須位於來源影片內，且至少 0.1 秒。");
       }
-      const assertSourceUnchanged = await this.pinSourceVersion(asset, signal);
+      const assertSourceUnchanged = await this.pinSourceVersion(asset, context, signal);
       const clipKey = createHash("sha256")
         .update(`${CLIP_PREVIEWER_VERSION}\0${asset.previewCacheKey}\0${startMs}\0${endMs}`)
         .digest("hex");
@@ -368,12 +388,18 @@ export class PreviewCache {
 
   async resolveExisting(assetId: string, variant: PreviewVariant): Promise<string> {
     assertSafeHexId(assetId, "Asset ID");
+    const context = this.store.getProjectContext();
     const asset = this.store.getAsset(assetId);
     if (!asset) throw new Error("找不到來源項目。");
     for (const directory of this.cacheDirectories(asset.previewCacheKey)) {
       const outputPath = assertWithinRoot(directory, path.join(directory, OUTPUT_NAMES[variant]));
       const markerPath = assertWithinRoot(directory, path.join(directory, `${variant.toLowerCase()}.json`));
-      if (await this.cacheHit(markerPath, outputPath, asset, variant)) return outputPath;
+      if (await this.cacheHit(markerPath, outputPath, asset, variant)) {
+        this.assertProject(context);
+        if (this.store.getAsset(assetId)?.previewCacheKey !== asset.previewCacheKey)
+          throw new Error("來源已變更，請重新建立預覽。");
+        return outputPath;
+      }
     }
     throw new Error("預覽尚未建立或已失效。");
   }
@@ -381,6 +407,7 @@ export class PreviewCache {
   async resolveClipExisting(assetId: string, clipKey: string): Promise<string> {
     assertSafeHexId(assetId, "Asset ID");
     assertSafeHexId(clipKey, "Clip cache key");
+    const context = this.store.getProjectContext();
     const asset = this.store.getAsset(assetId);
     if (!asset) throw new Error("找不到來源項目。");
     for (const directory of this.cacheDirectories(asset.previewCacheKey)) {
@@ -399,8 +426,12 @@ export class PreviewCache {
         Number.isFinite(marker.sourceStartMs) &&
         Number.isFinite(marker.sourceEndMs) &&
         (await this.clipCacheHit(directory, asset, clipKey, marker.sourceStartMs!, marker.sourceEndMs!))
-      )
+      ) {
+        this.assertProject(context);
+        if (this.store.getAsset(assetId)?.previewCacheKey !== asset.previewCacheKey)
+          throw new Error("來源已變更，請重新建立預覽。");
         return assertWithinRoot(directory, path.join(directory, `clip-${clipKey}.mp4`));
+      }
     }
     throw new Error("區段代理尚未建立或已失效。");
   }
@@ -415,13 +446,15 @@ export class PreviewCache {
     if (!Number.isFinite(inMs) || !Number.isFinite(outMs)) throw new Error("片頭縮圖時間無效。");
     const startMs = Math.max(0, Math.round(inMs));
     const endMs = Math.max(startMs + 100, Math.round(outMs));
+    const context = this.store.getProjectContext();
     return this.pool.run(async () => {
-      let asset = await this.sources.refreshAsset(assetId);
-      if (asset.kind === "VIDEO") asset = await this.sources.ensureMetadata(assetId, signal);
+      this.assertProject(context);
+      let asset = await this.sources.refreshAsset(assetId, context);
+      if (asset.kind === "VIDEO") asset = await this.sources.ensureMetadata(assetId, signal, context);
       const durationMs = asset.mediaInfo?.durationMs;
       if (durationMs && (startMs >= durationMs || endMs > durationMs + 50))
         throw new Error("片頭縮圖時間超出來源範圍。");
-      const assertSourceUnchanged = await this.pinSourceVersion(asset, signal);
+      const assertSourceUnchanged = await this.pinSourceVersion(asset, context, signal);
       const thumbnailKey = createHash("sha256")
         .update(`${INTRO_THUMBNAIL_VERSION}\0${asset.previewCacheKey}\0${startMs}\0${endMs}`)
         .digest("hex");
@@ -449,7 +482,8 @@ export class PreviewCache {
               url: `preview-media://intro-thumbnail/${asset.id}/${thumbnailKey}?key=${asset.previewCacheKey}`,
             };
           }
-        } catch {
+        } catch (error) {
+          if (isAbort(error) || error instanceof StaleProjectContextError) throw error;
           // Invalid marker is regenerated below.
         }
       }
@@ -573,6 +607,7 @@ export class PreviewCache {
   async resolveIntroThumbnailExisting(assetId: string, thumbnailKey: string): Promise<string> {
     assertSafeHexId(assetId, "Asset ID");
     assertSafeHexId(thumbnailKey, "Intro thumbnail cache key");
+    const context = this.store.getProjectContext();
     const asset = this.store.getAsset(assetId);
     if (!asset) throw new Error("找不到來源項目。");
     for (const directory of this.cacheDirectories(asset.previewCacheKey)) {
@@ -588,8 +623,12 @@ export class PreviewCache {
         marker.sourcePath === asset.sourcePath &&
         marker.sourceSize === asset.sizeBytes &&
         marker.sourceModifiedAt === asset.fileModifiedAt
-      )
+      ) {
+        this.assertProject(context);
+        if (this.store.getAsset(assetId)?.previewCacheKey !== asset.previewCacheKey)
+          throw new Error("來源已變更，請重新建立預覽。");
         return outputPath;
+      }
     }
     throw new Error("片頭縮圖尚未建立或已失效。");
   }

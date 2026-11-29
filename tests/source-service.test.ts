@@ -1,7 +1,7 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { MediaProbe } from "../src/main/services/media-probe";
 import { ProjectStore } from "../src/main/services/project-store";
 import { SourceService } from "../src/main/services/source-service";
@@ -85,11 +85,18 @@ describe("SourceService folder selection", () => {
       rotationDegrees: 0,
       videoCodec: "hevc",
     };
-    await store.updateAsset({ ...asset, previewCacheKey: "0".repeat(64), metadataState: "READY", mediaInfo });
+    await store.updateAsset({
+      ...asset,
+      sourceFileVersion: undefined,
+      previewCacheKey: "0".repeat(64),
+      metadataState: "READY",
+      mediaInfo,
+    });
 
     const refreshed = await service.refreshAsset(asset.id);
     expect(refreshed.previewCacheKey).not.toBe("0".repeat(64));
     expect(refreshed.metadataState).toBe("READY");
+    expect(refreshed.sourceFileVersion).toMatchObject({ size: asset.sizeBytes });
     expect(refreshed.mediaInfo).toEqual(mediaInfo);
   });
 });
@@ -102,4 +109,69 @@ it("imports remaining selected files if a selected file disappears and reports t
   const result = await service.importSelected([missing, available]);
   expect(result.addedCount).toBe(1);
   expect(result.errors).toEqual([expect.stringContaining("missing.mp4")]);
+});
+
+it("discards metadata measured before a same-size and same-mtime file replacement", async () => {
+  const { root, store, service } = await makeService();
+  const sourcePath = path.join(root, "clip.mp4");
+  await writeFile(sourcePath, "old bytes");
+  const original = new Date("2026-01-01T00:00:00Z");
+  await utimes(sourcePath, original, original);
+  const asset = (await service.importSelected([sourcePath])).project.sources[0];
+  const probe = new MediaProbe();
+  vi.spyOn(probe, "probe").mockImplementation(async () => {
+    const replacement = sourcePath + ".tmp";
+    await writeFile(replacement, "new bytes");
+    await utimes(replacement, original, original);
+    await rename(replacement, sourcePath);
+    expect((await stat(sourcePath)).mtime.toISOString()).toBe(asset.fileModifiedAt);
+    return { width: 640, height: 360 };
+  });
+  await expect(new SourceService(store, probe).ensureMetadata(asset.id)).rejects.toThrow(/來源檔案.*變更/);
+  expect(store.getAsset(asset.id)?.metadataState).toBe("PENDING");
+});
+
+it("invalidates persisted metadata and proxy key after a same-size, same-mtime replacement while closed", async () => {
+  const { root, store, service } = await makeService();
+  const sourcePath = path.join(root, "replace.mp4");
+  await writeFile(sourcePath, "old bytes");
+  const original = new Date("2026-01-01T00:00:00Z");
+  await utimes(sourcePath, original, original);
+  const asset = (await service.importSelected([sourcePath])).project.sources[0];
+  await store.updateAsset({
+    ...asset,
+    metadataState: "READY",
+    mediaInfo: {
+      width: 640,
+      height: 360,
+      displayWidth: 640,
+      displayHeight: 360,
+      durationMs: 5_000,
+      rotationDegrees: 0,
+    },
+    previewRange: { inMs: 100, outMs: 1000 },
+  });
+  const replacement = sourcePath + ".tmp";
+  await writeFile(replacement, "new bytes");
+  await utimes(replacement, original, original);
+  await rename(replacement, sourcePath);
+
+  const reopenedStore = new ProjectStore(path.join(root, "app-data"));
+  await reopenedStore.initialize();
+  const refreshed = await new SourceService(reopenedStore, new MediaProbe()).refreshAsset(asset.id);
+  expect(refreshed.previewCacheKey).not.toBe(asset.previewCacheKey);
+  expect(refreshed.metadataState).toBe("PENDING");
+  expect(refreshed.mediaInfo).toBeUndefined();
+  expect(refreshed.previewRange).toBeUndefined();
+});
+
+it("lets simultaneous refreshes adopt the same newly recorded file version", async () => {
+  const { root, store, service } = await makeService();
+  const sourcePath = path.join(root, "legacy.mp4");
+  await writeFile(sourcePath, "legacy");
+  const asset = (await service.importSelected([sourcePath])).project.sources[0];
+  await store.updateAsset({ ...asset, sourceFileVersion: undefined });
+  const results = await Promise.all([service.refreshAsset(asset.id), service.refreshAsset(asset.id)]);
+  expect(results[0].sourceFileVersion).toEqual(results[1].sourceFileVersion);
+  expect(results[0].previewCacheKey).toBe(results[1].previewCacheKey);
 });

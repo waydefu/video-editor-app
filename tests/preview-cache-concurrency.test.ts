@@ -12,6 +12,16 @@ vi.mock("../src/main/services/process-runner", () => ({
   runProcess: control.run,
   ProcessFailure: class extends Error {},
 }));
+function fakeProjectContext() {
+  let generation = 0;
+  return {
+    getProjectContext: () => ({ projectId: "project", generation }),
+    isCurrentProjectContext: (context: { generation: number }) => context.generation === generation,
+    switchProject: () => {
+      generation++;
+    },
+  };
+}
 let root: string | undefined;
 afterEach(async () => {
   if (root) await rm(root, { recursive: true, force: true });
@@ -40,7 +50,7 @@ it("independent concurrent requests for one thumbnail cannot consume each other'
     await writeFile(args.at(-1)!, Buffer.alloc(128));
     return { stdout: "", stderr: "" };
   });
-  const store = { getAsset: () => asset } as unknown as ProjectStore;
+  const store = { ...fakeProjectContext(), getAsset: () => asset } as unknown as ProjectStore;
   const sources = { refreshAsset: async () => asset } as unknown as SourceService;
   const cache = new PreviewCache(path.join(root, "cache"), store, sources);
   const results = await Promise.allSettled([cache.ensure(asset.id, "THUMBNAIL"), cache.ensure(asset.id, "THUMBNAIL")]);
@@ -68,7 +78,7 @@ it.each(["changed", "cancelled"])("does not publish a generation when its source
     else controller.abort();
     return { stdout: "", stderr: "" };
   });
-  const store = { getAsset: () => asset } as unknown as ProjectStore;
+  const store = { ...fakeProjectContext(), getAsset: () => asset } as unknown as ProjectStore;
   const sources = { refreshAsset: async () => asset } as unknown as SourceService;
   const cache = new PreviewCache(path.join(root, "cache"), store, sources);
   await expect(cache.ensure(asset.id, "THUMBNAIL", controller.signal)).rejects.toThrow(
@@ -82,7 +92,7 @@ it("does not attach an updated asset's cache path to an older ensure result", as
   const asset = { id: "a".repeat(64), previewCacheKey: "b".repeat(64) } as SourceAsset;
   const cache = new PreviewCache(
     path.join(root, "cache"),
-    { getAsset: () => asset } as unknown as ProjectStore,
+    { ...fakeProjectContext(), getAsset: () => asset } as unknown as ProjectStore,
     {} as SourceService,
   );
   vi.spyOn(cache, "ensure").mockResolvedValue({
@@ -93,4 +103,47 @@ it("does not attach an updated asset's cache path to an older ensure result", as
   });
   vi.spyOn(cache, "resolveExisting").mockResolvedValue("new-cache.jpg");
   await expect(cache.ensureWithPath(asset.id, "THUMBNAIL")).rejects.toThrow("來源已變更");
+});
+
+it("does not run a queued preview after a project has been reopened with the same source ID", async () => {
+  root = await mkdtemp(path.join(os.tmpdir(), "preview-queue-epoch-"));
+  const sourcePath = path.join(root, "source.jpg");
+  await writeFile(sourcePath, "data");
+  const asset = {
+    id: "a".repeat(64),
+    previewCacheKey: "b".repeat(64),
+    kind: "IMAGE",
+    sourcePath,
+    sizeBytes: 4,
+    fileModifiedAt: (await stat(sourcePath)).mtime.toISOString(),
+  } as SourceAsset;
+  const context = fakeProjectContext();
+  const store = { ...context, getAsset: () => asset } as unknown as ProjectStore;
+  const refreshAsset = vi.fn(async () => asset);
+  const cache = new PreviewCache(path.join(root, "cache"), store, { refreshAsset } as unknown as SourceService);
+  let entered = 0;
+  let bothEntered!: () => void;
+  let release!: () => void;
+  const started = new Promise<void>((resolve) => {
+    bothEntered = resolve;
+  });
+  const barrier = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  control.run.mockImplementation(async (_executable: string, args: string[]) => {
+    if (++entered === 2) bothEntered();
+    await barrier;
+    await writeFile(args.at(-1)!, Buffer.alloc(128));
+    return { stdout: "", stderr: "" };
+  });
+  const tasks = Promise.allSettled([
+    cache.ensure(asset.id, "THUMBNAIL"),
+    cache.ensure(asset.id, "THUMBNAIL"),
+    cache.ensure(asset.id, "THUMBNAIL"),
+  ]);
+  await started;
+  context.switchProject();
+  release();
+  expect((await tasks).map((result) => result.status)).toEqual(["rejected", "rejected", "rejected"]);
+  expect(refreshAsset).toHaveBeenCalledTimes(2);
 });

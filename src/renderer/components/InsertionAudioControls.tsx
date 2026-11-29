@@ -16,6 +16,8 @@ interface Props {
   value?: InsertionAudioSettings;
   onProjectUpdated(project: ProjectManifest): void;
   compact?: boolean;
+  disabled?: boolean;
+  onSave?(next: InsertionAudioSettings): Promise<void>;
 }
 
 export function InsertionAudioControls({
@@ -26,6 +28,8 @@ export function InsertionAudioControls({
   value,
   onProjectUpdated,
   compact = false,
+  disabled = false,
+  onSave,
 }: Props) {
   const trackIds = useMemo(() => new Set(project.bgmTracks.map((track) => track.id)), [project.bgmTracks]);
   const settings = normalizeInsertionAudioSettings(value, asset.kind, trackIds, asset.photoSoundEnabled !== false);
@@ -33,10 +37,12 @@ export function InsertionAudioControls({
   const [error, setError] = useState<string>();
 
   const save = async (next: InsertionAudioSettings) => {
+    if (disabled || busy) return;
     setBusy(true);
     setError(undefined);
     try {
-      onProjectUpdated(await window.sourceApp.setInsertionAudio(scope, instanceId, next));
+      if (onSave) await onSave(next);
+      else onProjectUpdated(await window.sourceApp.setInsertionAudio(scope, instanceId, next));
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
@@ -49,7 +55,7 @@ export function InsertionAudioControls({
   const bgmEnabled = Boolean(settings.bgmTrackId);
 
   return (
-    <fieldset className={`insertion-audio-controls ${compact ? "is-compact" : ""}`} disabled={busy}>
+    <fieldset className={`insertion-audio-controls ${compact ? "is-compact" : ""}`} disabled={disabled || busy}>
       <legend>{scope === "INTRO" ? "片頭 Audio" : "正片 Audio"}</legend>
       <div className="audio-track-gates" aria-label={`${asset.fileName} 音訊軌開關`}>
         {(["original", "voice", "bgm", "sfx"] as const).map((key) => {

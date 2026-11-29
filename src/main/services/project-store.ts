@@ -81,6 +81,7 @@ export { projectSubtitleSnapshotToken } from "../../shared/subtitle-snapshot-tok
 import { isValidYoutubeChapterSet, youtubeTextLength } from "../../shared/publish-rules";
 import { DEFAULT_WATERMARK_SETTINGS, normalizeWatermarkSettings } from "../../shared/watermark";
 import { finalizePartialOutput } from "./atomic-output";
+import { isFileVersion, sameFileVersion } from "./file-version";
 import { assertOutputPathNotProtected, protectedProjectPaths } from "./protected-output-path";
 import {
   defaultInsertionAudioSettings,
@@ -291,6 +292,7 @@ function migrateProject(raw: Record<string, unknown>): ProjectManifest {
     : undefined;
   const sources = (raw.sources as SourceAsset[]).map((asset) => ({
     ...asset,
+    sourceFileVersion: isFileVersion(asset.sourceFileVersion) ? asset.sourceFileVersion : undefined,
     mainAudioGates: normalizeAudioTrackGates(asset.mainAudioGates),
     imageDurationMs:
       asset.kind === "IMAGE"
@@ -337,11 +339,11 @@ function migrateProject(raw: Record<string, unknown>): ProjectManifest {
       ? (raw.photoInsertions as LegacyInsertion[])
       : [];
   const mediaInsertions = rawInsertions.flatMap((item, index): MediaInsertion[] => {
+    if (!item || typeof item !== "object") return [];
     const insertedAssetId = typeof item.insertedAssetId === "string" ? item.insertedAssetId : item.photoAssetId;
     const anchor = typeof item.anchorVideoAssetId === "string" ? sourceById.get(item.anchorVideoAssetId) : undefined;
     const inserted = typeof insertedAssetId === "string" ? sourceById.get(insertedAssetId) : undefined;
     if (
-      !item ||
       typeof item.id !== "string" ||
       !item.id ||
       anchor?.kind !== "VIDEO" ||
@@ -355,13 +357,15 @@ function migrateProject(raw: Record<string, unknown>): ProjectManifest {
     if (inserted.kind === "IMAGE") sourceOutMs = imageDurationMs(inserted);
     else {
       const durationMs = inserted.mediaInfo?.durationMs;
-      if (!durationMs) return [];
+      // A source refresh temporarily clears mediaInfo. The user-selected range
+      // is still durable data; reopening must not discard the whole insertion.
+      if (!durationMs && !Number.isFinite(item.sourceOutMs)) return [];
       sourceInMs = Number.isFinite(item.sourceInMs)
         ? Math.max(0, Math.round(item.sourceInMs!))
         : (inserted.previewRange?.inMs ?? 0);
       sourceOutMs = Number.isFinite(item.sourceOutMs)
-        ? Math.min(durationMs, Math.round(item.sourceOutMs!))
-        : (inserted.previewRange?.outMs ?? durationMs);
+        ? Math.min(durationMs || Infinity, Math.round(item.sourceOutMs!))
+        : (inserted.previewRange?.outMs ?? durationMs ?? 0);
       if (sourceOutMs - sourceInMs < 100) return [];
     }
     return [
@@ -623,6 +627,7 @@ export function isStaleProjectContextError(error: unknown): error is StaleProjec
 export interface SourceTechnicalPatch {
   sizeBytes?: number;
   fileModifiedAt?: string;
+  sourceFileVersion?: SourceAsset["sourceFileVersion"];
   previewCacheKey?: string;
   metadataState?: SourceAsset["metadataState"];
   metadataError?: string;
@@ -785,11 +790,13 @@ export class ProjectStore {
   }
 
   async saveProjectAs(filePath: string, projectName: string): Promise<ProjectFileResult> {
+    const context = this.getProjectContext();
     const resolved = path.resolve(filePath);
     const name = projectName.trim();
     if (!name) throw new Error("專案名稱不可空白。");
     if (path.extname(resolved).toLowerCase() !== ".swproj") throw new Error("另存專案必須使用 .swproj 檔名。");
     const project = await this.queueProjectFileOperation(async () => {
+      if (!this.isCurrentProjectContext(context)) throw new StaleProjectContextError();
       await this.assertExternalProjectPath(resolved);
       await assertOutputPathNotProtected(resolved, protectedProjectPaths(this.current));
       // Saving to a different path forks the project: output/resume and subtitle keys must not collide.
@@ -943,7 +950,12 @@ export class ProjectStore {
   async patchSourceTechnical(
     context: ProjectContext,
     assetId: string,
-    guard: { sourcePath: string; sizeBytes?: number; fileModifiedAt?: string },
+    guard: {
+      sourcePath: string;
+      sizeBytes?: number;
+      fileModifiedAt?: string;
+      sourceFileVersion?: SourceAsset["sourceFileVersion"];
+    },
     patch: SourceTechnicalPatch,
   ): Promise<SourceAsset | undefined> {
     let patched: SourceAsset | undefined;
@@ -957,10 +969,43 @@ export class ProjectStore {
       if (existing.sourcePath !== guard.sourcePath) return;
       if (guard.sizeBytes !== undefined && existing.sizeBytes !== guard.sizeBytes) return;
       if (guard.fileModifiedAt !== undefined && existing.fileModifiedAt !== guard.fileModifiedAt) return;
+      if (Object.hasOwn(guard, "sourceFileVersion")) {
+        const expected = guard.sourceFileVersion;
+        const actual = existing.sourceFileVersion;
+        if (expected === undefined ? actual !== undefined : !actual || !sameFileVersion(expected, actual)) return;
+      }
       // An older concurrent probe failure must not downgrade already available metadata.
       if (patch.metadataState === "FAILED" && existing.metadataState === "READY") return existing;
-      project.sources[index] = { ...existing, ...patch };
-      return project.sources[index];
+      const updated = { ...existing, ...patch };
+      project.sources[index] = updated;
+      const changedSource =
+        existing.sizeBytes !== updated.sizeBytes ||
+        existing.fileModifiedAt !== updated.fileModifiedAt ||
+        Boolean(
+          existing.sourceFileVersion &&
+          updated.sourceFileVersion &&
+          !sameFileVersion(existing.sourceFileVersion, updated.sourceFileVersion),
+        );
+      const changedDuration =
+        existing.kind === "VIDEO" &&
+        (existing.mediaInfo?.durationMs !== updated.mediaInfo?.durationMs ||
+          JSON.stringify(existing.previewRange) !== JSON.stringify(updated.previewRange));
+      if (changedSource || changedDuration) {
+        const affectsMain =
+          project.timelineOrder.includes(assetId) ||
+          project.mediaInsertions.some(
+            (item) => item.insertedAssetId === assetId && project.timelineOrder.includes(item.anchorVideoAssetId),
+          );
+        const affectsIntro = project.introSegments.some((item) => item.assetId === assetId);
+        if (affectsMain || affectsIntro) {
+          // Filesystem/probe changes can alter the reviewed footage or shift later clips.
+          // Do not guess that existing subtitle anchors still match the new media.
+          this.bumpTimeline(project, affectsMain && affectsIntro ? "BOTH" : affectsMain ? "MAIN" : "INTRO");
+          // Historic snapshots must also stay unreviewed after the non-undoable refresh.
+          demoteStaleConfirmedCues(project);
+        }
+      }
+      return updated;
     };
     await this.mutate(
       (project) => {
@@ -1675,6 +1720,15 @@ export class ProjectStore {
   async removeBgmTrack(trackId: string): Promise<ProjectManifest> {
     return this.mutate((project) => {
       project.bgmTracks = project.bgmTracks.filter((track) => track.id !== trackId);
+      // Clear references in the same history transaction as the deletion, not on the next reopen.
+      for (const occurrence of [
+        ...project.mediaInsertions,
+        ...project.introSegments,
+        ...project.recentIntroRemovals.map((record) => record.segment),
+      ]) {
+        if (occurrence.insertionAudio?.bgmTrackId === trackId)
+          occurrence.insertionAudio = { ...occurrence.insertionAudio, bgmTrackId: undefined };
+      }
     });
   }
   async moveBgmTrack(trackId: string, toIndex: number): Promise<ProjectManifest> {
@@ -2199,6 +2253,12 @@ export class ProjectStore {
   }
 
   private async persistProject(project: ProjectManifest, explicitPath = this.activeProjectPath): Promise<void> {
+    // New imports and filesystem aliases may introduce conflicts after the project was opened.
+    // Recheck before *every* named project write, including undo/redo.
+    if (explicitPath) {
+      await this.assertExternalProjectPath(explicitPath);
+      await assertOutputPathNotProtected(explicitPath, protectedProjectPaths(project));
+    }
     const writes = explicitPath ? [{ filePath: explicitPath, value: project }] : [];
     await this.writeJsonFilesTogether([...writes, { filePath: this.manifestPath, value: project }]);
   }

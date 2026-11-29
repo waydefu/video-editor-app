@@ -5,7 +5,7 @@ import type { AudioPreviewRequest, AudioPreviewResult } from "../../shared/domai
 import { finalizePartialOutput } from "./atomic-output";
 import { buildAudioProcessingFilter, parseEbur128Summary, sanitizeAudioProcessingOptions } from "./audio-processing";
 import { runProcess } from "./process-runner";
-import type { ProjectStore } from "./project-store";
+import { StaleProjectContextError, type ProjectStore } from "./project-store";
 import { MediaProbe } from "./media-probe";
 import { fileVersion, sameFileVersion } from "./file-version";
 
@@ -39,7 +39,9 @@ export class AudioPreviewService {
       (request.durationMs !== undefined && !Number.isFinite(request.durationMs))
     )
       throw new Error("音訊試聽時間無效。");
-    const asset = this.store.getProject().sources.find((item) => item.id === request.assetId);
+    const context = this.store.getProjectContext();
+    const project = this.store.getProject();
+    const asset = project.sources.find((item) => item.id === request.assetId);
     if (!asset || asset.kind !== "VIDEO") throw new Error("請先選擇一支含音訊的影片才能試聽。");
     const file = await stat(asset.sourcePath);
     if (!file.isFile()) throw new Error("音訊試聽來源不是檔案。");
@@ -47,7 +49,14 @@ export class AudioPreviewService {
     const assertSourceUnchanged = async () => {
       if (signal?.aborted) throw new DOMException("工作已取消。", "AbortError");
       const current = await stat(asset.sourcePath);
-      if (!current.isFile() || !sameFileVersion(version, fileVersion(current)))
+      if (!this.store.isCurrentProjectContext(context)) throw new StaleProjectContextError();
+      const currentAsset = this.store.getProject().sources.find((item) => item.id === asset.id);
+      if (
+        !currentAsset ||
+        currentAsset.sourcePath !== asset.sourcePath ||
+        !current.isFile() ||
+        !sameFileVersion(version, fileVersion(current))
+      )
         throw new Error("音訊試聽來源已變更，請重新建立試聽。");
     };
     const info = await new MediaProbe().probe(asset.sourcePath, signal);
@@ -69,7 +78,7 @@ export class AudioPreviewService {
           version,
           startMs,
           durationMs,
-          timelineRevision: request.timelineRevision ?? this.store.getProject().timelineRevision,
+          timelineRevision: request.timelineRevision ?? project.timelineRevision,
           options,
           previewerVersion: PREVIEW_CACHE_VERSION,
         }),
@@ -201,6 +210,7 @@ export class AudioPreviewService {
       utimes(meterPath, now, now).catch(() => undefined),
     ]);
     await this.cleanup();
+    await assertSourceUnchanged();
     return {
       cacheKey,
       url: `preview-media://audio-preview/${cacheKey}`,

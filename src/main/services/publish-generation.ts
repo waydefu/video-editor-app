@@ -5,7 +5,12 @@ import type {
   PublishTitleCandidate,
   ThumbnailCandidate,
 } from "../../shared/domain";
-import { isValidYoutubeChapterSet, validateYoutubeTitle, youtubeTextLength } from "../../shared/publish-rules";
+import {
+  isValidYoutubeChapterSet,
+  validateYoutubeDescription,
+  validateYoutubeTitle,
+  youtubeTextLength,
+} from "../../shared/publish-rules";
 
 export interface PublishCandidateFrame {
   candidateId: string;
@@ -102,11 +107,11 @@ export function normalizePublishResponse(value: unknown, input: PublishGeneratio
     };
   });
   if (titles.some((item) => youtubeTextLength(item.text) > 100)) throw new Error("AI 標題超過 YouTube 100 字元限制。");
-  if (typeof raw.description !== "string" || raw.description.length > 5_000 || typeof raw.englishSummary !== "string")
+  if (typeof raw.description !== "string" || typeof raw.englishSummary !== "string")
     throw new Error("AI 說明欄位無效。");
   const hashtags = Array.isArray(raw.hashtags)
     ? raw.hashtags
-        .filter((item): item is string => typeof item === "string" && /^#[^\s#]+/.test(item.trim()))
+        .filter((item): item is string => typeof item === "string" && /^#[^\s#]+$/.test(item.trim()))
         .map((item) => item.trim())
         .slice(0, 12)
     : [];
@@ -166,8 +171,8 @@ export function normalizePublishResponse(value: unknown, input: PublishGeneratio
     : [];
   return {
     titles,
-    description: raw.description.trim(),
-    englishSummary: raw.englishSummary.trim(),
+    description: validateYoutubeDescription(raw.description.trim()),
+    englishSummary: validateYoutubeDescription(raw.englishSummary.trim()),
     hashtags,
     thumbnails,
     chapters,
