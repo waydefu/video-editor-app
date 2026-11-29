@@ -251,6 +251,9 @@ function mockApi(initialProject: ProjectManifest = project): AppApi {
       filePath: "C:\\專案\\測試專案.swproj",
     })),
     openProject: vi.fn(async () => null),
+    newProject: vi.fn(async () => ({
+      project: { ...structuredClone(initialProject), id: "new-project", name: "我的素材專案", sources: [] },
+    })),
     chooseFiles: vi.fn(),
     chooseFolder: vi.fn(),
     chooseIntroFiles: vi.fn(async () => ({
@@ -507,6 +510,17 @@ function mockApi(initialProject: ProjectManifest = project): AppApi {
       history: { schemaVersion: 1 as const, outputs: [] },
     })),
     removePreviewOutputRecord: vi.fn(async () => ({ schemaVersion: 1 as const, outputs: [] })),
+    confirmPreviewOutputIdentity: vi.fn(async (jobId: string) => ({
+      jobId,
+      outputPath: "C:/unused.mp4",
+      fileName: "unused.mp4",
+      purpose: "UNKNOWN" as const,
+      origin: "IMPORTED_EXISTING" as const,
+      createdAt: new Date().toISOString(),
+      sizeBytes: 1,
+      exists: true,
+      identityState: "VERIFIED" as const,
+    })),
     analyzeIntro: vi.fn(async () => ({
       analyzerVersion: "test",
       analyzedAssetCount: 0,
@@ -751,6 +765,60 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe("App source workflow", () => {
+  it("R1-09 ignores an old import result after a project change, even when the same project ID is reopened", async () => {
+    const api = mockApi();
+    let complete!: (value: Awaited<ReturnType<AppApi["chooseFiles"]>>) => void;
+    vi.mocked(api.chooseFiles).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          complete = resolve;
+        }),
+    );
+    let changed: ((change: ProjectChangedEvent) => void) | undefined;
+    api.onProjectChanged = vi.fn((callback) => {
+      changed = callback;
+    });
+    api.clearProjectChangedListeners = vi.fn();
+    Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: /選擇多個檔案/ }));
+    await waitFor(() => expect(complete).toBeDefined());
+    const reopened = { ...structuredClone(project), name: "重新開啟的專案" };
+    act(() => {
+      changed?.({
+        projectId: "B",
+        generation: 2,
+        revision: 0,
+        updatedAt: project.updatedAt,
+        changedSections: [],
+        project: { ...structuredClone(project), id: "B", name: "B" },
+      });
+      changed?.({
+        projectId: reopened.id,
+        generation: 3,
+        revision: reopened.timelineRevision,
+        updatedAt: reopened.updatedAt,
+        changedSections: [],
+        project: reopened,
+      });
+    });
+    expect(await screen.findByText(/專案：重新開啟的專案/)).toBeInTheDocument();
+    await act(async () =>
+      complete({
+        cancelled: false,
+        addedCount: 0,
+        duplicateCount: 0,
+        unsupportedCount: 0,
+        errors: [],
+        project,
+        addedAssetIds: [],
+      }),
+    );
+    expect(screen.getByText(/專案：重新開啟的專案/)).toBeInTheDocument();
+    expect(screen.queryByText(/專案：測試專案/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /選擇多個檔案/ })).toBeEnabled();
+  });
+
   it("closes project-scoped AI Publish dialogs when another project becomes active", async () => {
     const api = mockApi();
     let onProjectChanged: ((change: ProjectChangedEvent) => void) | undefined;
@@ -1162,6 +1230,197 @@ describe("App source workflow", () => {
     await waitFor(() => expect(api.openProject).toHaveBeenCalledTimes(1));
     expect(await screen.findByText(/已開啟專案「舊河內專案」/)).toBeInTheDocument();
     expect(screen.getByText(/專案：舊河內專案/)).toBeInTheDocument();
+  });
+
+  it("lists 新增專案 first in the File menu and asks before discarding an unsaved project with content", async () => {
+    const api = mockApi();
+    Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "檔案 ▾" }));
+    expect(screen.getAllByRole("menuitem")[0]).toHaveTextContent("新增專案");
+
+    fireEvent.click(screen.getByRole("menuitem", { name: "新增專案" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByRole("button", { name: "取消" })).toHaveFocus();
+    expect(api.newProject).not.toHaveBeenCalled();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(api.newProject).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "檔案 ▾" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "新增專案" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "捨棄並新增" }));
+    await waitFor(() => expect(api.newProject).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText(/已建立新專案/)).toBeInTheDocument();
+    expect(screen.getByText(/專案：我的素材專案/)).toBeInTheDocument();
+  });
+
+  it("saves first and then creates a new project from the confirmation dialog", async () => {
+    const api = mockApi();
+    Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "檔案 ▾" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "新增專案" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "先另存專案…" }));
+    await waitFor(() => expect(api.saveProjectAs).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(api.newProject).toHaveBeenCalledTimes(1));
+  });
+
+  it("does not create a new project when 先另存專案 is cancelled", async () => {
+    const api = mockApi();
+    vi.mocked(api.saveProjectAs).mockResolvedValue(null);
+    Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "檔案 ▾" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "新增專案" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "先另存專案…" }));
+    await waitFor(() => expect(api.saveProjectAs).toHaveBeenCalledTimes(1));
+    expect(api.newProject).not.toHaveBeenCalled();
+  });
+
+  it("creates a new project immediately when the current project already has a file", async () => {
+    const api = mockApi();
+    vi.mocked(api.getProjectFileState).mockResolvedValue({ filePath: "C:\\專案\\已存.swproj" });
+    Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "檔案 ▾" }));
+    await waitFor(() => expect(screen.getByRole("menuitem", { name: "儲存專案" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("menuitem", { name: "新增專案" }));
+    await waitFor(() => expect(api.newProject).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(await screen.findByText(/已建立新專案/)).toBeInTheDocument();
+  });
+
+  it("asks before 新增專案 discards an unnamed project that only has AI story context (R1-07)", async () => {
+    const api = mockApi({
+      ...structuredClone(project),
+      sources: [],
+      timelineOrder: [],
+      sourceAudioVolumePercent: 100,
+      aiStoryContext: { ...structuredClone(project.aiStoryContext), topic: "河內慢遊" },
+    });
+    Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "檔案 ▾" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "新增專案" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByRole("button", { name: "取消" })).toHaveFocus();
+    expect(api.newProject).not.toHaveBeenCalled();
+  });
+
+  it("does not show the leave guard for an empty unnamed project (New)", async () => {
+    const api = mockApi({
+      ...structuredClone(project),
+      sources: [],
+      timelineOrder: [],
+      sourceAudioVolumePercent: 100,
+      aiStoryContext: {
+        topic: "",
+        locations: [],
+        people: [],
+        storySummary: "",
+        audiencePromise: "",
+        subtitleLanguage: "zh",
+      },
+    });
+    Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "檔案 ▾" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "新增專案" }));
+    await waitFor(() => expect(api.newProject).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
+  it("asks before 開啟舊專案 replaces an unnamed project with content, and 取消 keeps it (R1-08)", async () => {
+    const api = mockApi();
+    Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "檔案 ▾" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "開啟舊專案…" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByRole("button", { name: "取消" })).toHaveFocus();
+    expect(within(dialog).getByRole("button", { name: "先另存專案…" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "捨棄並開啟" })).toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(api.openProject).not.toHaveBeenCalled();
+    expect(screen.getByText(/專案：測試專案/)).toBeInTheDocument();
+  });
+
+  it("opens the other project after 捨棄並開啟 is confirmed (R1-08)", async () => {
+    const api = mockApi();
+    vi.mocked(api.openProject).mockResolvedValue({
+      project: { ...structuredClone(project), id: "other", name: "專案 B" },
+      filePath: "C:\\專案\\B.swproj",
+    });
+    Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "檔案 ▾" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "開啟舊專案…" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "捨棄並開啟" }));
+    await waitFor(() => expect(api.openProject).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText(/已開啟專案「專案 B」/)).toBeInTheDocument();
+    expect(api.saveProjectAs).not.toHaveBeenCalled();
+  });
+
+  it("saves first and opens only after the save-as wrote a file (R1-08)", async () => {
+    const api = mockApi();
+    vi.mocked(api.saveProjectAs).mockResolvedValue({
+      project: { ...structuredClone(project), name: "保留專案" },
+      filePath: "C:\\專案\\保留專案.swproj",
+    });
+    vi.mocked(api.openProject).mockResolvedValue({
+      project: { ...structuredClone(project), id: "other", name: "專案 B" },
+      filePath: "C:\\專案\\B.swproj",
+    });
+    Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "檔案 ▾" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "開啟舊專案…" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "先另存專案…" }));
+    await waitFor(() => expect(api.openProject).toHaveBeenCalledTimes(1));
+    expect(api.saveProjectAs).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(api.saveProjectAs).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(api.openProject).mock.invocationCallOrder[0],
+    );
+  });
+
+  it("does not open another project when 先另存專案 is cancelled (R1-08)", async () => {
+    const api = mockApi();
+    vi.mocked(api.saveProjectAs).mockResolvedValue(null);
+    Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "檔案 ▾" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "開啟舊專案…" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "先另存專案…" }));
+    await waitFor(() => expect(api.saveProjectAs).toHaveBeenCalledTimes(1));
+    expect(api.openProject).not.toHaveBeenCalled();
+  });
+
+  it("opens a named project straight through without the leave guard (R1-08)", async () => {
+    const api = mockApi();
+    vi.mocked(api.getProjectFileState).mockResolvedValue({ filePath: "C:\\專案\\已存.swproj" });
+    vi.mocked(api.openProject).mockResolvedValue({
+      project: { ...structuredClone(project), id: "other", name: "專案 B" },
+      filePath: "C:\\專案\\B.swproj",
+    });
+    Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "檔案 ▾" }));
+    await waitFor(() => expect(screen.getByRole("menuitem", { name: "儲存專案" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("menuitem", { name: "開啟舊專案…" }));
+    await waitFor(() => expect(api.openProject).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 
   it("shows read-only status, metadata and opens a playable overall preview", async () => {
@@ -1900,6 +2159,7 @@ describe("App source workflow", () => {
     fireEvent.click(await screen.findByRole("button", { name: "前往 BiliBili 投稿" }));
     await waitFor(() => expect(api.openPlatformUpload).toHaveBeenCalledWith("render-job", "BILIBILI"));
     expect(await screen.findByText("已開啟官方投稿頁")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "前往 TikTok 投稿" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "前往 TikTok 投稿" }));
     await waitFor(() => expect(api.openPlatformUpload).toHaveBeenCalledWith("render-job", "TIKTOK"));
     expect(screen.getByText(/仍需您在平台上確認後發布/)).toBeInTheDocument();

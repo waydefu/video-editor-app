@@ -90,7 +90,7 @@ export const DEFAULT_AUDIO_PROCESSING_OPTIONS: AudioProcessingOptions = {
 };
 
 export type RemoteRenderControlState =
-  "IDLE" | "PREPARED" | "RUNNING" | "PAUSING" | "PAUSED" | "COMPLETED" | "FAILED" | "CANCELLED";
+  "IDLE" | "PREPARED" | "PREFLIGHT" | "RUNNING" | "PAUSING" | "PAUSED" | "COMPLETED" | "FAILED" | "CANCELLED";
 
 export interface RemoteRenderSnapshot {
   revision: number;
@@ -1231,6 +1231,8 @@ export interface ProjectManifest {
 }
 
 export interface ImportProgress {
+  projectId?: string;
+  generation?: number;
   phase: "DISCOVERING" | "ADDING";
   discovered: number;
   processed: number;
@@ -1271,6 +1273,12 @@ export interface ImageDurationUpdateResult {
   project: ProjectManifest;
 }
 
+/** A freshly created project has no project file until the user saves it. */
+export interface NewProjectResult {
+  project: ProjectManifest;
+  filePath?: undefined;
+}
+
 export interface ProjectFileResult {
   project: ProjectManifest;
   filePath: string;
@@ -1280,6 +1288,8 @@ export interface ProjectFileResult {
 
 export interface ProjectFileState {
   filePath?: string;
+  /** Set only when startup had to recover from a corrupt internal manifest; names the kept broken copy. */
+  recoveryNotice?: string;
 }
 
 export interface BgmImportResult {
@@ -1910,6 +1920,8 @@ export interface ConcatRenderProgress {
 }
 
 export interface ConcatRenderResult {
+  /** MP4 is valid but the history index could not be written. */
+  historyWarning?: string;
   jobId: string;
   outputPath: string;
   sizeBytes: number;
@@ -1988,6 +2000,13 @@ export interface AudioPreviewResult {
   meter: AudioMeterReading;
 }
 
+/**
+ * Whether the file on disk still matches the identity recorded when the output was registered.
+ * VERIFIED: size, mtime and content fingerprint match. CHANGED: replaced or modified since registration.
+ * UNVERIFIED: legacy entry with no identity evidence. MISSING: file absent or empty.
+ */
+export type PreviewOutputIdentityState = "VERIFIED" | "CHANGED" | "UNVERIFIED" | "MISSING";
+
 export interface PreviewOutputRecord {
   jobId: string;
   /** Project identity captured when the render completed. Legacy/imported records may not have one. */
@@ -2007,6 +2026,8 @@ export interface PreviewOutputRecord {
   includedIntroSegmentCount?: number;
   projectName?: string;
   exists: boolean;
+  /** Optional for compatibility with older payloads; the current main process always sets it. */
+  identityState?: PreviewOutputIdentityState;
   aspectRatio?: "PORTRAIT_9_16" | "LANDSCAPE_16_9";
   attemptElapsedMs?: number;
   cumulativeElapsedMs?: number;
@@ -2107,6 +2128,8 @@ export type ProjectChangeSection =
   "SOURCES" | "MAIN_TIMELINE" | "INTRO_TIMELINE" | "BGM" | "SUBTITLES" | "AI_CONTEXT" | "SETTINGS" | "OUTPUTS";
 export interface ProjectChangedEvent {
   projectId: string;
+  /** Advances on every project replacement, including reopening the same project. */
+  generation?: number;
   revision: number;
   updatedAt: string;
   changedSections: ProjectChangeSection[];
@@ -2354,6 +2377,7 @@ export interface AppApi {
   saveProject(): Promise<ProjectFileResult>;
   saveProjectAs(): Promise<ProjectFileResult | null>;
   openProject(): Promise<ProjectFileResult | null>;
+  newProject(): Promise<NewProjectResult>;
   removeMainAsset(assetId: string): Promise<ProjectManifest>;
   restoreMainAsset(assetId: string): Promise<ProjectManifest>;
   setIntroSegments(segments: IntroSuggestion[]): Promise<ProjectManifest>;
@@ -2451,6 +2475,7 @@ export interface AppApi {
   getPreviewOutputHistory(): Promise<PreviewOutputHistorySnapshot>;
   chooseExistingPreviewOutputs(): Promise<PreviewOutputImportResult>;
   removePreviewOutputRecord(jobId: string): Promise<PreviewOutputHistorySnapshot>;
+  confirmPreviewOutputIdentity(jobId: string): Promise<PreviewOutputRecord>;
   analyzeIntro(assetIds: string[], maxDurationMs: number, maxSegmentDurationMs: number): Promise<IntroAnalysisResult>;
   cancelIntroAnalysis(): Promise<void>;
   getAiSettings(): Promise<AiSettingsSnapshot>;

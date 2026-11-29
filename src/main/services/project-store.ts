@@ -39,6 +39,7 @@ import {
   type ProjectChangeSection,
   type ProjectChangedEvent,
   type ProjectColorSettings,
+  type NewProjectResult,
   type ProjectFileResult,
   type ProjectFileState,
   type ProjectHistoryState,
@@ -86,6 +87,15 @@ import {
 
 function clone<T>(value: T): T {
   return structuredClone(value);
+}
+
+async function readTextIfExists(filePath: string): Promise<string | undefined> {
+  try {
+    return await readFile(filePath, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
 }
 
 function defaultPhotoSoundEffect(): ProjectManifest["photoSoundEffect"] {
@@ -242,6 +252,15 @@ function isAiPublishAssetsShape(value: unknown): value is AiPublishAssets {
     typeof topic === "object" &&
     typeof topic.topic === "string"
   );
+}
+
+// Copies a corrupt file to a unique sibling name (COPYFILE_EXCL never overwrites). Throws if the copy fails,
+// so the caller never replaces a file whose contents were not preserved.
+async function keepCorruptCopy(filePath: string): Promise<string> {
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const copyPath = `${filePath}.corrupt-${stamp}-${randomUUID().slice(0, 8)}`;
+  await copyFile(filePath, copyPath, constants.COPYFILE_EXCL);
+  return copyPath;
 }
 
 // Best effort: keep one untouched copy of a file per old schema version before it is rewritten by a migration.
@@ -558,24 +577,64 @@ export function sameProjectFilePath(left: string, right: string, windows = proce
   return windows ? a.toLowerCase() === b.toLowerCase() : a === b;
 }
 
+/**
+ * Identifies which project a background job started against. `generation` changes whenever the open project is
+ * replaced (new, open, save-as), even if the id is unchanged, so a job can never commit into a different project.
+ */
+export interface ProjectContext {
+  readonly projectId: string;
+  readonly generation: number;
+}
+
+export class StaleProjectContextError extends Error {
+  constructor() {
+    super("專案已切換或重新開啟，已捨棄這項背景作業的結果。");
+    this.name = "StaleProjectContextError";
+  }
+}
+
+export function isStaleProjectContextError(error: unknown): error is StaleProjectContextError {
+  return (
+    error instanceof StaleProjectContextError || (error instanceof Error && error.name === "StaleProjectContextError")
+  );
+}
+
+/** Only these technical fields may be written back by a probe or refresh; user edits are never part of it. */
+export interface SourceTechnicalPatch {
+  sizeBytes?: number;
+  fileModifiedAt?: string;
+  previewCacheKey?: string;
+  metadataState?: SourceAsset["metadataState"];
+  metadataError?: string;
+  mediaInfo?: SourceAsset["mediaInfo"];
+  previewRange?: SourceAsset["previewRange"];
+}
+
 export class ProjectStore {
   private current: ProjectManifest = createProject();
+  private generation = 0;
   private writeChain: Promise<void> = Promise.resolve();
   private activeProjectPath?: string;
+  private startupRecoveryNotice?: string;
+  private switchRecoveryPending = false;
   private undoStack: ProjectManifest[] = [];
   private redoStack: ProjectManifest[] = [];
   private readonly historyLimit = 50;
   private readonly changeListeners = new Set<(event: ProjectChangedEvent) => void>();
   readonly manifestPath: string;
   readonly sessionPath: string;
+  readonly switchJournalPath: string;
 
   constructor(private readonly dataRoot: string) {
     this.manifestPath = path.join(dataRoot, "projects", "default", "project.source-manifest.json");
     this.sessionPath = path.join(dataRoot, "projects", "active-project.json");
+    this.switchJournalPath = path.join(dataRoot, "projects", "project-switch-journal.json");
   }
 
   async initialize(): Promise<ProjectManifest> {
     await mkdir(path.dirname(this.manifestPath), { recursive: true });
+    const recoveredSwitch = await this.recoverInterruptedSwitch();
+    let corruptManifestCopy: string | undefined;
     try {
       const parsed: unknown = JSON.parse(await readFile(this.manifestPath, "utf8"));
       if (!looksLikeProject(parsed)) throw new Error("manifest schema 不相容");
@@ -608,28 +667,58 @@ export class ProjectStore {
       if (migrated) await this.writeProjectFile(this.manifestPath, this.current);
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
-      if (code !== "ENOENT") throw error;
-      this.current = createProject();
-      await this.writeProjectFile(this.manifestPath, this.current);
+      if (code === "ENOENT") {
+        this.current = createProject();
+        await this.writeProjectFile(this.manifestPath, this.current);
+      } else if (error instanceof SyntaxError) {
+        // Corrupt JSON: keep the broken bytes before anything can overwrite them, then fall back to the session pointer.
+        // Unknown-but-valid schemas still throw so a newer app's data is never replaced.
+        corruptManifestCopy = await keepCorruptCopy(this.manifestPath);
+        this.current = createProject();
+      } else {
+        throw error;
+      }
     }
+    // A broken session pointer or unreadable project file only means "no active project file".
+    let reopened: { project: ProjectManifest; filePath: string } | undefined;
     try {
       const session = JSON.parse(await readFile(this.sessionPath, "utf8")) as { filePath?: unknown };
       if (typeof session.filePath === "string" && session.filePath.trim()) {
         const resolved = path.resolve(session.filePath);
-        const { project: opened } = await this.readProjectFile(resolved);
-        this.current = opened;
-        this.activeProjectPath = resolved;
-        await this.writeProjectFile(this.manifestPath, opened);
+        reopened = { project: (await this.readProjectFile(resolved)).project, filePath: resolved };
       }
     } catch {
+      reopened = undefined;
+    }
+    if (reopened) {
+      await this.writeProjectFile(this.manifestPath, reopened.project);
+      this.current = reopened.project;
+      this.activeProjectPath = reopened.filePath;
+    } else {
+      if (corruptManifestCopy) await this.writeProjectFile(this.manifestPath, this.current);
       this.activeProjectPath = undefined;
     }
+    this.startupRecoveryNotice = corruptManifestCopy
+      ? reopened
+        ? `內部專案清單已損毀，已從上次開啟的專案檔復原。損毀副本：${corruptManifestCopy}`
+        : `內部專案清單已損毀，且找不到可復原的專案檔，已建立新專案。損毀副本：${corruptManifestCopy}`
+      : recoveredSwitch
+        ? "已復原上次中斷的專案切換，保留原專案。"
+        : undefined;
+    this.generation += 1;
     this.clearHistory();
     return this.getProject();
   }
 
   getProject(): ProjectManifest {
     return clone(this.current);
+  }
+  /** Capture before any await (or dialog) so later commits can prove they still target the same project. */
+  getProjectContext(): ProjectContext {
+    return { projectId: this.current.id, generation: this.generation };
+  }
+  isCurrentProjectContext(context: ProjectContext): boolean {
+    return context.generation === this.generation && context.projectId === this.current.id;
   }
   subscribe(listener: (event: ProjectChangedEvent) => void): () => void {
     this.changeListeners.add(listener);
@@ -644,7 +733,10 @@ export class ProjectStore {
     };
   }
   getProjectFileState(): ProjectFileState {
-    return { filePath: this.activeProjectPath };
+    return {
+      filePath: this.activeProjectPath,
+      ...(this.startupRecoveryNotice ? { recoveryNotice: this.startupRecoveryNotice } : {}),
+    };
   }
   getRenderStateRoot(): string {
     return path.join(this.dataRoot, "projects", "render-state");
@@ -680,16 +772,51 @@ export class ProjectStore {
         name,
         updatedAt: new Date().toISOString(),
       };
-      await this.persistProject(next, resolved);
-      await this.writeSessionPointer(resolved);
+      await this.writeJsonFilesTogether([
+        { filePath: resolved, value: next },
+        { filePath: this.manifestPath, value: next },
+        { filePath: this.sessionPath, value: { filePath: resolved } },
+      ]);
       const previous = this.getProject();
       this.current = next;
       this.activeProjectPath = resolved;
+      this.generation += 1;
       this.clearHistory();
       this.emitChanged(previous, next, ["SETTINGS"]);
       return this.getProject();
     });
     return { project, filePath: resolved };
+  }
+
+  /**
+   * Starts a brand-new empty project. The previously opened project file is never written:
+   * the new project only lives in the internal manifest until the user chooses "save as".
+   */
+  async newProject(): Promise<NewProjectResult> {
+    const project = await this.queueProjectFileOperation(async () => {
+      const next = createProject();
+      // An empty session pointer is ignored by initialize(), so a restart will not reopen the old file.
+      await this.writeJsonFilesTogether([
+        { filePath: this.manifestPath, value: next },
+        { filePath: this.sessionPath, value: {} },
+      ]);
+      const previous = this.getProject();
+      this.current = next;
+      this.activeProjectPath = undefined;
+      this.generation += 1;
+      this.clearHistory();
+      this.emitChanged(previous, next, [
+        "SOURCES",
+        "MAIN_TIMELINE",
+        "INTRO_TIMELINE",
+        "BGM",
+        "SUBTITLES",
+        "AI_CONTEXT",
+        "SETTINGS",
+      ]);
+      return this.getProject();
+    });
+    return { project, filePath: undefined };
   }
 
   async openProject(filePath: string): Promise<ProjectFileResult> {
@@ -699,11 +826,14 @@ export class ProjectStore {
       const read = await this.readProjectFile(resolved);
       const opened = read.project;
       backupPath = read.backupPath;
-      await this.writeProjectFile(this.manifestPath, opened);
-      await this.writeSessionPointer(resolved);
+      await this.writeJsonFilesTogether([
+        { filePath: this.manifestPath, value: opened },
+        { filePath: this.sessionPath, value: { filePath: resolved } },
+      ]);
       const previous = this.getProject();
       this.current = opened;
       this.activeProjectPath = resolved;
+      this.generation += 1;
       this.clearHistory();
       this.emitChanged(previous, opened, [
         "SOURCES",
@@ -727,34 +857,68 @@ export class ProjectStore {
     };
   }
 
-  async addAssets(assets: SourceAsset[]): Promise<ProjectManifest> {
-    return this.mutate((project) => {
-      const existing = new Set(project.sources.map((asset) => asset.id));
-      const isInitialBatch = project.sources.length === 0;
-      for (const input of assets) {
-        if (existing.has(input.id)) continue;
-        const asset = {
-          ...input,
-          imageDurationMs:
-            input.kind === "IMAGE"
-              ? validateImageDurationMs(input.imageDurationMs ?? DEFAULT_IMAGE_DURATION_MS)
-              : undefined,
-          photoSoundEnabled: input.kind === "IMAGE" ? input.photoSoundEnabled !== false : undefined,
-          mainAudioGates: normalizeAudioTrackGates(input.mainAudioGates),
-          volumeSegments: input.volumeSegments ?? [],
-          mainExclusionRanges: input.mainExclusionRanges ?? [],
-          zoomSegments: input.zoomSegments ?? [],
-        };
-        project.sources.push(asset);
-        existing.add(asset.id);
-        if (isInitialBatch) project.timelineOrder.push(asset.id);
-        else project.pendingAssetIds.push(asset.id);
-      }
-      if (isInitialBatch && assets.length > 0) {
-        project.timelineOrder = sortAssets(project.sources, project.sortMode).map((asset) => asset.id);
-        this.bumpTimeline(project);
-      }
-    });
+  /** Pass the context captured when the job started; the commit is refused inside the write queue if it is stale. */
+  async addAssets(assets: SourceAsset[], context?: ProjectContext): Promise<ProjectManifest> {
+    return this.mutate(
+      (project) => {
+        const existing = new Set(project.sources.map((asset) => asset.id));
+        const isInitialBatch = project.sources.length === 0;
+        for (const input of assets) {
+          if (existing.has(input.id)) continue;
+          const asset = {
+            ...input,
+            imageDurationMs:
+              input.kind === "IMAGE"
+                ? validateImageDurationMs(input.imageDurationMs ?? DEFAULT_IMAGE_DURATION_MS)
+                : undefined,
+            photoSoundEnabled: input.kind === "IMAGE" ? input.photoSoundEnabled !== false : undefined,
+            mainAudioGates: normalizeAudioTrackGates(input.mainAudioGates),
+            volumeSegments: input.volumeSegments ?? [],
+            mainExclusionRanges: input.mainExclusionRanges ?? [],
+            zoomSegments: input.zoomSegments ?? [],
+          };
+          project.sources.push(asset);
+          existing.add(asset.id);
+          if (isInitialBatch) project.timelineOrder.push(asset.id);
+          else project.pendingAssetIds.push(asset.id);
+        }
+        if (isInitialBatch && assets.length > 0) {
+          project.timelineOrder = sortAssets(project.sources, project.sortMode).map((asset) => asset.id);
+          this.bumpTimeline(project);
+        }
+      },
+      true,
+      context,
+    );
+  }
+
+  /**
+   * Patches only the technical fields a probe or refresh produced. Returns undefined (commits nothing) when the asset
+   * was removed, its source path changed, or the guard values no longer match the file the probe measured.
+   * User edits (trim, image duration, zoom, audio settings, sort) are never overwritten.
+   */
+  async patchSourceTechnical(
+    context: ProjectContext,
+    assetId: string,
+    guard: { sourcePath: string; sizeBytes?: number; fileModifiedAt?: string },
+    patch: SourceTechnicalPatch,
+  ): Promise<SourceAsset | undefined> {
+    let patched: SourceAsset | undefined;
+    await this.mutate(
+      (project) => {
+        const index = project.sources.findIndex((item) => item.id === assetId);
+        if (index < 0) return;
+        const existing = project.sources[index];
+        if (existing.sourcePath !== guard.sourcePath) return;
+        if (guard.sizeBytes !== undefined && existing.sizeBytes !== guard.sizeBytes) return;
+        if (guard.fileModifiedAt !== undefined && existing.fileModifiedAt !== guard.fileModifiedAt) return;
+        project.sources[index] = { ...existing, ...patch };
+        patched = clone(project.sources[index]);
+      },
+      false,
+      context,
+    );
+    return patched;
   }
 
   async updateAsset(asset: SourceAsset): Promise<SourceAsset> {
@@ -1338,36 +1502,44 @@ export class ProjectStore {
     });
   }
 
-  async addBgmTracks(tracks: BgmTrack[]): Promise<ProjectManifest> {
-    return this.mutate((project) => {
-      for (const track of tracks) project.bgmTracks.push(validateBgmTrack(track));
-    });
+  async addBgmTracks(tracks: BgmTrack[], context?: ProjectContext): Promise<ProjectManifest> {
+    return this.mutate(
+      (project) => {
+        for (const track of tracks) project.bgmTracks.push(validateBgmTrack(track));
+      },
+      true,
+      context,
+    );
   }
-  async resolveBgmTrack(trackId: string, resolved: BgmTrack): Promise<ProjectManifest> {
-    return this.mutate((project) => {
-      const index = project.bgmTracks.findIndex((track) => track.id === trackId);
-      if (index < 0) throw new Error("找不到待補音檔的 YouTube 配樂參考。");
-      if (project.bgmTracks[index].resolutionStatus !== "NEEDS_LOCAL_FILE")
-        throw new Error("這個配樂項目已經有可用的本機音檔。");
-      project.bgmTracks[index] = validateBgmTrack({
-        ...resolved,
-        id: trackId,
-        sourceUrl: project.bgmTracks[index].sourceUrl,
-        rightsConfirmed: true,
-      });
-      let cursor = 0;
-      for (const track of project.bgmTracks) {
-        if (track.resolutionStatus === "NEEDS_LOCAL_FILE") {
+  async resolveBgmTrack(trackId: string, resolved: BgmTrack, context?: ProjectContext): Promise<ProjectManifest> {
+    return this.mutate(
+      (project) => {
+        const index = project.bgmTracks.findIndex((track) => track.id === trackId);
+        if (index < 0) throw new Error("找不到待補音檔的 YouTube 配樂參考。");
+        if (project.bgmTracks[index].resolutionStatus !== "NEEDS_LOCAL_FILE")
+          throw new Error("這個配樂項目已經有可用的本機音檔。");
+        project.bgmTracks[index] = validateBgmTrack({
+          ...resolved,
+          id: trackId,
+          sourceUrl: project.bgmTracks[index].sourceUrl,
+          rightsConfirmed: true,
+        });
+        let cursor = 0;
+        for (const track of project.bgmTracks) {
+          if (track.resolutionStatus === "NEEDS_LOCAL_FILE") {
+            track.timelineInMs = cursor;
+            track.timelineOutMs = cursor;
+            continue;
+          }
+          const span = track.sourceOutMs - track.sourceInMs;
           track.timelineInMs = cursor;
-          track.timelineOutMs = cursor;
-          continue;
+          track.timelineOutMs = cursor + span;
+          cursor += span;
         }
-        const span = track.sourceOutMs - track.sourceInMs;
-        track.timelineInMs = cursor;
-        track.timelineOutMs = cursor + span;
-        cursor += span;
-      }
-    });
+      },
+      true,
+      context,
+    );
   }
   async updateBgmTrack(track: BgmTrack): Promise<ProjectManifest> {
     return this.mutate((project) => {
@@ -1708,6 +1880,7 @@ export class ProjectStore {
     if (!sections.length) return;
     const event: ProjectChangedEvent = {
       projectId: next.id,
+      generation: this.generation,
       revision: next.timelineRevision,
       updatedAt: next.updatedAt,
       changedSections: sections,
@@ -1762,9 +1935,15 @@ export class ProjectStore {
     });
     return normalized;
   }
-  private async mutate(mutator: (project: ProjectManifest) => void, recordHistory = true): Promise<ProjectManifest> {
+  private async mutate(
+    mutator: (project: ProjectManifest) => void,
+    recordHistory = true,
+    context?: ProjectContext,
+  ): Promise<ProjectManifest> {
     let result!: ProjectManifest;
     const operation = this.writeChain.then(async () => {
+      // Re-validated here, inside the queue, so a project switch that finished first cannot receive this write.
+      if (context && !this.isCurrentProjectContext(context)) throw new StaleProjectContextError();
       const previous = clone(this.current);
       const next = clone(this.current);
       mutator(next);
@@ -1846,23 +2025,129 @@ export class ProjectStore {
   }
 
   private async persistProject(project: ProjectManifest, explicitPath = this.activeProjectPath): Promise<void> {
-    if (explicitPath) await this.writeProjectFile(explicitPath, project);
-    await this.writeProjectFile(this.manifestPath, project);
-  }
-
-  private async writeSessionPointer(filePath: string): Promise<void> {
-    await this.writeJsonFile(this.sessionPath, { filePath });
+    const writes = explicitPath ? [{ filePath: explicitPath, value: project }] : [];
+    await this.writeJsonFilesTogether([...writes, { filePath: this.manifestPath, value: project }]);
   }
 
   private async writeProjectFile(filePath: string, project: ProjectManifest): Promise<void> {
     await this.writeJsonFile(filePath, project);
   }
 
+  /** A prepared journal makes a project switch recoverable after a process kill between writes. */
+  private async recoverInterruptedSwitch(): Promise<boolean> {
+    const raw = await readTextIfExists(this.switchJournalPath);
+    if (raw === undefined) return false;
+    const journal: unknown = JSON.parse(raw);
+    if (
+      !Array.isArray(journal) ||
+      journal.length < 2 ||
+      journal.length > 3 ||
+      !journal.every(
+        (entry) =>
+          entry &&
+          typeof entry.filePath === "string" &&
+          path.isAbsolute(entry.filePath) &&
+          typeof entry.next === "string" &&
+          (entry.previous === null || typeof entry.previous === "string"),
+      ) ||
+      !journal.some((entry) => entry.filePath === this.manifestPath) ||
+      !journal.some((entry) => entry.filePath === this.sessionPath) ||
+      new Set(journal.map((entry) => entry.filePath)).size !== journal.length
+    )
+      throw new Error("專案切換復原記錄格式不正確，未改動任何專案檔。");
+    const sessionEntry = journal.find((entry) => entry.filePath === this.sessionPath);
+    const external = journal.find(
+      (entry) => entry.filePath !== this.sessionPath && entry.filePath !== this.manifestPath,
+    );
+    if (
+      external &&
+      (JSON.parse(sessionEntry.next).filePath !== external.filePath ||
+        path.extname(external.filePath).toLowerCase() !== ".swproj")
+    )
+      throw new Error("專案切換復原記錄包含未預期的檔案，未改動任何專案檔。");
+    // Refuse to overwrite a file changed independently since the interrupted transaction.
+    for (const entry of journal) {
+      const current = (await readTextIfExists(entry.filePath)) ?? null;
+      if (current !== entry.previous && current !== entry.next)
+        throw new Error(`專案切換復原時發現外部修改，已保留檔案：${entry.filePath}`);
+    }
+    for (const entry of [...journal].reverse()) {
+      const current = (await readTextIfExists(entry.filePath)) ?? null;
+      if (current === entry.previous) continue;
+      if (entry.previous === null) await rm(entry.filePath, { force: true });
+      else await this.writeTextFile(entry.filePath, entry.previous);
+    }
+    await rm(this.switchJournalPath, { force: true });
+    return true;
+  }
+
+  /**
+   * Writes several JSON files as one unit. A durable intent for project switches is
+   * written before touching any target; removal is the commit point.
+   */
+  private async writeJsonFilesTogether(writes: { filePath: string; value: unknown }[]): Promise<void> {
+    if (this.switchRecoveryPending) throw new Error("上次專案切換尚未復原，請重新啟動應用程式。");
+    const journaled = writes.some(({ filePath }) => filePath === this.sessionPath);
+    const previous: { filePath: string; previous: string | null; next: string }[] = [];
+    for (const { filePath, value } of writes)
+      previous.push({
+        filePath,
+        previous: (await readTextIfExists(filePath)) ?? null,
+        next: `${JSON.stringify(value, null, 2)}\n`,
+      });
+    if (journaled) {
+      if ((await readTextIfExists(this.switchJournalPath)) !== undefined)
+        throw new Error("上次專案切換尚未復原，請重新啟動應用程式。");
+      await this.writeJsonFile(this.switchJournalPath, previous);
+      this.switchRecoveryPending = true;
+    }
+    let attempted = 0;
+    try {
+      for (const { filePath, value } of writes) {
+        attempted += 1;
+        await this.writeJsonFile(filePath, value);
+      }
+      if (journaled) {
+        await rm(this.switchJournalPath, { force: true });
+        this.switchRecoveryPending = false;
+      }
+    } catch (error) {
+      let restored = true;
+      for (const entry of previous.slice(0, attempted).reverse()) {
+        try {
+          const current = (await readTextIfExists(entry.filePath)) ?? null;
+          if (current === entry.previous) continue;
+          if (current !== entry.next) {
+            restored = false;
+            continue;
+          }
+          if (entry.previous === null) await rm(entry.filePath, { force: true });
+          else await this.writeTextFile(entry.filePath, entry.previous);
+        } catch {
+          restored = false;
+        }
+      }
+      if (journaled && restored) {
+        try {
+          await rm(this.switchJournalPath, { force: true });
+          this.switchRecoveryPending = false;
+        } catch {
+          /* Keep the recovery pending; do not write more project data. */
+        }
+      }
+      throw error;
+    }
+  }
+
   private async writeJsonFile(filePath: string, value: unknown): Promise<void> {
+    await this.writeTextFile(filePath, `${JSON.stringify(value, null, 2)}\n`);
+  }
+
+  private async writeTextFile(filePath: string, text: string): Promise<void> {
     await mkdir(path.dirname(filePath), { recursive: true });
     const partialPath = path.join(path.dirname(filePath), `.${path.basename(filePath)}.${randomUUID()}.partial`);
     try {
-      await writeFile(partialPath, `${JSON.stringify(value, null, 2)}\n`, { encoding: "utf8", flag: "wx" });
+      await writeFile(partialPath, text, { encoding: "utf8", flag: "wx", flush: filePath === this.switchJournalPath });
       await finalizePartialOutput(partialPath, filePath);
     } catch (error) {
       await rm(partialPath, { force: true });
