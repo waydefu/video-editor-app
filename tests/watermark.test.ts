@@ -30,6 +30,10 @@ describe("project watermark settings", () => {
     expect(watermarkAppliesToPurpose(settings, "CLIP")).toBe(false);
   });
 
+  it("keeps composite Unicode glyphs intact when stacking text", () => {
+    expect(watermarkRenderedText({ ...DEFAULT_WATERMARK_SETTINGS.chinese, text: "A👩‍💻B" })).toBe("A👩‍💻\nB");
+  });
+
   it("builds a resolution-scaled lower-corner periodic drawtext chain", () => {
     const filter = buildWatermarkFilterChain(DEFAULT_WATERMARK_SETTINGS, 3840, 2160, {
       chineseTextFilePath: "C:\\Temp\\watermark-zh.txt",
@@ -38,6 +42,7 @@ describe("project watermark settings", () => {
       englishFontFilePath: "C:\\Windows\\Fonts\\arial.ttf",
     });
     expect(filter.match(/drawtext=/g)).toHaveLength(2);
+    expect(filter.match(/expansion=none/g)).toHaveLength(2);
     expect(filter).toContain("fontsize=102");
     expect(filter).toContain("fontsize=82");
     expect(filter).toContain("x=126:y=h-text_h-126");

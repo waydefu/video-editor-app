@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto";
-import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   PREVIEWER_VERSION,
@@ -10,6 +10,8 @@ import {
   type SourceAsset,
 } from "../../shared/domain";
 import { assertSafeHexId, assertWithinRoot } from "./path-safety";
+import { finalizePartialOutput } from "./atomic-output";
+import { fileVersion, sameFileVersion } from "./file-version";
 import { ProcessFailure, runProcess } from "./process-runner";
 import { MediaProbe } from "./media-probe";
 import { ProjectStore } from "./project-store";
@@ -114,6 +116,17 @@ async function pruneIntroThumbnailCache(directory: string, keepKey: string): Pro
   );
 }
 
+/** Publish marker JSON through a unique sibling; readers never see a truncated concurrent write. */
+async function writeMarker(markerPath: string, contents: string): Promise<void> {
+  const partial = `${markerPath}.${randomUUID()}.partial`;
+  try {
+    await writeFile(partial, contents, { encoding: "utf8", flag: "wx" });
+    await finalizePartialOutput(partial, markerPath);
+  } finally {
+    await rm(partial, { force: true }).catch(() => undefined);
+  }
+}
+
 export class PreviewCache {
   private readonly pool = new TaskPool(2);
 
@@ -128,6 +141,26 @@ export class PreviewCache {
 
   async initialize(): Promise<void> {
     await mkdir(this.cacheRoot, { recursive: true });
+  }
+
+  /** Pin the bytes being decoded and the manifest cache key across the FFmpeg await. */
+  private async pinSourceVersion(asset: SourceAsset, signal?: AbortSignal): Promise<() => Promise<void>> {
+    const initial = await stat(asset.sourcePath);
+    if (!initial.isFile() || initial.size !== asset.sizeBytes || initial.mtime.toISOString() !== asset.fileModifiedAt)
+      throw new Error("來源已變更，請重新建立預覽。");
+    const version = fileVersion(initial);
+    const validate = async () => {
+      if (signal?.aborted) throw new DOMException("工作已取消。", "AbortError");
+      const latest = await stat(asset.sourcePath);
+      if (
+        !latest.isFile() ||
+        !sameFileVersion(version, fileVersion(latest)) ||
+        this.store.getAsset(asset.id)?.previewCacheKey !== asset.previewCacheKey
+      )
+        throw new Error("來源已變更，請重新建立預覽。");
+    };
+    await validate();
+    return validate;
   }
 
   async ensure(assetId: string, variant: PreviewVariant, signal?: AbortSignal): Promise<PreviewResult> {
@@ -153,10 +186,12 @@ export class PreviewCache {
         asset = await this.sources.ensureMetadata(assetId, signal);
       }
 
+      const assertSourceUnchanged = await this.pinSourceVersion(asset, signal);
       for (const directory of this.cacheDirectories(asset.previewCacheKey)) {
         const outputPath = assertWithinRoot(directory, path.join(directory, OUTPUT_NAMES[variant]));
         const markerPath = assertWithinRoot(directory, path.join(directory, `${variant.toLowerCase()}.json`));
         if (await this.cacheHit(markerPath, outputPath, asset, variant)) {
+          await assertSourceUnchanged();
           return this.result(asset, variant, "HIT");
         }
       }
@@ -166,12 +201,13 @@ export class PreviewCache {
       const markerPath = assertWithinRoot(directory, path.join(directory, `${variant.toLowerCase()}.json`));
       await mkdir(directory, { recursive: true });
 
-      const partialPath = `${outputPath}.${process.pid}.partial${path.extname(outputPath)}`;
+      const partialPath = `${outputPath}.${randomUUID()}.partial${path.extname(outputPath)}`;
       try {
         await rm(partialPath, { force: true });
         await this.generate(asset, variant, partialPath, signal);
         await this.assertGeneratedOutput(partialPath, variant, signal);
-        await rename(partialPath, outputPath);
+        await assertSourceUnchanged();
+        await finalizePartialOutput(partialPath, outputPath);
         const marker: CacheMarker = {
           cacheKey: asset.previewCacheKey,
           previewerVersion: PREVIEWER_VERSION,
@@ -181,7 +217,7 @@ export class PreviewCache {
           variant,
           generatedAt: new Date().toISOString(),
         };
-        await writeFile(markerPath, `${JSON.stringify(marker, null, 2)}\n`, "utf8");
+        await writeMarker(markerPath, `${JSON.stringify(marker, null, 2)}\n`);
       } catch (error) {
         await rm(partialPath, { force: true });
         if (isAbort(error)) throw error;
@@ -193,6 +229,7 @@ export class PreviewCache {
               : String(error);
         throw new Error(`無法建立${variant === "THUMBNAIL" ? "縮圖" : "預覽"}：${detail}`);
       }
+      await assertSourceUnchanged();
       return this.result(asset, variant, invalidated ? "INVALIDATED" : "CREATED");
     }, signal);
   }
@@ -203,7 +240,16 @@ export class PreviewCache {
     signal?: AbortSignal,
   ): Promise<PreviewResult & { cachePath: string }> {
     const result = await this.ensure(assetId, variant, signal);
-    return { ...result, cachePath: await this.resolveExisting(assetId, variant) };
+    const expectedKey = new URL(result.url).searchParams.get("key");
+    const assertCurrentKey = () => {
+      if (!expectedKey || this.store.getAsset(assetId)?.previewCacheKey !== expectedKey)
+        throw new Error("來源已變更，請重新建立預覽。");
+      if (signal?.aborted) throw new DOMException("工作已取消。", "AbortError");
+    };
+    assertCurrentKey();
+    const cachePath = await this.resolveExisting(assetId, variant);
+    assertCurrentKey();
+    return { ...result, cachePath };
   }
 
   async ensureClip(assetId: string, inMs: number, outMs: number, signal?: AbortSignal): Promise<PreviewResult> {
@@ -225,6 +271,7 @@ export class PreviewCache {
       ) {
         throw new Error("區段代理時間必須位於來源影片內，且至少 0.1 秒。");
       }
+      const assertSourceUnchanged = await this.pinSourceVersion(asset, signal);
       const clipKey = createHash("sha256")
         .update(`${CLIP_PREVIEWER_VERSION}\0${asset.previewCacheKey}\0${startMs}\0${endMs}`)
         .digest("hex");
@@ -241,17 +288,17 @@ export class PreviewCache {
       const markerPath = assertWithinRoot(directory, path.join(directory, `clip-${clipKey}.json`));
       if (!hit) {
         await mkdir(directory, { recursive: true });
-        const partialPath = `${outputPath}.${process.pid}.partial.mp4`;
+        const partialPath = `${outputPath}.${randomUUID()}.partial.mp4`;
         try {
           await rm(partialPath, { force: true });
           await this.generateVideoProxy(asset, partialPath, signal, { startMs, durationMs: endMs - startMs });
           await this.assertGeneratedOutput(partialPath, "VIDEO_CLIP_PROXY", signal);
-          await rename(partialPath, outputPath);
+          await assertSourceUnchanged();
+          await finalizePartialOutput(partialPath, outputPath);
           const output = await stat(outputPath);
-          await writeFile(
+          await writeMarker(
             markerPath,
             `${JSON.stringify({ cacheKey: asset.previewCacheKey, previewerVersion: CLIP_PREVIEWER_VERSION, sourcePath: asset.sourcePath, sourceSize: asset.sizeBytes, sourceModifiedAt: asset.fileModifiedAt, variant: "VIDEO_CLIP_PROXY", sourceStartMs: startMs, sourceEndMs: endMs, generatedAt: new Date().toISOString(), outputSizeBytes: output.size, outputModifiedAt: output.mtime.toISOString() }, null, 2)}\n`,
-            "utf8",
           );
         } catch (error) {
           await rm(partialPath, { force: true });
@@ -265,6 +312,7 @@ export class PreviewCache {
           throw new Error(`無法建立快速區段代理：${detail}`);
         }
       }
+      await assertSourceUnchanged();
       return {
         assetId: asset.id,
         variant: "VIDEO_CLIP_PROXY",
@@ -307,10 +355,9 @@ export class PreviewCache {
         marker.outputSizeBytes === output.size && marker.outputModifiedAt === output.mtime.toISOString();
       if (!fingerprintMatches && !(await this.isValidProxy(outputPath))) return false;
       if (!fingerprintMatches) {
-        await writeFile(
+        await writeMarker(
           markerPath,
           `${JSON.stringify({ ...marker, outputSizeBytes: output.size, outputModifiedAt: output.mtime.toISOString() }, null, 2)}\n`,
-          "utf8",
         );
       }
       return true;
@@ -365,6 +412,7 @@ export class PreviewCache {
     signal?: AbortSignal,
   ): Promise<{ url: string; cacheStatus: "HIT" | "CREATED" }> {
     assertSafeHexId(assetId, "Asset ID");
+    if (!Number.isFinite(inMs) || !Number.isFinite(outMs)) throw new Error("片頭縮圖時間無效。");
     const startMs = Math.max(0, Math.round(inMs));
     const endMs = Math.max(startMs + 100, Math.round(outMs));
     return this.pool.run(async () => {
@@ -373,6 +421,7 @@ export class PreviewCache {
       const durationMs = asset.mediaInfo?.durationMs;
       if (durationMs && (startMs >= durationMs || endMs > durationMs + 50))
         throw new Error("片頭縮圖時間超出來源範圍。");
+      const assertSourceUnchanged = await this.pinSourceVersion(asset, signal);
       const thumbnailKey = createHash("sha256")
         .update(`${INTRO_THUMBNAIL_VERSION}\0${asset.previewCacheKey}\0${startMs}\0${endMs}`)
         .digest("hex");
@@ -394,6 +443,7 @@ export class PreviewCache {
             marker.sourceStartMs === startMs &&
             marker.sourceEndMs === endMs
           ) {
+            await assertSourceUnchanged();
             return {
               cacheStatus: "HIT" as const,
               url: `preview-media://intro-thumbnail/${asset.id}/${thumbnailKey}?key=${asset.previewCacheKey}`,
@@ -407,7 +457,7 @@ export class PreviewCache {
       const outputPath = assertWithinRoot(directory, path.join(directory, `intro-${thumbnailKey}.jpg`));
       const markerPath = assertWithinRoot(directory, path.join(directory, `intro-${thumbnailKey}.json`));
       await mkdir(directory, { recursive: true });
-      const partialPath = `${outputPath}.${process.pid}.partial.jpg`;
+      const partialPath = `${outputPath}.${randomUUID()}.partial.jpg`;
       const orientation = resolveMediaOrientation({
         width: asset.mediaInfo?.width,
         height: asset.mediaInfo?.height,
@@ -502,16 +552,17 @@ export class PreviewCache {
           );
         }
         if (!(await isUsableCachedOutput(partialPath, "THUMBNAIL"))) throw new Error("FFmpeg 未產生有效片頭縮圖。");
-        await rename(partialPath, outputPath);
-        await writeFile(
+        await assertSourceUnchanged();
+        await finalizePartialOutput(partialPath, outputPath);
+        await writeMarker(
           markerPath,
           `${JSON.stringify({ cacheKey: asset.previewCacheKey, previewerVersion: INTRO_THUMBNAIL_VERSION, sourcePath: asset.sourcePath, sourceSize: asset.sizeBytes, sourceModifiedAt: asset.fileModifiedAt, variant: "THUMBNAIL", sourceStartMs: startMs, sourceEndMs: endMs, generatedAt: new Date().toISOString() }, null, 2)}\n`,
-          "utf8",
         );
         await pruneIntroThumbnailCache(directory, thumbnailKey).catch(() => undefined);
       } finally {
         await rm(partialPath, { force: true });
       }
+      await assertSourceUnchanged();
       return {
         cacheStatus: "CREATED" as const,
         url: `preview-media://intro-thumbnail/${asset.id}/${thumbnailKey}?key=${asset.previewCacheKey}`,

@@ -7,6 +7,7 @@ import { buildAudioProcessingFilter, parseEbur128Summary, sanitizeAudioProcessin
 import { runProcess } from "./process-runner";
 import type { ProjectStore } from "./project-store";
 import { MediaProbe } from "./media-probe";
+import { fileVersion, sameFileVersion } from "./file-version";
 
 const MAX_PREVIEW_MS = 30_000;
 const PREVIEW_CACHE_VERSION = 2;
@@ -33,30 +34,44 @@ export class AudioPreviewService {
   }
 
   async create(request: AudioPreviewRequest, signal?: AbortSignal): Promise<AudioPreviewResult> {
+    if (
+      (request.startMs !== undefined && !Number.isFinite(request.startMs)) ||
+      (request.durationMs !== undefined && !Number.isFinite(request.durationMs))
+    )
+      throw new Error("音訊試聽時間無效。");
     const asset = this.store.getProject().sources.find((item) => item.id === request.assetId);
     if (!asset || asset.kind !== "VIDEO") throw new Error("請先選擇一支含音訊的影片才能試聽。");
+    const file = await stat(asset.sourcePath);
+    if (!file.isFile()) throw new Error("音訊試聽來源不是檔案。");
+    const version = fileVersion(file);
+    const assertSourceUnchanged = async () => {
+      if (signal?.aborted) throw new DOMException("工作已取消。", "AbortError");
+      const current = await stat(asset.sourcePath);
+      if (!current.isFile() || !sameFileVersion(version, fileVersion(current)))
+        throw new Error("音訊試聽來源已變更，請重新建立試聽。");
+    };
     const info = await new MediaProbe().probe(asset.sourcePath, signal);
+    await assertSourceUnchanged();
     if (!info.audioCodec) throw new Error("選取的影片沒有可試聽音軌。");
     const options = sanitizeAudioProcessingOptions(request.options);
-    const file = await stat(asset.sourcePath);
     const maximumStartMs = Math.max(0, (info.durationMs ?? Number.MAX_SAFE_INTEGER) - 1_000);
     const startMs = Math.min(maximumStartMs, Math.max(0, Math.round(request.startMs ?? 0)));
-    const availableDurationMs = Math.max(1_000, (info.durationMs ?? Number.MAX_SAFE_INTEGER) - startMs);
-    const durationMs = Math.max(
-      1_000,
-      Math.min(MAX_PREVIEW_MS, availableDurationMs, Math.round(request.durationMs ?? 20_000)),
+    const availableDurationMs = (info.durationMs ?? Number.MAX_SAFE_INTEGER) - startMs;
+    const durationMs = Math.min(
+      availableDurationMs,
+      MAX_PREVIEW_MS,
+      Math.max(1_000, Math.round(request.durationMs ?? 20_000)),
     );
     const cacheKey = createHash("sha256")
       .update(
         JSON.stringify({
           sourcePath: asset.sourcePath,
-          size: file.size,
-          mtimeMs: file.mtimeMs,
+          version,
           startMs,
           durationMs,
           timelineRevision: request.timelineRevision ?? this.store.getProject().timelineRevision,
           options,
-          version: PREVIEW_CACHE_VERSION,
+          previewerVersion: PREVIEW_CACHE_VERSION,
         }),
       )
       .digest("hex");
@@ -102,6 +117,7 @@ export class AudioPreviewService {
             ],
             signal,
           );
+          await assertSourceUnchanged();
           await finalizePartialOutput(partialSurroundPath, surroundPath);
         } finally {
           await rm(partialSurroundPath, { force: true });
@@ -137,6 +153,7 @@ export class AudioPreviewService {
       args.push("-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", partialPath);
       try {
         await runProcess(this.ffmpeg, args, signal);
+        await assertSourceUnchanged();
         await finalizePartialOutput(partialPath, outputPath);
       } finally {
         await rm(partialPath, { force: true });
@@ -172,9 +189,11 @@ export class AudioPreviewService {
         ],
         signal,
       );
+      await assertSourceUnchanged();
       meter = parseEbur128Summary(measured.stderr);
       await writeFile(meterPath, JSON.stringify(meter), { encoding: "utf8", flag: "wx" }).catch(() => undefined);
     }
+    await assertSourceUnchanged();
     const now = new Date();
     await Promise.all([
       utimes(outputPath, now, now).catch(() => undefined),
@@ -201,7 +220,7 @@ export class AudioPreviewService {
 
   async resolveExisting(cacheKey: string): Promise<string> {
     if (!/^[a-f0-9]{64}$/i.test(cacheKey)) throw new Error("音訊試聽快取識別碼無效。");
-    const root = await this.existingCacheRoot(cacheKey);
+    const root = await this.existingCacheRoot(cacheKey, true);
     if (!root) throw new Error("音訊試聽快取不存在。");
     const outputPath = path.join(root, `${cacheKey}.m4a`);
     const file = await stat(outputPath);
@@ -221,7 +240,12 @@ export class AudioPreviewService {
     const files = (
       await Promise.all(
         entries
-          .filter(({ entry }) => entry.isFile())
+          .filter(
+            ({ entry }) =>
+              entry.isFile() &&
+              (/^[a-f0-9]{64}\.(?:m4a|5\.1\.m4a|meter\.json)$/i.test(entry.name) ||
+                /^\.[a-f0-9]{64}\.[a-f0-9-]{36}\.partial(?:\.5\.1)?\.m4a$/i.test(entry.name)),
+          )
           .map(async ({ root, entry }) => {
             const filePath = path.join(root, entry.name);
             const info = await stat(filePath).catch(() => undefined);
@@ -247,9 +271,10 @@ export class AudioPreviewService {
     return [...new Set([this.root, ...(this.placement?.readRoots() ?? [])].map((root) => path.resolve(root)))];
   }
 
-  private async existingCacheRoot(cacheKey: string): Promise<string | undefined> {
-    for (const root of this.cacheRoots()) {
-      for (const name of [`${cacheKey}.m4a`, `${cacheKey}.5.1.m4a`]) {
+  private async existingCacheRoot(cacheKey: string, requireMonitor = false): Promise<string | undefined> {
+    // Prefer the complete monitoring file on any TEMP volume over an orphan surround intermediate.
+    for (const name of requireMonitor ? [`${cacheKey}.m4a`] : [`${cacheKey}.m4a`, `${cacheKey}.5.1.m4a`]) {
+      for (const root of this.cacheRoots()) {
         const item = await stat(path.join(root, name)).catch(() => undefined);
         if (item?.isFile() && item.size > 0) return root;
       }

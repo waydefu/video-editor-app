@@ -93,3 +93,13 @@ describe("SourceService folder selection", () => {
     expect(refreshed.mediaInfo).toEqual(mediaInfo);
   });
 });
+
+it("imports remaining selected files if a selected file disappears and reports the missing file", async () => {
+  const { root, service } = await makeService();
+  const available = path.join(root, "available.mp4");
+  const missing = path.join(root, "missing.mp4");
+  await writeFile(available, "fixture");
+  const result = await service.importSelected([missing, available]);
+  expect(result.addedCount).toBe(1);
+  expect(result.errors).toEqual([expect.stringContaining("missing.mp4")]);
+});

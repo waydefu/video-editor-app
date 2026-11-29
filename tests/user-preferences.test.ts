@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { UserPreferencesStore } from "../src/main/services/user-preferences";
+import { UserPreferencesStore, sanitizePostSuccessPowerPreference } from "../src/main/services/user-preferences";
 
 const roots: string[] = [];
 async function root(): Promise<string> {
@@ -376,4 +376,14 @@ describe("user preferences", () => {
     await store.update({ subtitlePreviewStyle: { ...base, maxCharactersPerLine: Number.NaN } });
     expect(store.snapshot().subtitlePreviewStyle.maxCharactersPerLine).toBeUndefined();
   });
+});
+
+it("does not enable automatic power actions from malformed action or trigger values", () => {
+  expect(sanitizePostSuccessPowerPreference({ enabled: true, trigger: "TYPO", action: "SLEEP" }).enabled).toBe(false);
+  expect(sanitizePostSuccessPowerPreference({ enabled: true, trigger: "RENDER_SUCCESS", action: "TYPO" }).enabled).toBe(
+    false,
+  );
+  expect(
+    sanitizePostSuccessPowerPreference({ enabled: true, trigger: "RENDER_SUCCESS", action: "SLEEP" }).enabled,
+  ).toBe(true);
 });

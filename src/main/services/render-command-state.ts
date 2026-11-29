@@ -17,7 +17,7 @@ export interface RenderCommandHandlers {
   cancel(): Promise<void>;
 }
 
-function redactLocalPaths(message: string): string {
+export function redactLocalPaths(message: string): string {
   return message.replace(/(?:[A-Za-z]:[\\/]|\\\\)[^\r\n"']+/g, "[本機路徑已隱藏]");
 }
 

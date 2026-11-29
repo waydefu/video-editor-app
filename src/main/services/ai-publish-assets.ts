@@ -10,7 +10,7 @@ import type {
 } from "../../shared/domain";
 import { buildTimelinePlan } from "../../shared/timeline-plan";
 import { isValidYoutubeChapterSet, validateYoutubeTitle } from "../../shared/publish-rules";
-import { applyGeneratedDraft, type PublishGenerationInput } from "./publish-generation";
+import { applyGeneratedDraft, type PublishGeneratedDraft, type PublishGenerationInput } from "./publish-generation";
 import { OpenAiProvider } from "./openai-provider";
 import { CodexCliStoryProvider } from "./codex-cli-provider";
 import path from "node:path";
@@ -169,7 +169,7 @@ export class AiPublishAssetsService {
       const outputPath = path.join(directory, `${cacheKey}.jpg`);
       onProgress(86 + index * 4, `正在合成縮圖候選 ${index + 1}／${assets.thumbnails.length}…`);
       try {
-        await renderThumbnail(asset, candidate, outputPath, "jpg");
+        await renderThumbnail(asset, candidate, outputPath, "jpg", undefined, { signal });
         candidate.outputPath = outputPath;
         candidate.previewUrl = `preview-media://publish-thumbnail/${encodeURIComponent(candidate.id)}?key=${cacheKey}`;
       } catch (error) {
@@ -186,6 +186,26 @@ export class AiPublishAssetsService {
     onProgress: (percent: number, detail: string) => void = () => undefined,
   ): Promise<AiPublishGenerationResult> {
     const project = this.store.getProject();
+    const context = this.store.getProjectContext();
+    const mode = options.mode ?? "PRESERVE_USER_EDITED";
+    if (!["FILL_BLANKS", "PRESERVE_USER_EDITED", "REPLACE_AI_DRAFTS"].includes(mode))
+      throw new Error("AI 發布素材重生模式無效。");
+    const assertActive = () => {
+      if (signal?.aborted) throw new DOMException("AI 發布素材分析已取消。", "AbortError");
+    };
+    const validateCommit = (latest: ReturnType<ProjectStore["getProject"]>) => {
+      assertActive();
+      if (
+        !this.store.isCurrentProjectContext(context) ||
+        latest.id !== project.id ||
+        (latest.mainTimelineRevision ?? latest.timelineRevision) !==
+          (project.mainTimelineRevision ?? project.timelineRevision) ||
+        (latest.introTimelineRevision ?? latest.timelineRevision) !==
+          (project.introTimelineRevision ?? project.timelineRevision) ||
+        JSON.stringify(latest.aiPublishAssets) !== JSON.stringify(project.aiPublishAssets)
+      )
+        throw new Error("專案、時間線或發布素材在 AI 生成期間已變更，結果未套用，請重新產生。");
+    };
     const topic = options.topic;
     if (!topic.topic.trim() && !topic.storySummary.trim() && !topic.locations.length)
       throw new Error("請先輸入主題、地點或故事摘要，再產生發布素材。");
@@ -231,6 +251,7 @@ export class AiPublishAssetsService {
       try {
         previewUrl = (await this.previews.ensure(asset.id, "THUMBNAIL", signal)).url;
       } catch (error) {
+        assertActive();
         warnings.push(
           `縮圖候選 ${asset.fileName} 無法建立預覽：${error instanceof Error ? error.message : String(error)}`,
         );
@@ -259,6 +280,7 @@ export class AiPublishAssetsService {
     const analysisFrameDirectory = path.join(this.previews.cacheRoot, "publish-analysis-frames");
     await mkdir(analysisFrameDirectory, { recursive: true });
     for (const selection of visualSelections) {
+      assertActive();
       const asset = assetById.get(selection.assetId);
       if (!asset) continue;
       const candidate = thumbnails.find((item) => item.id === selection.candidateId);
@@ -273,9 +295,13 @@ export class AiPublishAssetsService {
           { ...candidate, style: { ...candidate.style, text: "", overlayOpacityPercent: 0 } },
           framePath,
           "jpg",
+          undefined,
+          { signal },
         );
+        assertActive();
         candidates.push({ ...selection, framePath });
       } catch (error) {
+        assertActive();
         warnings.push(
           `AI 候選影格無法建立：${asset.fileName}；${error instanceof Error ? error.message : String(error)}`,
         );
@@ -305,82 +331,82 @@ export class AiPublishAssetsService {
       })),
       candidates,
     };
-    try {
-      const model =
-        snapshot.accounts.find((item) => item.id === snapshot.activeAccountId)?.visionModel ?? "gpt-5.6-terra";
-      onProgress(55, "正在由 Codex／ChatGPT 分析片頭畫面並主生成標題、縮圖與說明…");
-      const generated = await this.codex.generatePublishAssets(generationInput, model, signal);
+    const persistDraft = async (
+      draft: PublishGeneratedDraft,
+      actualProvider: AiPublishAssets["provider"],
+      actualModel: string | undefined,
+      completion: string,
+    ): Promise<AiPublishGenerationResult> => {
+      validateCommit(this.store.getProject());
       const generatedAt = new Date().toISOString();
-      const generatedAssets = applyGeneratedDraft(project.aiPublishAssets, generated.draft, {
-        topicSnapshot: { ...topic, capturedAt: generatedAt },
-        provider: "CODEX_CHATGPT",
-        model: generated.model,
-        analyzerVersion: PUBLISH_ANALYZER_VERSION,
-        generatedAt,
-        mainTimelineRevision: project.mainTimelineRevision ?? project.timelineRevision,
-        introTimelineRevision: project.introTimelineRevision,
-      });
-      for (const thumbnail of generatedAssets.thumbnails)
-        thumbnail.previewUrl = thumbnails.find(
-          (item) => item.assetId === thumbnail.assetId && item.sourceTimeMs === thumbnail.sourceTimeMs,
-        )?.previewUrl;
-      await this.materializeThumbnailPreviews(generatedAssets, signal, onProgress);
-      onProgress(97, "正在執行可選的 Gemini 第二次復核…");
-      await this.applyGeminiReview(generatedAssets, generationInput, signal);
-      const latest = this.store.getProject();
-      if (
-        latest.id !== project.id ||
-        (latest.mainTimelineRevision ?? latest.timelineRevision) !==
-          (project.mainTimelineRevision ?? project.timelineRevision)
-      )
-        throw new Error("專案或正片時間線在 AI 生成期間已變更，結果未套用，請重新產生。");
-      const updated = await this.store.setAiPublishAssets(generatedAssets);
-      onProgress(100, "ChatGPT 主生成發布素材已保存");
-      return { project: updated, assets: generatedAssets, provider: "CODEX_CHATGPT" as const, model: generated.model };
-    } catch (codexError) {
-      if (signal?.aborted) throw new DOMException("AI 發布素材分析已取消。", "AbortError");
-      warnings.push(
-        `Codex／ChatGPT 主生成失敗：${codexError instanceof Error ? codexError.message : String(codexError)}`,
-      );
-      try {
-        const account = this.aiSettings.getRuntimeAccount();
-        onProgress(65, "ChatGPT 登入模式不可用，改用 OpenAI API 主生成…");
-        const generated = await this.openAi.generatePublishAssets(generationInput, account, signal);
-        const generatedAt = new Date().toISOString();
-        const generatedAssets = applyGeneratedDraft(project.aiPublishAssets, generated.draft, {
+      const assets = applyGeneratedDraft(
+        project.aiPublishAssets,
+        draft,
+        {
           topicSnapshot: { ...topic, capturedAt: generatedAt },
-          provider: "OPENAI_API",
-          model: generated.model,
+          provider: actualProvider,
+          model: actualModel,
           analyzerVersion: PUBLISH_ANALYZER_VERSION,
           generatedAt,
           mainTimelineRevision: project.mainTimelineRevision ?? project.timelineRevision,
           introTimelineRevision: project.introTimelineRevision,
-        });
-        generatedAssets.warnings.unshift(...warnings);
-        for (const thumbnail of generatedAssets.thumbnails)
-          thumbnail.previewUrl = thumbnails.find(
-            (item) => item.assetId === thumbnail.assetId && item.sourceTimeMs === thumbnail.sourceTimeMs,
-          )?.previewUrl;
-        await this.materializeThumbnailPreviews(generatedAssets, signal, onProgress);
-        onProgress(97, "正在執行可選的 Gemini 第二次復核…");
-        await this.applyGeminiReview(generatedAssets, generationInput, signal);
-        const latest = this.store.getProject();
-        if (
-          latest.id !== project.id ||
-          (latest.mainTimelineRevision ?? latest.timelineRevision) !==
-            (project.mainTimelineRevision ?? project.timelineRevision)
-        )
-          throw new Error("專案或正片時間線在 AI 生成期間已變更，結果未套用，請重新產生。");
-        const updated = await this.store.setAiPublishAssets(generatedAssets);
-        onProgress(100, "OpenAI API 備援發布素材已保存");
-        return { project: updated, assets: generatedAssets, provider: "OPENAI_API" as const, model: generated.model };
-      } catch (openAiError) {
-        if (signal?.aborted) throw new DOMException("AI 發布素材分析已取消。", "AbortError");
-        warnings.push(
-          `OpenAI API 備援生成失敗：${openAiError instanceof Error ? openAiError.message : String(openAiError)}`,
-        );
+        },
+        mode,
+      );
+      assets.warnings.unshift(...warnings);
+      for (const thumbnail of assets.thumbnails)
+        thumbnail.previewUrl ??= thumbnails.find(
+          (item) => item.assetId === thumbnail.assetId && item.sourceTimeMs === thumbnail.sourceTimeMs,
+        )?.previewUrl;
+      await this.materializeThumbnailPreviews(assets, signal, onProgress);
+      validateCommit(this.store.getProject());
+      onProgress(97, "正在執行可選的 Gemini 第二次復核…");
+      await this.applyGeminiReview(assets, generationInput, signal);
+      // The review is advisory; don't displace a previous manual choice.
+      if (mode !== "REPLACE_AI_DRAFTS") {
+        const prior = project.aiPublishAssets;
+        if (assets.titles.some((item) => item.id === prior?.selectedTitleId))
+          assets.selectedTitleId = prior?.selectedTitleId;
+        if (assets.thumbnails.some((item) => item.id === prior?.selectedThumbnailId))
+          assets.selectedThumbnailId = prior?.selectedThumbnailId;
       }
+      validateCommit(this.store.getProject());
+      const updated = await this.store.setAiPublishAssets(assets, validateCommit);
+      onProgress(100, completion);
+      return { project: updated, assets, provider: actualProvider, model: actualModel };
+    };
+
+    // Only a failed provider request can choose a fallback. A stale or failed
+    // project commit must propagate, not regenerate and overwrite the project.
+    let generated: Awaited<ReturnType<CodexCliStoryProvider["generatePublishAssets"]>> | undefined;
+    try {
+      assertActive();
+      const model =
+        snapshot.accounts.find((item) => item.id === snapshot.activeAccountId)?.visionModel ?? "gpt-5.6-terra";
+      onProgress(55, "正在由 Codex／ChatGPT 分析片頭畫面並主生成標題、縮圖與說明…");
+      generated = await this.codex.generatePublishAssets(generationInput, model, signal);
+    } catch (codexError) {
+      assertActive();
+      warnings.push(
+        `Codex／ChatGPT 主生成失敗：${codexError instanceof Error ? codexError.message : String(codexError)}`,
+      );
     }
+    if (generated)
+      return persistDraft(generated.draft, "CODEX_CHATGPT", generated.model, "ChatGPT 主生成發布素材已保存");
+    let alternate: Awaited<ReturnType<OpenAiProvider["generatePublishAssets"]>> | undefined;
+    try {
+      assertActive();
+      const account = this.aiSettings.getRuntimeAccount();
+      onProgress(65, "ChatGPT 登入模式不可用，改用 OpenAI API 主生成…");
+      alternate = await this.openAi.generatePublishAssets(generationInput, account, signal);
+    } catch (openAiError) {
+      assertActive();
+      warnings.push(
+        `OpenAI API 備援生成失敗：${openAiError instanceof Error ? openAiError.message : String(openAiError)}`,
+      );
+    }
+    if (alternate) return persistDraft(alternate.draft, "OPENAI_API", alternate.model, "OpenAI API 備援發布素材已保存");
+    validateCommit(this.store.getProject());
     onProgress(80, "正在依 transition-aware timeline 建立離線 fallback 草稿…");
     const draftChapters: PublishChapterCue[] = plan.clips
       .map((clip, index) => ({
@@ -394,38 +420,19 @@ export class AiPublishAssetsService {
     const chapters = isValidYoutubeChapterSet(draftChapters, timelineDurationMs) ? draftChapters : [];
     if (!chapters.length)
       warnings.push("目前正片太短或章節數不足 3 段；章節草稿暫不啟用，請調整時間後再重跑或手動新增。");
-    const generatedAt = new Date().toISOString();
-    const assets: AiPublishAssets = {
-      schemaVersion: 1,
-      topicSnapshot: {
-        ...topic,
-        topic: topic.topic.trim(),
-        storySummary: topic.storySummary.trim(),
-        audiencePromise: topic.audiencePromise.trim(),
-        capturedAt: generatedAt,
+    return persistDraft(
+      {
+        titles,
+        description: `${topic.storySummary.trim() || `${subject}的旅程紀錄。`}\n\n${topic.audiencePromise.trim() || "用畫面認識這段旅程的特色與故事。"}`,
+        englishSummary: `A visual journey through ${subject}.`,
+        hashtags: ["#旅遊", `#${subject.replace(/\s+/g, "")}`].slice(0, 5),
+        thumbnails,
+        chapters,
+        warnings: [],
       },
-      titles,
-      description: `${topic.storySummary.trim() || `${subject}的旅程紀錄。`}\n\n${topic.audiencePromise.trim() || "用畫面認識這段旅程的特色與故事。"}`,
-      englishSummary: `A visual journey through ${subject}.`,
-      hashtags: ["#旅遊", `#${subject.replace(/\s+/g, "")}`].slice(0, 5),
-      thumbnails,
-      chapters,
-      selectedTitleId: titles[0]?.id,
-      selectedThumbnailId: thumbnails[0]?.id,
       provider,
       model,
-      analyzerVersion: PUBLISH_ANALYZER_VERSION,
-      generatedAt,
-      mainTimelineRevision: project.mainTimelineRevision ?? project.timelineRevision,
-      introTimelineRevision: project.introTimelineRevision,
-      stale: false,
-      userEdited: false,
-      warnings,
-    };
-    await this.materializeThumbnailPreviews(assets, signal, onProgress);
-    await this.applyGeminiReview(assets, generationInput, signal);
-    const updated = await this.store.setAiPublishAssets(assets);
-    onProgress(100, "發布素材候選已保存");
-    return { project: updated, assets, provider, model };
+      "發布素材候選已保存",
+    );
   }
 }

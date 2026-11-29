@@ -153,7 +153,10 @@ export function sanitizePostSuccessPowerPreference(value: unknown): PostSuccessP
   return {
     // Opt-in must be the literal boolean true. Old settings never gain power
     // behavior merely because a new version introduces this preference.
-    enabled: candidate.enabled === true,
+    enabled:
+      candidate.enabled === true &&
+      (candidate.trigger === "RENDER_SUCCESS" || candidate.trigger === "YOUTUBE_UPLOAD_SUCCESS") &&
+      (candidate.action === "HIBERNATE" || candidate.action === "SLEEP" || candidate.action === "SHUTDOWN"),
     trigger: candidate.trigger === "YOUTUBE_UPLOAD_SUCCESS" ? "YOUTUBE_UPLOAD_SUCCESS" : "RENDER_SUCCESS",
     action: candidate.action === "HIBERNATE" || candidate.action === "SLEEP" ? candidate.action : "SHUTDOWN",
   };

@@ -448,7 +448,7 @@ export function buildWatermarkFilterChain(
     const x = item.position === "LOWER_LEFT" ? margin.toString() : `w-text_w-${margin}`;
     const fontSize = Math.max(10, Math.round(item.fontSize1080p * scale));
     const lineSpacing = item.layout === "STACKED_TWO_LINES" ? Math.round(-15 * scale) : 0;
-    return `drawtext=fontfile='${escapeFfmpegFilterPath(fontFilePath)}':textfile='${escapeFfmpegFilterPath(textFilePath)}':reload=0:fontcolor=white:fontsize=${fontSize}:line_spacing=${lineSpacing}:x=${x}:y=h-text_h-${margin}:box=1:boxcolor=black@${ffmpegNumber(normalized.boxOpacityPercent / 100)}:boxborderw=${boxBorder}:shadowcolor=black@${ffmpegNumber(shadowOpacity)}:shadowx=${shadow}:shadowy=${shadow}:alpha='${alpha}':enable='${enable}'`;
+    return `drawtext=fontfile='${escapeFfmpegFilterPath(fontFilePath)}':textfile='${escapeFfmpegFilterPath(textFilePath)}':expansion=none:reload=0:fontcolor=white:fontsize=${fontSize}:line_spacing=${lineSpacing}:x=${x}:y=h-text_h-${margin}:box=1:boxcolor=black@${ffmpegNumber(normalized.boxOpacityPercent / 100)}:boxborderw=${boxBorder}:shadowcolor=black@${ffmpegNumber(shadowOpacity)}:shadowx=${shadow}:shadowy=${shadow}:alpha='${alpha}':enable='${enable}'`;
   };
   return `${draw(normalized.chinese, resources.chineseTextFilePath, resources.chineseFontFilePath, 0.65)},${draw(normalized.english, resources.englishTextFilePath, resources.englishFontFilePath, 0.55)}`;
 }
@@ -615,7 +615,7 @@ export function buildConcatFilterGraph(
       const line1Path = escapeFfmpegFilterPath(card.line1TextFilePath);
       const line2Path = escapeFfmpegFilterPath(card.line2TextFilePath);
       filters.push(
-        `[${baseVideoLabel}]tpad=stop_mode=clone:stop_duration=7,trim=duration=${ffmpegNumber(input.durationMs / 1000)},drawbox=x=0:y=0:w=iw:h=ih:color=black@${ffmpegNumber(card.overlayOpacityPercent / 100)}:t=fill,drawtext=fontfile='${fontPath}':textfile='${line1Path}':fontcolor=white:fontsize=${line1Size}:x=(w-text_w)/2:y=(h-text_h)/2-${Math.round(lineGap / 2)}:shadowcolor=black@0.85:shadowx=${shadow}:shadowy=${shadow},drawtext=fontfile='${fontPath}':textfile='${line2Path}':fontcolor=white:fontsize=${line2Size}:x=(w-text_w)/2:y=(h-text_h)/2+${Math.round(lineGap / 2)}:shadowcolor=black@0.85:shadowx=${shadow}:shadowy=${shadow},setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v${index}]`,
+        `[${baseVideoLabel}]tpad=stop_mode=clone:stop_duration=7,trim=duration=${ffmpegNumber(input.durationMs / 1000)},drawbox=x=0:y=0:w=iw:h=ih:color=black@${ffmpegNumber(card.overlayOpacityPercent / 100)}:t=fill,drawtext=fontfile='${fontPath}':textfile='${line1Path}':expansion=none:fontcolor=white:fontsize=${line1Size}:x=(w-text_w)/2:y=(h-text_h)/2-${Math.round(lineGap / 2)}:shadowcolor=black@0.85:shadowx=${shadow}:shadowy=${shadow},drawtext=fontfile='${fontPath}':textfile='${line2Path}':expansion=none:fontcolor=white:fontsize=${line2Size}:x=(w-text_w)/2:y=(h-text_h)/2+${Math.round(lineGap / 2)}:shadowcolor=black@0.85:shadowx=${shadow}:shadowy=${shadow},setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v${index}]`,
       );
     }
     if (input.isImage && input.photoSoundEnabled && input.photoSoundInputIndex !== undefined) {
@@ -843,12 +843,36 @@ export function runFfmpegWithProgress(
     let latestSpeed: number | undefined;
     let smoothedSpeed: number | undefined;
     let resourceStopError: Error | undefined;
+    let processError: Error | undefined;
+    let processExited = false;
+    let stopRequested = false;
     const progressStartedAt = Date.now();
 
     if (child.pid) context?.onProcessStarted?.(child.pid);
 
+    const forceKill = () => {
+      if (processExited) return;
+      try {
+        child.kill();
+      } catch {
+        // A child may already have exited; its close event owns settlement.
+      }
+    };
+    const requestStop = () => {
+      if (processExited || stopRequested) return;
+      stopRequested = true;
+      cancellationRequested = true;
+      try {
+        child.stdin.write("q\n");
+        child.stdin.end();
+      } catch {
+        forceKill();
+      }
+      forceKillTimer = setTimeout(forceKill, 8_000);
+    };
+
     const sampleResources = async () => {
-      if (resourceSampleActive || !child.pid || !context) return;
+      if (processExited || resourceSampleActive || !child.pid || !context) return;
       resourceSampleActive = true;
       try {
         latestResources = await captureSystemResources(context.outputPath, {
@@ -863,16 +887,9 @@ export function runFfmpegWithProgress(
         });
         await context.onResourceSnapshot?.(latestResources);
       } catch (error) {
-        if (error instanceof DiskSpacePauseError && !resourceStopError) {
+        if (error instanceof DiskSpacePauseError && !resourceStopError && !processExited) {
           resourceStopError = error;
-          cancellationRequested = true;
-          try {
-            child.stdin.write("q\n");
-            child.stdin.end();
-          } catch {
-            child.kill();
-          }
-          forceKillTimer = setTimeout(() => child.kill(), 8_000);
+          requestStop();
         }
         // Ordinary telemetry failures are diagnostic only. A deliberate
         // DiskSpacePauseError requests a graceful FFmpeg stop before ENOSPC.
@@ -930,29 +947,23 @@ export function runFfmpegWithProgress(
       stderr = `${stderr}${chunk}`.slice(-24_000);
     });
 
-    const onAbort = () => {
-      cancellationRequested = true;
-      try {
-        child.stdin.write("q\n");
-        child.stdin.end();
-      } catch {
-        child.kill();
-      }
-      forceKillTimer = setTimeout(() => child.kill(), 8_000);
-    };
+    const onAbort = requestStop;
     signal?.addEventListener("abort", onAbort, { once: true });
-    child.once("error", async (error) => {
+    if (signal?.aborted) onAbort(); // covers synchronous abort during process-start callback
+    const stopMonitoring = () => {
+      processExited = true;
       if (forceKillTimer) clearTimeout(forceKillTimer);
       if (resourceTimer) clearInterval(resourceTimer);
       signal?.removeEventListener("abort", onAbort);
-      await resourceSamplePromise.catch(() => undefined);
-      if (child.pid) context?.onProcessFinished?.(child.pid);
-      reject(error);
+    };
+    child.once("error", (error) => {
+      processError = error;
     });
-    child.once("exit", async (code) => {
-      if (forceKillTimer) clearTimeout(forceKillTimer);
-      if (resourceTimer) clearInterval(resourceTimer);
-      signal?.removeEventListener("abort", onAbort);
+    child.once("exit", stopMonitoring);
+    // exit can precede the final stderr/progress bytes. close is emitted only
+    // after the child's stdio has closed (also after a failed spawn).
+    child.once("close", async (code) => {
+      stopMonitoring();
       // Do not publish/discard a completed checkpoint while a final telemetry
       // callback can still save a stale PENDING snapshot behind it.
       await resourceSamplePromise.catch(() => undefined);
@@ -961,6 +972,8 @@ export function runFfmpegWithProgress(
         reject(resourceStopError);
       } else if (cancellationRequested || signal?.aborted) {
         resolve({ cancelled: true, outTimeMs });
+      } else if (processError) {
+        reject(processError);
       } else if (code === 0) {
         resolve({ cancelled: false, outTimeMs: expectedDurationMs });
       } else {
@@ -1418,15 +1431,16 @@ function waitWithAbort(milliseconds: number, signal?: AbortSignal): Promise<void
       reject(new DOMException("轉檔已取消。", "AbortError"));
       return;
     }
-    const timer = setTimeout(resolve, milliseconds);
-    signal?.addEventListener(
-      "abort",
-      () => {
-        clearTimeout(timer);
-        reject(new DOMException("轉檔已取消。", "AbortError"));
-      },
-      { once: true },
-    );
+    const onAbort = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      reject(new DOMException("轉檔已取消。", "AbortError"));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, milliseconds);
+    signal?.addEventListener("abort", onAbort, { once: true });
   });
 }
 

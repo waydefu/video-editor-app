@@ -801,6 +801,79 @@ describe("persistent render checkpoint", () => {
     expect((await store.load(checkpoint.projectId))!.segments[0]!.outputPath).toBe(source);
   });
 
+  it("preserves an externally replaced old path after relocation registry publication", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "render-checkpoint-migrate-artifact-"));
+    roots.push(root);
+    const sourceRoot = path.join(root, "E-temp");
+    const destinationRoot = path.join(root, "C-temp");
+    let source = "";
+    const store = new RenderCheckpointStore(path.join(root, "state"), async (from, to) => {
+      await rename(from, to);
+      await rm(source);
+      await writeFile(source, "unrelated external replacement");
+    });
+    const checkpoint = await store.create(
+      "be234567-abcd-4def-8123-0123456789ab",
+      "2026-09-29T00:00:00.000Z",
+      "signature",
+      "NORMAL",
+      path.join(root, "out.mp4"),
+      { ...request(), tempLocations: [{ id: "primary", path: sourceRoot, role: "PRIMARY", enabled: true }] },
+      sourceRoot,
+    );
+    source = path.join(root, "legacy-external", "owned.mkv");
+    await mkdir(path.dirname(source), { recursive: true });
+    await runProcess("ffmpeg", [
+      "-hide_banner",
+      "-loglevel",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "color=c=navy:s=160x90:r=30:d=1",
+      "-c:v",
+      "libx264",
+      "-pix_fmt",
+      "yuv420p",
+      "-an",
+      "-y",
+      source,
+    ]);
+    const segment = {
+      id: "owned",
+      level: 1,
+      index: 1,
+      status: "PENDING" as const,
+      outputPath: source,
+      durationMs: 1_000,
+    };
+    checkpoint.segments = [segment];
+    await store.completeSegment(checkpoint, segment);
+    const collisionPath = path.join(destinationRoot, path.basename(checkpoint.workRoot), "owned-owned.mkv");
+    await mkdir(path.dirname(collisionPath), { recursive: true });
+    await writeFile(collisionPath, "must not overwrite");
+    await store.authorizeRecoveryTempLocation(checkpoint.projectId, checkpoint.checkpointId, {
+      id: "fallback",
+      path: destinationRoot,
+      role: "FALLBACK",
+      enabled: true,
+    });
+    const result = await store.migrateCompletedArtifacts(
+      checkpoint.projectId,
+      checkpoint.checkpointId,
+      [segment.id],
+      destinationRoot,
+    );
+    const restored = await store.load(checkpoint.projectId);
+
+    expect(result).toMatchObject({ migratedArtifactIds: ["owned"], sourcePreservedArtifactIds: ["owned"] });
+    await expect(readFile(source, "utf8")).resolves.toBe("unrelated external replacement");
+    await expect(readFile(collisionPath, "utf8")).resolves.toBe("must not overwrite");
+    await expect(stat(restored!.segments[0]!.outputPath)).resolves.toMatchObject({ size: segment.sizeBytes });
+    expect(restored!.segments[0]!.outputPath).not.toBe(collisionPath);
+    expect(restored!.segments[0]!.tempLocationId).toBe("fallback");
+  }, 30_000);
+
   it("preserves the source when atomic relocation-registry publication fails", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "render-checkpoint-registry-failure-"));
     roots.push(root);
@@ -1093,4 +1166,63 @@ describe("persistent render checkpoint", () => {
     expect(timingHistory).toContain('"attemptElapsedMs":43210');
     if (status === "CANCELLED") expect(await store.offer(checkpoint.projectId)).toBeUndefined();
   });
+});
+
+it("does not checkpoint a prepared destination replaced while another artifact is being copied", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "render-migration-external-swap-"));
+  roots.push(root);
+  const sourceRoot = path.join(root, "old-temp");
+  const destinationRoot = path.join(root, "new-temp");
+  const store = new RenderCheckpointStore(path.join(root, "state"));
+  const checkpoint = await store.create(
+    "bf234567-abcd-4def-8123-0123456789ac",
+    "2026-09-29T00:00:00.000Z",
+    "signature",
+    "NORMAL",
+    path.join(root, "out.mp4"),
+    {
+      ...request(),
+      tempLocations: [
+        { id: "primary", path: sourceRoot, role: "PRIMARY", enabled: true },
+        { id: "fallback", path: destinationRoot, role: "FALLBACK", enabled: true },
+      ],
+    },
+    sourceRoot,
+  );
+  const sources = ["one", "two"].map((name) => path.join(checkpoint.workRoot, `${name}.mkv`));
+  const bytes = ["verified segment one", "verified segment two"];
+  await Promise.all(sources.map((file, index) => writeFile(file, bytes[index]!)));
+  checkpoint.segments = sources.map((outputPath, index) => ({
+    id: `segment-${index}`,
+    level: 1,
+    index,
+    status: "COMPLETED",
+    outputPath,
+    durationMs: 1_000,
+    sizeBytes: Buffer.byteLength(bytes[index]!),
+    sha256: createHash("sha256").update(bytes[index]!).digest("hex").toUpperCase(),
+  }));
+  await store.save(checkpoint);
+  const firstDestination = path.join(destinationRoot, path.basename(checkpoint.workRoot), "segment-0-one.mkv");
+  let swapped = false;
+  vi.spyOn(store, "validateSegment").mockImplementation(async (segment) => {
+    if (segment.outputPath.startsWith(destinationRoot) && segment.outputPath.includes("segment-1") && !swapped) {
+      swapped = true;
+      await rm(firstDestination);
+      await writeFile(firstDestination, "external file; must not delete");
+    }
+    return true;
+  });
+  await expect(
+    store.migrateCompletedArtifacts(
+      checkpoint.projectId,
+      checkpoint.checkpointId,
+      ["segment-0", "segment-1"],
+      destinationRoot,
+    ),
+  ).rejects.toThrow(/目的地.*變更/);
+  const restored = await store.load(checkpoint.projectId);
+  expect(restored!.segments.map((segment) => segment.outputPath)).toEqual(sources);
+  await Promise.all(sources.map((file, index) => expect(readFile(file, "utf8")).resolves.toBe(bytes[index])));
+  await expect(readFile(firstDestination, "utf8")).resolves.toBe("external file; must not delete");
 });

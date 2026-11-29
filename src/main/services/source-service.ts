@@ -73,21 +73,29 @@ export class SourceService {
   ): Promise<ImportResult> {
     const files: string[] = [];
     let unsupportedCount = 0;
+    const errors: string[] = [];
 
     for (const selectedPath of selectedPaths) {
       throwIfAborted(signal);
-      const selectedStat = await stat(selectedPath);
+      let selectedStat;
+      try {
+        selectedStat = await stat(selectedPath);
+      } catch (error) {
+        errors.push(`${path.basename(selectedPath)}：${error instanceof Error ? error.message : String(error)}`);
+        continue;
+      }
       if (selectedStat.isDirectory()) {
-        const discovered = await this.walkDirectory(selectedPath, signal, (currentName) => {
+        const discovered = await this.walkDirectory(selectedPath, signal, (currentName, count) => {
           onProgress?.({
             phase: "DISCOVERING",
-            discovered: files.length,
+            discovered: files.length + count,
             processed: 0,
             currentName,
           });
         });
         files.push(...discovered.files);
         unsupportedCount += discovered.unsupportedCount;
+        errors.push(...discovered.errors);
       } else if (selectedStat.isFile()) {
         if (kindForPath(selectedPath)) files.push(selectedPath);
         else unsupportedCount += 1;
@@ -98,7 +106,6 @@ export class SourceService {
     const existingIds = new Set(project.sources.map((asset) => asset.id));
     const uniqueSelected = new Set<string>();
     const assets: SourceAsset[] = [];
-    const errors: string[] = [];
     let duplicateCount = 0;
     let nextOrder = project.sources.reduce((max, asset) => Math.max(max, asset.addedOrder), -1) + 1;
 
@@ -273,32 +280,38 @@ export class SourceService {
   private async walkDirectory(
     directoryPath: string,
     signal?: AbortSignal,
-    onDiscovered?: (name: string) => void,
-  ): Promise<{ files: string[]; unsupportedCount: number }> {
+    onDiscovered?: (name: string, count: number) => void,
+  ): Promise<{ files: string[]; unsupportedCount: number; errors: string[] }> {
     const files: string[] = [];
     let unsupportedCount = 0;
     const pending = [directoryPath];
+    const errors: string[] = [];
 
     while (pending.length > 0) {
       throwIfAborted(signal);
       const currentDirectory = pending.pop()!;
-      const directory = await opendir(currentDirectory);
-      for await (const entry of directory) {
-        throwIfAborted(signal);
-        if (entry.isSymbolicLink()) continue;
-        const entryPath = path.join(currentDirectory, entry.name);
-        if (entry.isDirectory()) pending.push(entryPath);
-        else if (entry.isFile()) {
-          if (kindForPath(entryPath)) {
-            files.push(entryPath);
-            onDiscovered?.(entry.name);
-          } else {
-            unsupportedCount += 1;
+      try {
+        const directory = await opendir(currentDirectory);
+        for await (const entry of directory) {
+          throwIfAborted(signal);
+          if (entry.isSymbolicLink()) continue;
+          const entryPath = path.join(currentDirectory, entry.name);
+          if (entry.isDirectory()) pending.push(entryPath);
+          else if (entry.isFile()) {
+            if (kindForPath(entryPath)) {
+              files.push(entryPath);
+              onDiscovered?.(entry.name, files.length);
+            } else {
+              unsupportedCount += 1;
+            }
           }
         }
+      } catch (error) {
+        throwIfAborted(signal);
+        errors.push(`${path.basename(currentDirectory)}：${error instanceof Error ? error.message : String(error)}`);
       }
     }
-    return { files, unsupportedCount };
+    return { files, unsupportedCount, errors };
   }
 }
 

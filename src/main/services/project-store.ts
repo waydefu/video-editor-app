@@ -947,24 +947,30 @@ export class ProjectStore {
     patch: SourceTechnicalPatch,
   ): Promise<SourceAsset | undefined> {
     let patched: SourceAsset | undefined;
+    // Apply the same guarded technical update to historic snapshots after the
+    // durable write succeeds. Undo should restore user edits, not roll back
+    // newer filesystem/probe facts (or turn a READY source back into PENDING).
+    const patchSnapshot = (project: ProjectManifest): SourceAsset | undefined => {
+      const index = project.sources.findIndex((item) => item.id === assetId);
+      if (index < 0) return;
+      const existing = project.sources[index];
+      if (existing.sourcePath !== guard.sourcePath) return;
+      if (guard.sizeBytes !== undefined && existing.sizeBytes !== guard.sizeBytes) return;
+      if (guard.fileModifiedAt !== undefined && existing.fileModifiedAt !== guard.fileModifiedAt) return;
+      // An older concurrent probe failure must not downgrade already available metadata.
+      if (patch.metadataState === "FAILED" && existing.metadataState === "READY") return existing;
+      project.sources[index] = { ...existing, ...patch };
+      return project.sources[index];
+    };
     await this.mutate(
       (project) => {
-        const index = project.sources.findIndex((item) => item.id === assetId);
-        if (index < 0) return;
-        const existing = project.sources[index];
-        if (existing.sourcePath !== guard.sourcePath) return;
-        if (guard.sizeBytes !== undefined && existing.sizeBytes !== guard.sizeBytes) return;
-        if (guard.fileModifiedAt !== undefined && existing.fileModifiedAt !== guard.fileModifiedAt) return;
-        // An older concurrent probe failure must not downgrade already available metadata.
-        if (patch.metadataState === "FAILED" && existing.metadataState === "READY") {
-          patched = clone(existing);
-          return;
-        }
-        project.sources[index] = { ...existing, ...patch };
-        patched = clone(project.sources[index]);
+        const result = patchSnapshot(project);
+        if (result) patched = clone(result);
       },
       false,
       context,
+      undefined,
+      patchSnapshot,
     );
     return patched;
   }
@@ -1086,8 +1092,12 @@ export class ProjectStore {
 
   async setProjectColorSettings(settings: ProjectColorSettings): Promise<ProjectManifest> {
     return this.mutate((project) => {
-      project.colorSettings = normalizeProjectColorSettings(settings);
-      this.bumpTimeline(project, project.colorSettings.applyToMain ? "BOTH" : "INTRO");
+      const previous = project.colorSettings;
+      const next = normalizeProjectColorSettings(settings);
+      if (previous.introPresetId === next.introPresetId && previous.applyToMain === next.applyToMain) return;
+      project.colorSettings = next;
+      // Removing a previously applied Main colour effect is also a visual edit.
+      this.bumpTimeline(project, previous.applyToMain || next.applyToMain ? "BOTH" : "INTRO");
     });
   }
 
@@ -1195,7 +1205,13 @@ export class ProjectStore {
       const asset = project.sources[index];
       if (asset.kind !== "IMAGE") throw new Error("只有照片可以設定顯示時間。");
       updated = { ...asset, imageDurationMs: validateImageDurationMs(durationMs) };
+      if (updated.imageDurationMs === asset.imageDurationMs) return;
       project.sources[index] = updated;
+      // Main photo insertions use the source's global duration, including on
+      // manifest migration. Keep every live occurrence consistent with it.
+      project.mediaInsertions = project.mediaInsertions.map((item) =>
+        item.insertedAssetId === assetId ? { ...item, sourceInMs: 0, sourceOutMs: updated.imageDurationMs! } : item,
+      );
       this.bumpTimeline(project, "BOTH");
       this.syncTimelineSubtitles(previous, project, ["MAIN", "INTRO"]);
     });
@@ -1296,7 +1312,8 @@ export class ProjectStore {
         previousTimelineIndex,
         previousPendingIndex:
           previousPlacement === "PENDING"
-            ? (existingOccurrence?.previousPendingIndex ?? currentPendingIndex)
+            ? (existingOccurrence?.previousPendingIndex ??
+              this.virtualPendingOrder(project, insertedAssetId, currentPendingIndex))
             : undefined,
         createdAt: new Date().toISOString(),
         insertionAudio: defaultInsertionAudioSettings(inserted.kind, inserted.photoSoundEnabled !== false),
@@ -1368,16 +1385,28 @@ export class ProjectStore {
         !project.mediaInsertions.some((item) => item.insertedAssetId === insertion.insertedAssetId)
       ) {
         if (insertion.previousPlacement === "PENDING") {
-          const restoreIndex = Math.max(
-            0,
-            Math.min(project.pendingAssetIds.length, insertion.previousPendingIndex ?? project.pendingAssetIds.length),
-          );
+          const previousIndex = insertion.previousPendingIndex ?? project.pendingAssetIds.length;
+          const stillHiddenBefore = new Set(
+            project.mediaInsertions
+              .filter(
+                (item) =>
+                  item.previousPlacement === "PENDING" &&
+                  item.previousPendingIndex !== undefined &&
+                  item.previousPendingIndex < previousIndex,
+              )
+              .map((item) => item.insertedAssetId),
+          ).size;
+          const restoreIndex = Math.max(0, Math.min(project.pendingAssetIds.length, previousIndex - stillHiddenBefore));
           project.pendingAssetIds.splice(restoreIndex, 0, insertion.insertedAssetId);
         } else {
-          const stillHiddenBefore = project.mediaInsertions.filter(
-            (item) =>
-              item.previousPlacement !== "PENDING" && item.previousTimelineIndex < insertion.previousTimelineIndex,
-          ).length;
+          const stillHiddenBefore = new Set(
+            project.mediaInsertions
+              .filter(
+                (item) =>
+                  item.previousPlacement !== "PENDING" && item.previousTimelineIndex < insertion.previousTimelineIndex,
+              )
+              .map((item) => item.insertedAssetId),
+          ).size;
           const restoreIndex = insertion.previousTimelineIndex - stillHiddenBefore;
           project.timelineOrder.splice(
             Math.max(0, Math.min(project.timelineOrder.length, restoreIndex)),
@@ -1802,8 +1831,13 @@ export class ProjectStore {
     });
   }
 
-  async setAiPublishAssets(assets: AiPublishAssets): Promise<ProjectManifest> {
+  async setAiPublishAssets(
+    assets: AiPublishAssets,
+    validateCommit?: (project: ProjectManifest) => void,
+  ): Promise<ProjectManifest> {
     return this.mutate((project) => {
+      // Validate the generator snapshot inside the serialized write, not merely before enqueueing.
+      validateCommit?.(project);
       if (
         !assets ||
         typeof assets !== "object" ||
@@ -1885,14 +1919,33 @@ export class ProjectStore {
       });
   }
 
+  private virtualPendingOrder(project: ProjectManifest, assetId: string, visibleIndex: number): number {
+    const order = [...project.pendingAssetIds];
+    // The newly hidden asset was removed just before its occurrence is recorded.
+    if (visibleIndex >= 0) order.splice(visibleIndex, 0, assetId);
+    const restored = new Set(order);
+    for (const insertion of project.mediaInsertions
+      .filter((item) => item.previousPlacement === "PENDING" && item.previousPendingIndex !== undefined)
+      .sort((left, right) => left.previousPendingIndex! - right.previousPendingIndex!)) {
+      if (restored.has(insertion.insertedAssetId)) continue;
+      restored.add(insertion.insertedAssetId);
+      order.splice(Math.max(0, Math.min(order.length, insertion.previousPendingIndex!)), 0, insertion.insertedAssetId);
+    }
+    return Math.max(0, order.indexOf(assetId));
+  }
+
   private virtualTimelineOrder(project: ProjectManifest): string[] {
     const order = [...project.timelineOrder];
+    const restored = new Set(order);
     for (const insertion of project.mediaInsertions
       .filter((item) => item.previousPlacement !== "PENDING")
       .sort(
         (left, right) =>
           left.previousTimelineIndex - right.previousTimelineIndex || left.sequenceIndex - right.sequenceIndex,
       )) {
+      // Several insertion occurrences hide only one top-level asset.
+      if (restored.has(insertion.insertedAssetId)) continue;
+      restored.add(insertion.insertedAssetId);
       order.splice(Math.max(0, Math.min(order.length, insertion.previousTimelineIndex)), 0, insertion.insertedAssetId);
     }
     return order;
@@ -2038,6 +2091,7 @@ export class ProjectStore {
     recordHistory = true,
     context?: ProjectContext,
     signal?: AbortSignal,
+    rebaseHistory?: (snapshot: ProjectManifest) => unknown,
   ): Promise<ProjectManifest> {
     let result!: ProjectManifest;
     const operation = this.writeChain.then(async () => {
@@ -2064,6 +2118,8 @@ export class ProjectStore {
         this.undoStack.push(previous);
         if (this.undoStack.length > this.historyLimit) this.undoStack.shift();
         this.redoStack = [];
+      } else if (rebaseHistory) {
+        for (const snapshot of [...this.undoStack, ...this.redoStack]) rebaseHistory(snapshot);
       }
       this.current = next;
       this.emitChanged(previous, next);

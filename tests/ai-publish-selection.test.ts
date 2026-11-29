@@ -1,6 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import type { ProjectManifest, SourceAsset } from "../src/shared/domain";
-import { selectPublishVisualCandidates } from "../src/main/services/ai-publish-assets";
+import { AiPublishAssetsService, selectPublishVisualCandidates } from "../src/main/services/ai-publish-assets";
+
+vi.mock("../src/main/services/thumbnail-render", () => ({ renderThumbnail: vi.fn(async () => undefined) }));
 
 function source(id: string, fileName: string): SourceAsset {
   return {
@@ -23,59 +28,63 @@ function source(id: string, fileName: string): SourceAsset {
   };
 }
 
+function projectFixture() {
+  const introA = source("a", "片頭人物.mp4");
+  const introB = source("b", "片頭景觀.mp4");
+  const main = source("c", "正片內容.mp4");
+  const project = {
+    schemaVersion: 16,
+    id: "publish-selection",
+    name: "AI 發布候選",
+    sourcePolicy: "READ_ONLY",
+    previewPolicy: "DERIVED_CACHE_ONLY_NOT_MASTER",
+    previewerVersion: "preview-v5-orientation-planar-safe",
+    sortMode: "MANUAL_ORDER",
+    createdAt: "2026-09-01T00:00:00.000Z",
+    updatedAt: "2026-09-01T00:00:00.000Z",
+    sources: [introA, introB, main],
+    timelineOrder: [main.id],
+    pendingAssetIds: [],
+    excludedMainAssetIds: [],
+    recentMainRemovals: [],
+    introSegments: [
+      {
+        id: "intro-a",
+        assetId: introA.id,
+        fileName: introA.fileName,
+        inMs: 2_000,
+        outMs: 8_000,
+        score: 90,
+        reasons: ["人物"],
+      },
+      {
+        id: "intro-b",
+        assetId: introB.id,
+        fileName: introB.fileName,
+        inMs: 10_000,
+        outMs: 16_000,
+        score: 88,
+        reasons: ["景觀"],
+      },
+    ],
+    introTargetDurationMs: 12_000,
+    introSegmentMaxDurationMs: 15_000,
+    introExcludedSegmentIds: [],
+    recentIntroRemovals: [],
+    placementDecisions: [],
+    mediaInsertions: [],
+    bgmTracks: [],
+    sourceAudioVolumePercent: 100,
+    subtitleCues: [],
+    timelineRevision: 1,
+    subtitleTimelineRevision: 1,
+    audioMixPolicy: "ORIGINAL_PLUS_BGM_LIMITED_0_95",
+  } as ProjectManifest;
+  return { project, introA, introB, main };
+}
 describe("AI publish visual candidate selection", () => {
   it("prioritizes the selected Intro time ranges before Main timeline frames", () => {
-    const introA = source("a", "片頭人物.mp4");
-    const introB = source("b", "片頭景觀.mp4");
-    const main = source("c", "正片內容.mp4");
-    const project = {
-      schemaVersion: 16,
-      id: "publish-selection",
-      name: "AI 發布候選",
-      sourcePolicy: "READ_ONLY",
-      previewPolicy: "DERIVED_CACHE_ONLY_NOT_MASTER",
-      previewerVersion: "preview-v5-orientation-planar-safe",
-      sortMode: "MANUAL_ORDER",
-      createdAt: "2026-09-01T00:00:00.000Z",
-      updatedAt: "2026-09-01T00:00:00.000Z",
-      sources: [introA, introB, main],
-      timelineOrder: [main.id],
-      pendingAssetIds: [],
-      excludedMainAssetIds: [],
-      recentMainRemovals: [],
-      introSegments: [
-        {
-          id: "intro-a",
-          assetId: introA.id,
-          fileName: introA.fileName,
-          inMs: 2_000,
-          outMs: 8_000,
-          score: 90,
-          reasons: ["人物"],
-        },
-        {
-          id: "intro-b",
-          assetId: introB.id,
-          fileName: introB.fileName,
-          inMs: 10_000,
-          outMs: 16_000,
-          score: 88,
-          reasons: ["景觀"],
-        },
-      ],
-      introTargetDurationMs: 12_000,
-      introSegmentMaxDurationMs: 15_000,
-      introExcludedSegmentIds: [],
-      recentIntroRemovals: [],
-      placementDecisions: [],
-      mediaInsertions: [],
-      bgmTracks: [],
-      sourceAudioVolumePercent: 100,
-      subtitleCues: [],
-      timelineRevision: 1,
-      subtitleTimelineRevision: 1,
-      audioMixPolicy: "ORIGINAL_PLUS_BGM_LIMITED_0_95",
-    } as ProjectManifest;
+    const { project, introA, introB, main } = projectFixture();
     expect(selectPublishVisualCandidates(project)).toEqual([
       expect.objectContaining({ candidateId: "thumbnail-1", assetId: introA.id, sourceTimeMs: 5_000, origin: "INTRO" }),
       expect.objectContaining({
@@ -87,4 +96,79 @@ describe("AI publish visual candidate selection", () => {
       expect.objectContaining({ candidateId: "thumbnail-3", assetId: main.id, sourceTimeMs: 15_000, origin: "MAIN" }),
     ]);
   });
+  it.each(["persist failure", "cancel", "intro revision change"] as const)(
+    "does not fallback or commit stale provider results: %s",
+    async (failure) => {
+      const root = await mkdtemp(path.join(os.tmpdir(), "ai-publish-service-"));
+      try {
+        const { project } = projectFixture();
+        project.mainTimelineRevision = 1;
+        project.introTimelineRevision = 1;
+        const controller = new AbortController();
+        const current = structuredClone(project);
+        const context = { projectId: project.id, generation: 1 };
+        const store = {
+          getProject: () => structuredClone(current),
+          getProjectContext: () => context,
+          isCurrentProjectContext: () => true,
+          getAsset: () => undefined,
+          setAiPublishAssets: vi.fn(async (_assets: any, check: (p: ProjectManifest) => void) => {
+            check(current);
+            throw new Error("disk failure");
+          }),
+        };
+        const codex = {
+          generatePublishAssets: vi.fn(async () => {
+            if (failure === "cancel") controller.abort();
+            if (failure === "intro revision change") current.introTimelineRevision = 2;
+            return {
+              model: "fake-codex-for-test",
+              draft: {
+                titles: [],
+                description: "",
+                englishSummary: "",
+                hashtags: [],
+                thumbnails: [],
+                chapters: [],
+                warnings: [],
+              },
+            };
+          }),
+        };
+        const openAi = {
+          generatePublishAssets: vi.fn(async () => {
+            throw new Error("must not call");
+          }),
+        };
+        const settings = {
+          getSnapshot: () => ({ accounts: [] }),
+          getRuntimeGeminiReview: () => ({ enabled: false, model: "gemini-test" }),
+        };
+        const previews = { cacheRoot: root, ensure: vi.fn(async () => ({ url: "preview" })) };
+        const service = new AiPublishAssetsService(
+          store as never,
+          {} as never,
+          previews as never,
+          {} as never,
+          settings as never,
+          openAi as never,
+          codex as never,
+        );
+        const promise = service.generate(
+          { topic: { topic: "test", locations: [], storySummary: "", audiencePromise: "", capturedAt: "" } },
+          controller.signal,
+        );
+        if (failure === "persist failure") {
+          await expect(promise).rejects.toThrow("disk failure");
+          expect(store.setAiPublishAssets).toHaveBeenCalledOnce();
+        } else {
+          await expect(promise).rejects.toThrow();
+          expect(store.setAiPublishAssets).not.toHaveBeenCalled();
+        }
+        expect(openAi.generatePublishAssets).not.toHaveBeenCalled();
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
 });

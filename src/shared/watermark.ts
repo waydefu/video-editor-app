@@ -102,7 +102,10 @@ export function watermarkAppliesToPurpose(settings: WatermarkSettings, purpose: 
 export function watermarkRenderedText(settings: WatermarkTextSettings): string {
   if (settings.layout === "SINGLE_LINE") return settings.text.replace(/\n+/g, " ");
   if (settings.text.includes("\n")) return settings.text;
-  const characters = [...settings.text];
+  const characters = Array.from(
+    new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(settings.text),
+    ({ segment }) => segment,
+  );
   const split = Math.ceil(characters.length / 2);
   return `${characters.slice(0, split).join("")}\n${characters.slice(split).join("")}`;
 }

@@ -74,6 +74,21 @@ function closestSufficientMoveSet(
  * artifacts to close the primary shortfall. Every destructive action remains
  * a proposal requiring a fresh check and explicit user confirmation.
  */
+function locationIdentity(location: RenderTempLocationStatus) {
+  return [
+    location.id,
+    location.path,
+    location.volume,
+    location.role,
+    location.available,
+    location.enabled,
+    location.allowFallback,
+    location.freeBytes,
+    location.reserveBytes,
+    location.schedulableBytes,
+  ];
+}
+
 export function buildResumeStoragePlan(input: ResumeStoragePlannerInput): ResumeStoragePlan {
   const primarySchedulable = Math.max(0, input.primary.schedulableBytes);
   const shortfallBytes = Math.max(0, input.peakAdditionalBytes - primarySchedulable);
@@ -81,16 +96,26 @@ export function buildResumeStoragePlan(input: ResumeStoragePlannerInput): Resume
     .update(
       JSON.stringify({
         checkpointId: input.checkpointId,
-        primaryFreeBytes: input.primary.freeBytes,
-        primaryReserveBytes: input.primary.reserveBytes,
-        fallbackFreeBytes: input.fallback?.freeBytes,
-        fallbackReserveBytes: input.fallback?.reserveBytes,
+        // Consent must bind the concrete routing and capacity state, not merely
+        // stable location IDs: the user may have edited a same-volume path.
+        primary: locationIdentity(input.primary),
+        fallback: input.fallback && locationIdentity(input.fallback),
         peakAdditionalBytes: input.peakAdditionalBytes,
         nextJobBytes: input.nextJobBytes,
-        cleanup: (input.cleanupCandidates ?? []).map((item) => [item.artifactId, item.sizeBytes, item.safeToDelete]),
+        cleanup: (input.cleanupCandidates ?? []).map((item) => [
+          item.artifactId,
+          item.path,
+          item.drive,
+          item.sizeBytes,
+          item.safeToDelete,
+          item.referencedByCurrentCheckpoint,
+        ]),
         moves: (input.moveCandidates ?? []).map((item) => [
           item.artifactId,
           item.sizeBytes,
+          item.sourcePath,
+          item.sourceLocationId,
+          item.destinationPath,
           item.destinationLocationId,
         ]),
       }),
@@ -110,7 +135,8 @@ export function buildResumeStoragePlan(input: ResumeStoragePlannerInput): Resume
     return { ...base, action: "RESUME", reason: "主要 TEMP 可容納剩餘同時峰值。" };
   }
 
-  const fallback = input.fallback;
+  const fallback = input.fallback?.allowFallback !== false ? input.fallback : undefined;
+  const onOtherVolume = fallback && fallback.volume.toUpperCase() !== input.primary.volume.toUpperCase();
   if (!input.primary.available) {
     if (fallback?.available && fallback.schedulableBytes >= Math.max(1, input.nextJobBytes)) {
       return {
@@ -125,7 +151,12 @@ export function buildResumeStoragePlan(input: ResumeStoragePlannerInput): Resume
   }
 
   const cleanup = (input.cleanupCandidates ?? [])
-    .filter((item) => item.safeToDelete && !item.referencedByCurrentCheckpoint)
+    .filter(
+      (item) =>
+        item.safeToDelete &&
+        !item.referencedByCurrentCheckpoint &&
+        item.drive.toUpperCase() === input.primary.volume.toUpperCase(),
+    )
     .sort((left, right) => right.sizeBytes - left.sizeBytes);
   const cleanupBytes = cleanup.reduce((sum, item) => sum + item.sizeBytes, 0);
   if (cleanupBytes >= shortfallBytes && cleanup.length) {
@@ -146,7 +177,7 @@ export function buildResumeStoragePlan(input: ResumeStoragePlannerInput): Resume
     };
   }
 
-  if (fallback?.available && fallback.schedulableBytes >= Math.max(1, input.nextJobBytes)) {
+  if (onOtherVolume && fallback.available && fallback.schedulableBytes >= Math.max(1, input.nextJobBytes)) {
     return {
       ...base,
       action: "REDIRECT_FUTURE_JOBS",
@@ -156,7 +187,7 @@ export function buildResumeStoragePlan(input: ResumeStoragePlannerInput): Resume
     };
   }
 
-  if (fallback?.available) {
+  if (onOtherVolume && fallback.available) {
     const availableForCopy = Math.max(0, fallback.schedulableBytes);
     // Estimates are not byte-exact forecasts. Avoid a plan that clears the
     // threshold by only a few MiB: target 5% extra, with a 512 MiB minimum,

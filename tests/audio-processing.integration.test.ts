@@ -250,7 +250,7 @@ describe("actual FFmpeg audio processing", () => {
     const probed = await new MediaProbe().probe(previewPath);
     expect(Math.abs((probed.durationMs ?? 0) - created.durationMs)).toBeLessThanOrEqual(75);
 
-    const stalePartial = path.join(previewRoot, ".orphan.partial.m4a");
+    const stalePartial = path.join(previewRoot, `.${"a".repeat(64)}.11111111-1111-1111-1111-111111111111.partial.m4a`);
     await writeFile(stalePartial, "temporary");
     const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60_000);
     await utimes(stalePartial, twoHoursAgo, twoHoursAgo);

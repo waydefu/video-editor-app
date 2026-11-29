@@ -4,7 +4,7 @@ import { networkInterfaces } from "node:os";
 import QRCode from "qrcode";
 import type { RemoteControlStatus, RemoteRenderSnapshot } from "../../shared/domain";
 import { REMOTE_CSS, REMOTE_HTML, REMOTE_JS } from "./remote-control-ui";
-import type { RenderCommandState } from "./render-command-state";
+import { redactLocalPaths, type RenderCommandState } from "./render-command-state";
 
 const PAIRING_TTL_MS = 10 * 60_000;
 const SESSION_TTL_MS = 8 * 60 * 60_000;
@@ -12,6 +12,7 @@ const SESSION_IDLE_MS = 30 * 60_000;
 const MAX_BODY_BYTES = 4_096;
 const BODY_READ_TIMEOUT_MS = 10_000;
 const STOP_DRAIN_MS = 1_000;
+const MAX_SESSION_EVENT_STREAMS = 4;
 
 interface PairingSecret {
   tokenHash: string;
@@ -123,7 +124,12 @@ async function readJsonBody(request: IncomingMessage): Promise<Record<string, un
     clearTimeout(deadline);
   }
   if (!chunks.length) return {};
-  const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    throw new Error("請求格式無效。");
+  }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("請求格式無效。");
   return parsed as Record<string, unknown>;
 }
@@ -413,6 +419,13 @@ export class RemoteControlServer {
         return;
       }
       if (request.method === "GET" && url.pathname === "/api/events") {
+        if (
+          [...this.clients.values()].filter((session) => session === authenticatedSession).length >=
+          MAX_SESSION_EVENT_STREAMS
+        ) {
+          json(response, 429, { error: "已達遠端事件串流連線上限，請關閉其他分頁。" });
+          return;
+        }
         response.writeHead(200, {
           "Content-Type": "text/event-stream; charset=utf-8",
           "Cache-Control": "no-store",
@@ -420,16 +433,16 @@ export class RemoteControlServer {
           "X-Accel-Buffering": "no",
         });
         const initial = this.renderState.snapshot();
-        response.write(`id: ${initial.revision}\nevent: snapshot\ndata:${JSON.stringify(initial)}\n\n`);
         const keepAlive = setInterval(() => {
           if (!this.sessionValid(authenticatedSession)) response.end();
-          else response.write(": keepalive\n\n");
+          else this.writeEvent(response, ": keepalive\n\n");
         }, 15_000);
         this.clients.set(response, authenticatedSession);
         response.once("close", () => {
           clearInterval(keepAlive);
           this.clients.delete(response);
         });
+        this.writeEvent(response, `id: ${initial.revision}\nevent: snapshot\ndata:${JSON.stringify(initial)}\n\n`);
         return;
       }
       if (request.method === "POST" && url.pathname === "/api/command/cancel-intent") {
@@ -495,7 +508,16 @@ export class RemoteControlServer {
       }
       json(response, 404, { error: "找不到此遠端控制功能。" });
     } catch (error) {
-      json(response, 400, { error: error instanceof Error ? error.message : String(error) });
+      json(response, 400, { error: redactLocalPaths(error instanceof Error ? error.message : String(error)) });
+    }
+  }
+
+  // A remote receiver may be stalled for hours during a long render. Drop the
+  // connection as soon as its outgoing buffer fills; its reconnect receives a fresh snapshot.
+  private writeEvent(client: ServerResponse, data: string): void {
+    if (!client.write(data)) {
+      this.clients.delete(client);
+      client.destroy();
     }
   }
 
@@ -503,7 +525,7 @@ export class RemoteControlServer {
     const packet = `id: ${snapshot.revision}\nevent: snapshot\ndata:${JSON.stringify(snapshot)}\n\n`;
     for (const [client, session] of this.clients) {
       if (!this.sessionValid(session)) client.end();
-      else client.write(packet);
+      else this.writeEvent(client, packet);
     }
     this.notifyStatus();
   }

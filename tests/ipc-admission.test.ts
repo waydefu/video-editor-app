@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ProjectStore } from "../src/main/services/project-store";
 import { registerIpc } from "../src/main/ipc";
+import { PostSuccessPowerScheduler } from "../src/main/services/post-success-power";
 
 const mock = vi.hoisted(() => ({
   handlers: new Map<string, Function>(),
@@ -350,4 +351,47 @@ it("YouTube account mutation, authentication and a thumbnail retry cannot race a
   finish(outputOk);
   await uploading;
   await expect(invoke("youtube:disconnect")).resolves.toEqual({ disconnected: true });
+});
+
+it("cancels an already scheduled power action when the user disables it in preferences", async () => {
+  const scheduler = new PostSuccessPowerScheduler({ executor: vi.fn(async () => undefined) });
+  const original = { enabled: true, trigger: "RENDER_SUCCESS", action: "SHUTDOWN" } as const;
+  const disabled = { ...original, enabled: false };
+  scheduler.notifySuccess("RENDER_SUCCESS", original);
+  try {
+    const { invoke } = await setup((args) => {
+      args[16] = { update: vi.fn(async () => ({ renderDefaults: { postSuccessPower: disabled } })) };
+      args[26] = scheduler;
+    });
+    await invoke("preferences:update", { renderDefaults: { postSuccessPower: disabled } });
+    expect(scheduler.status().state).toBe("CANCELLED");
+  } finally {
+    scheduler.stop();
+  }
+});
+
+it("cancels a scheduled power action immediately even when saving the disable preference fails", async () => {
+  const scheduler = new PostSuccessPowerScheduler({ executor: vi.fn(async () => undefined) });
+  const original = { enabled: true, trigger: "RENDER_SUCCESS", action: "SHUTDOWN" } as const;
+  const disabled = { ...original, enabled: false };
+  let rejectWrite!: (reason: Error) => void;
+  const pending = new Promise((_resolve, reject) => {
+    rejectWrite = reject;
+  });
+  scheduler.notifySuccess("RENDER_SUCCESS", original);
+  try {
+    const { invoke } = await setup((args) => {
+      args[16] = { update: vi.fn(() => pending) };
+      args[26] = scheduler;
+    });
+    const result = invoke("preferences:update", { renderDefaults: { postSuccessPower: disabled } });
+    const rejection = expect(result).rejects.toThrow("disk full");
+    const stateAtRequest = scheduler.status().state;
+    rejectWrite(new Error("disk full"));
+    await rejection;
+    expect(stateAtRequest).toBe("CANCELLED");
+    expect(scheduler.status().state).toBe("CANCELLED");
+  } finally {
+    scheduler.stop();
+  }
 });

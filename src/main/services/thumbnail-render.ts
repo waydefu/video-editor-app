@@ -31,6 +31,30 @@ export async function renderThumbnail(
   options: ThumbnailRenderOptions = {},
 ): Promise<{ sizeBytes: number; width: 1280; height: 720 }> {
   if (!asset.sourcePath || !path.isAbsolute(asset.sourcePath)) throw new Error("縮圖來源路徑無效。");
+  if (!path.isAbsolute(outputPath) || (format !== "jpg" && format !== "png"))
+    throw new Error("縮圖輸出位置或格式無效。");
+  if (options.signal?.aborted) throw new DOMException("縮圖產出已取消。", "AbortError");
+  const style = candidate.style;
+  if (
+    !style ||
+    typeof style.text !== "string" ||
+    ![
+      style.overlayOpacityPercent,
+      style.fontSizePx,
+      style.outlineWidthPx,
+      style.textXPercent,
+      style.textYPercent,
+    ].every(Number.isFinite)
+  )
+    throw new Error("縮圖樣式數值無效。");
+  if (asset.kind === "VIDEO" && (!Number.isFinite(candidate.sourceTimeMs) || candidate.sourceTimeMs < 0))
+    throw new Error("縮圖來源時間無效。");
+  // Keep the existing 80 UTF-16 unit limit, without cutting any grapheme.
+  let literalText = "";
+  for (const { segment } of new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(style.text)) {
+    if (literalText.length + segment.length > 80) break;
+    literalText += segment;
+  }
   const extension = path.extname(outputPath).toLowerCase();
   if ((format === "jpg" && extension !== ".jpg" && extension !== ".jpeg") || (format === "png" && extension !== ".png"))
     throw new Error("縮圖輸出副檔名與格式不一致。");
@@ -44,15 +68,15 @@ export async function renderThumbnail(
   const partial = `${outputPath}.${process.pid}.${randomUUID()}.partial${extension}`;
   const textPath = `${partial}.txt`;
   try {
-    await writeFile(textPath, candidate.style.text.slice(0, 80), "utf8");
+    await writeFile(textPath, literalText, "utf8");
     const scalePad = "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2:black";
     const overlay =
       candidate.style.overlayOpacityPercent > 0
         ? `,drawbox=x=0:y=0:w=iw:h=ih:color=black@${Math.max(0, Math.min(100, candidate.style.overlayOpacityPercent)) / 100}:t=fill`
         : "";
     const textColor = HEX_COLOR.test(candidate.style.textColor) ? candidate.style.textColor : "#FFFFFF";
-    const text = candidate.style.text.trim()
-      ? `,drawtext=fontfile='${escapeFilterPath(fontPath())}':textfile='${escapeFilterPath(textPath)}':fontcolor=${textColor}:fontsize=${Math.max(18, Math.min(180, Math.round(candidate.style.fontSizePx)))}:borderw=${Math.max(0, Math.min(12, Math.round(candidate.style.outlineWidthPx)))}:bordercolor=black:x=w*${Math.max(0, Math.min(100, candidate.style.textXPercent)) / 100}-text_w/2:y=h*${Math.max(0, Math.min(100, candidate.style.textYPercent)) / 100}-text_h/2`
+    const text = literalText.trim()
+      ? `,drawtext=fontfile='${escapeFilterPath(fontPath())}':textfile='${escapeFilterPath(textPath)}':expansion=none:fontcolor=${textColor}:fontsize=${Math.max(18, Math.min(180, Math.round(candidate.style.fontSizePx)))}:borderw=${Math.max(0, Math.min(12, Math.round(candidate.style.outlineWidthPx)))}:bordercolor=black:x=w*${Math.max(0, Math.min(100, candidate.style.textXPercent)) / 100}-text_w/2:y=h*${Math.max(0, Math.min(100, candidate.style.textYPercent)) / 100}-text_h/2`
       : "";
     const args = [
       "-y",
@@ -98,7 +122,7 @@ function runThumbnailFfmpeg(executable: string, args: string[], signal?: AbortSi
     const onAbort = () => child.kill();
     signal?.addEventListener("abort", onAbort, { once: true });
     child.stderr?.on("data", (chunk) => {
-      stderr += String(chunk);
+      stderr = (stderr + String(chunk)).slice(-4_000);
     });
     child.once("error", (error) => {
       signal?.removeEventListener("abort", onAbort);

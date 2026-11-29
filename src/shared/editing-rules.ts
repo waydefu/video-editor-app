@@ -298,6 +298,7 @@ export function validateBgmTrack(track: BgmTrack): BgmTrack {
     (track.resolutionStatus === "NEEDS_LOCAL_FILE" || track.sourceKind === "YOUTUBE_REFERENCE") &&
     !track.sourcePath
   ) {
+    if (!Number.isFinite(track.timelineInMs) || track.timelineInMs < 0) throw new Error("配樂時間範圍無效。");
     let sourceUrl: URL;
     try {
       sourceUrl = new URL(track.sourceUrl ?? "");

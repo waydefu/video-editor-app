@@ -1310,6 +1310,7 @@ describe("concat preview integration", () => {
     expect(filterGraphFromScript).toContain("xfade");
     expect(filterGraphFromScript).toContain("drawbox=x=0:y=0:w=iw:h=ih:color=black@0.62");
     expect(filterGraphFromScript).toContain("drawtext=fontfile=");
+    expect(filterGraphFromScript.match(/:expansion=none/g)).toHaveLength(2);
     expect(filterGraphFromScript.length).toBeGreaterThan(500);
     expect((await readdir(root)).filter((name) => name.endsWith(".filtergraph.txt"))).toEqual([]);
     expect((await readdir(root)).filter((name) => name.includes("main-start-line"))).toEqual([]);

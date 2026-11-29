@@ -9,6 +9,7 @@ import {
   youtubeTextLength,
 } from "../../shared/publish-rules";
 import { formatDuration } from "../format";
+import { useProjectOperationLifetime } from "../project-operation-lifetime";
 import { SafeDefaultButton } from "./SafeDefaultButton";
 
 interface Props {
@@ -36,6 +37,7 @@ function exportText(text: string): void {
 }
 
 export function AiPublishStudio({ project, onProjectUpdated, onClose }: Props) {
+  const captureOperation = useProjectOperationLifetime(project.id);
   const [assets, setAssets] = useState<AiPublishAssets | null>(() =>
     project.aiPublishAssets ? structuredClone(project.aiPublishAssets) : null,
   );
@@ -45,7 +47,10 @@ export function AiPublishStudio({ project, onProjectUpdated, onClose }: Props) {
     percent: number;
     detail: string;
   }>();
-  const [busy, setBusy] = useState(false);
+  const [generating, setGenerating] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const busy = generating || saving;
+  const assetsRevision = useRef(0);
   const [dirty, setDirty] = useState(false);
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
@@ -57,21 +62,32 @@ export function AiPublishStudio({ project, onProjectUpdated, onClose }: Props) {
   const selectedTitle = assets?.titles.find((item) => item.id === assets.selectedTitleId);
   const selectedThumbnail = assets?.thumbnails.find((item) => item.id === assets.selectedThumbnailId);
   useEffect(() => {
+    const revision = assetsRevision.current;
+    let active = true;
     void window.sourceApp
       .getAiPublishAssets?.()
       .then((value) => {
-        if (value) setAssets(value);
+        if (active && revision === assetsRevision.current && value) setAssets(value);
       })
       .catch(() => undefined);
     window.sourceApp.onPublishProgress?.(setProgress);
-    return () => window.sourceApp.clearPublishProgressListeners?.();
+    return () => {
+      active = false;
+      window.sourceApp.clearPublishProgressListeners?.();
+    };
   }, []);
   const update = (next: AiPublishAssets) => {
+    if (busy) return;
+    assetsRevision.current += 1;
     setAssets(next);
     setDirty(true);
   };
   const save = async () => {
-    if (!assets || !window.sourceApp.setAiPublishAssets) return;
+    if (!assets || !window.sourceApp.setAiPublishAssets || busy) return false;
+    const isCurrent = captureOperation();
+    assetsRevision.current += 1;
+    setSaving(true);
+    setError(undefined);
     try {
       if (window.sourceApp.setAiStoryContext)
         await window.sourceApp.setAiStoryContext({
@@ -81,18 +97,25 @@ export function AiPublishStudio({ project, onProjectUpdated, onClose }: Props) {
           storySummary: topic.storySummary.trim(),
           audiencePromise: topic.audiencePromise.trim(),
         });
+      if (!isCurrent()) return false;
       const saved = await window.sourceApp.setAiPublishAssets(assets);
+      if (!isCurrent()) return false;
       onProjectUpdated(saved);
       setAssets(saved.aiPublishAssets ?? assets);
       setDirty(false);
       setNotice("AI 發布素材已保存。");
+      return true;
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
+      return false;
+    } finally {
+      setSaving(false);
     }
   };
   const generate = async () => {
-    if (!window.sourceApp.generateAiPublishAssets) return;
-    setBusy(true);
+    if (!window.sourceApp.generateAiPublishAssets || dirty || busy) return;
+    assetsRevision.current += 1;
+    setGenerating(true);
     setError(undefined);
     try {
       const result = await window.sourceApp.generateAiPublishAssets({
@@ -116,10 +139,12 @@ export function AiPublishStudio({ project, onProjectUpdated, onClose }: Props) {
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
-      setBusy(false);
+      setGenerating(false);
     }
   };
-  const requestClose = () => (dirty ? setClosePrompt(true) : onClose());
+  const requestClose = () => {
+    if (!busy) dirty ? setClosePrompt(true) : onClose();
+  };
   const prompt = useMemo(
     () =>
       JSON.stringify(
@@ -148,7 +173,7 @@ export function AiPublishStudio({ project, onProjectUpdated, onClose }: Props) {
               若已設定，只做第二次復核。標題、縮圖與說明都可在這裡直接修改。
             </p>
           </div>
-          <button className="icon-button" onClick={requestClose} aria-label="關閉">
+          <button disabled={busy} className="icon-button" onClick={requestClose} aria-label="關閉">
             ×
           </button>
         </header>
@@ -158,11 +183,16 @@ export function AiPublishStudio({ project, onProjectUpdated, onClose }: Props) {
             <div className="publish-topic-grid">
               <label>
                 主題
-                <input value={topic.topic} onChange={(e) => setTopic({ ...topic, topic: e.target.value })} />
+                <input
+                  disabled={busy}
+                  value={topic.topic}
+                  onChange={(e) => setTopic({ ...topic, topic: e.target.value })}
+                />
               </label>
               <label>
                 地點
                 <input
+                  disabled={busy}
                   value={topic.locations.join(", ")}
                   onChange={(e) =>
                     setTopic({
@@ -178,6 +208,7 @@ export function AiPublishStudio({ project, onProjectUpdated, onClose }: Props) {
               <label>
                 故事／特色
                 <textarea
+                  disabled={busy}
                   value={topic.storySummary}
                   onChange={(e) => setTopic({ ...topic, storySummary: e.target.value })}
                 />
@@ -185,16 +216,18 @@ export function AiPublishStudio({ project, onProjectUpdated, onClose }: Props) {
               <label>
                 觀眾承諾
                 <textarea
+                  disabled={busy}
                   value={topic.audiencePromise}
                   onChange={(e) => setTopic({ ...topic, audiencePromise: e.target.value })}
                 />
               </label>
             </div>
             <div className="concat-footer-actions">
-              <button className="ai-intro-button" disabled={busy} onClick={() => void generate()}>
+              <button className="ai-intro-button" disabled={busy || dirty} onClick={() => void generate()}>
                 ✦ 產生／重跑
               </button>
-              {busy && (
+              {dirty && <small>請先保存人工修改，再重新產生候選。</small>}
+              {generating && (
                 <button className="cancel-button" onClick={() => void window.sourceApp.cancelAiPublishAssets?.()}>
                   取消
                 </button>
@@ -264,6 +297,7 @@ export function AiPublishStudio({ project, onProjectUpdated, onClose }: Props) {
                     key={item.id}
                   >
                     <input
+                      disabled={busy}
                       type="radio"
                       checked={item.id === assets.selectedTitleId}
                       onChange={() =>
@@ -275,6 +309,7 @@ export function AiPublishStudio({ project, onProjectUpdated, onClose }: Props) {
                       }
                     />
                     <input
+                      disabled={busy}
                       value={item.text}
                       maxLength={100}
                       onChange={(e) => {
@@ -306,6 +341,7 @@ export function AiPublishStudio({ project, onProjectUpdated, onClose }: Props) {
                 <label className="publish-wide-field">
                   說明
                   <textarea
+                    disabled={busy}
                     value={assets.description}
                     maxLength={5000}
                     onChange={(e) =>
@@ -320,6 +356,7 @@ export function AiPublishStudio({ project, onProjectUpdated, onClose }: Props) {
                 <label className="publish-wide-field">
                   English summary
                   <textarea
+                    disabled={busy}
                     value={assets.englishSummary}
                     onChange={(e) =>
                       update({
@@ -333,6 +370,7 @@ export function AiPublishStudio({ project, onProjectUpdated, onClose }: Props) {
                 <label className="publish-wide-field">
                   Hashtags
                   <input
+                    disabled={busy}
                     value={assets.hashtags.join(" ")}
                     onChange={(e) =>
                       update({
@@ -344,6 +382,7 @@ export function AiPublishStudio({ project, onProjectUpdated, onClose }: Props) {
                   />
                 </label>
                 <button
+                  disabled={busy}
                   className="secondary-button"
                   onClick={() =>
                     exportText(
@@ -361,15 +400,21 @@ export function AiPublishStudio({ project, onProjectUpdated, onClose }: Props) {
                   後仍需人工確認。
                 </p>
                 <textarea
+                  disabled={busy}
                   className="publish-prompt-box"
                   value={externalJson || prompt}
                   onChange={(e) => setExternalJson(e.target.value)}
                 />
                 <div className="concat-footer-actions">
-                  <button className="secondary-button" onClick={() => navigator.clipboard?.writeText(prompt)}>
+                  <button
+                    disabled={busy}
+                    className="secondary-button"
+                    onClick={() => navigator.clipboard?.writeText(prompt)}
+                  >
                     複製提示詞
                   </button>
                   <button
+                    disabled={busy}
                     className="secondary-button"
                     onClick={() => {
                       try {
@@ -440,6 +485,7 @@ export function AiPublishStudio({ project, onProjectUpdated, onClose }: Props) {
                       <img src={item.previewUrl ?? ""} alt={`AI 縮圖候選 ${index + 1}：${item.reason}`} />
                       <label>
                         <input
+                          disabled={busy}
                           type="radio"
                           checked={item.id === assets.selectedThumbnailId}
                           onChange={() =>
@@ -458,6 +504,7 @@ export function AiPublishStudio({ project, onProjectUpdated, onClose }: Props) {
                         {item.reason}
                       </small>
                       <input
+                        disabled={busy}
                         aria-label={`縮圖候選 ${index + 1} 顯示文字`}
                         value={item.style.text}
                         onChange={(e) =>
@@ -480,6 +527,7 @@ export function AiPublishStudio({ project, onProjectUpdated, onClose }: Props) {
                         }
                       />
                       <button
+                        disabled={busy}
                         className="secondary-button"
                         onClick={async () => {
                           const output = await window.sourceApp.choosePublishThumbnailOutput?.("jpg");
@@ -503,6 +551,7 @@ export function AiPublishStudio({ project, onProjectUpdated, onClose }: Props) {
                         本機合成另存 JPG
                       </button>
                       <button
+                        disabled={busy}
                         className="secondary-button"
                         onClick={async () => {
                           const imported = await window.sourceApp.choosePublishThumbnailImport?.();
@@ -536,6 +585,7 @@ export function AiPublishStudio({ project, onProjectUpdated, onClose }: Props) {
                 {assets.chapters.map((cue) => (
                   <div className="publish-chapter-row" key={cue.id}>
                     <input
+                      disabled={busy}
                       type="number"
                       value={Math.round(cue.startMs)}
                       onChange={(e) =>
@@ -555,6 +605,7 @@ export function AiPublishStudio({ project, onProjectUpdated, onClose }: Props) {
                       }
                     />
                     <input
+                      disabled={busy}
                       value={cue.title}
                       onChange={(e) =>
                         update({
@@ -573,6 +624,7 @@ export function AiPublishStudio({ project, onProjectUpdated, onClose }: Props) {
                       }
                     />
                     <button
+                      disabled={busy}
                       className="danger-text"
                       onClick={() =>
                         update({
@@ -592,6 +644,7 @@ export function AiPublishStudio({ project, onProjectUpdated, onClose }: Props) {
                   第一段 00:00、至少 3 段、遞增、每段至少 10 秒；目前 {assets.chapters.length} 段。
                 </p>
                 <button
+                  disabled={busy}
                   className="secondary-button"
                   onClick={() => {
                     const last = assets.chapters.at(-1);
@@ -615,11 +668,12 @@ export function AiPublishStudio({ project, onProjectUpdated, onClose }: Props) {
                 </button>
               </section>
               <section className="setting-block publish-save-row">
-                <span>{assets.userEdited ? "有未保存編輯" : "已保存"}</span>
-                <button className="primary-button" disabled={!dirty} onClick={() => void save()}>
+                <span>{dirty ? "有未保存編輯" : "已保存"}</span>
+                <button className="primary-button" disabled={busy || !dirty} onClick={() => void save()}>
                   保存
                 </button>
                 <button
+                  disabled={busy}
                   className="secondary-button"
                   onClick={() => selectedTitle && navigator.clipboard?.writeText(selectedTitle.text)}
                 >
@@ -631,7 +685,7 @@ export function AiPublishStudio({ project, onProjectUpdated, onClose }: Props) {
         </div>
         <footer className="settings-footer">
           <p>縮圖會自動以片頭優先的可追溯影格合成；本版不捏造來源畫面，也不會改寫原始素材。</p>
-          <button className="secondary-button" onClick={requestClose}>
+          <button disabled={busy} className="secondary-button" onClick={requestClose}>
             完成
           </button>
         </footer>
@@ -640,16 +694,19 @@ export function AiPublishStudio({ project, onProjectUpdated, onClose }: Props) {
             <strong>有未保存修改</strong>
             <p>要保存後離開，還是放棄修改？</p>
             <button
+              disabled={busy}
               className="primary-button"
               onClick={async () => {
-                await save();
-                setClosePrompt(false);
-                onClose();
+                if (await save()) {
+                  setClosePrompt(false);
+                  onClose();
+                }
               }}
             >
               保存並離開
             </button>
             <button
+              disabled={busy}
               className="danger-secondary-button"
               onClick={() => {
                 setClosePrompt(false);

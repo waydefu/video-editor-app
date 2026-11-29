@@ -1,8 +1,9 @@
-import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import jpeg from "jpeg-js";
+import { finalizePartialOutput } from "./atomic-output";
 import type { AiAvailableModel, AiModelCatalog, AiVisionTestResult } from "../../shared/domain";
 
 type Provider = "OPENAI" | "GEMINI";
@@ -19,6 +20,8 @@ export function configureAiModelCatalogRoot(rootDir: string): void {
 export function getAiModelCatalogRoot(): string {
   return aiModelCatalogRoot;
 }
+
+const catalogWrites = new Map<string, Promise<unknown>>();
 
 const OPENAI_MODELS = "https://api.openai.com/v1/models";
 const GEMINI_MODELS = "https://generativelanguage.googleapis.com/v1beta/models";
@@ -101,7 +104,7 @@ export class AiModelCatalogService {
     rootDir: string,
     private readonly fetcher: FetchLike = fetch,
   ) {
-    this.filePath = path.join(rootDir, "settings", "ai-model-catalog.json");
+    this.filePath = path.resolve(rootDir, "settings", "ai-model-catalog.json");
   }
 
   async refresh(provider: Provider, key: string, selectedModel = "auto"): Promise<AiModelCatalog> {
@@ -118,15 +121,17 @@ export class AiModelCatalogService {
         candidate: true,
         capability: "UNKNOWN" as const,
       }));
-    const catalog: AiModelCatalog = {
-      provider,
-      models: await this.withSavedReadiness(provider, apiKey, models),
-      updatedAt: new Date().toISOString(),
-      selectionMode: selectedModel.toLowerCase() === "auto" ? "AUTO" : "MANUAL",
-      ...(selectedModel.toLowerCase() !== "auto" ? { selectedModelId: selectedModel } : {}),
-    };
-    await this.saveCatalog(provider, apiKey, catalog);
-    return catalog;
+    return this.queueWrite(async () => {
+      const catalog: AiModelCatalog = {
+        provider,
+        models: await this.withSavedReadiness(provider, apiKey, models),
+        updatedAt: new Date().toISOString(),
+        selectionMode: selectedModel.toLowerCase() === "auto" ? "AUTO" : "MANUAL",
+        ...(selectedModel.toLowerCase() !== "auto" ? { selectedModelId: selectedModel } : {}),
+      };
+      await this.saveCatalog(provider, apiKey, catalog);
+      return catalog;
+    });
   }
 
   async test(provider: Provider, key: string, model: string): Promise<AiVisionTestResult> {
@@ -159,7 +164,6 @@ export class AiModelCatalogService {
             try {
               if (provider === "OPENAI") await this.testOpenAi(apiKey, candidate.id);
               else await this.testGemini(apiKey, candidate.id);
-              await this.markCapability(provider, apiKey, candidate.id, "READY");
               targetModel = candidate.id;
               break;
             } catch (probeError) {
@@ -173,6 +177,7 @@ export class AiModelCatalogService {
             throw new Error("Auto 找不到通過圖片與結構化輸出測試的模型；請手動選擇候選模型再試一次。");
         } else {
           targetModel = verified.sort((a, b) => autoRank(a.id) - autoRank(b.id) || a.id.localeCompare(b.id))[0].id;
+          result.modelId = targetModel;
           // A connection test must make a current request, not report cached readiness as success.
           if (provider === "OPENAI") await this.testOpenAi(apiKey, targetModel);
           else await this.testGemini(apiKey, targetModel);
@@ -182,18 +187,24 @@ export class AiModelCatalogService {
         else await this.testGemini(apiKey, targetModel);
       }
       result.modelId = targetModel;
+      // Persist any catalog readiness before reporting success for the tested model.
+      await this.markCapability(provider, apiKey, targetModel, "READY");
       result.authentication = true;
       result.modelAccess = true;
       result.visionSupported = true;
       result.structuredOutputSupported = true;
       result.ok = true;
       result.message = `模型 ${targetModel} 已通過圖片與結構化輸出實際測試。`;
-      await this.markCapability(provider, apiKey, targetModel, "READY");
     } catch (error) {
       result.message = error instanceof Error ? error.message : "模型測試失敗。";
       if (/HTTP 401/.test(result.message)) result.message = "API 金鑰無效或已撤銷（HTTP 401）。";
-      if ([400, 404, 422].includes(statusFromError(error)))
-        await this.markCapability(provider, apiKey, result.modelId ?? model, "UNSUPPORTED");
+      if ([400, 404, 422].includes(statusFromError(error))) {
+        try {
+          await this.markCapability(provider, apiKey, result.modelId ?? model, "UNSUPPORTED");
+        } catch {
+          result.message += " 無法保存模型相容性狀態，請重新整理模型目錄。";
+        }
+      }
     }
     result.latencyMs = Date.now() - started;
     return result;
@@ -356,10 +367,28 @@ export class AiModelCatalogService {
       throw new Error("Gemini 圖片測試沒有確認預期的 JSON 結果。");
   }
 
+  private queueWrite<T>(write: () => Promise<T>): Promise<T> {
+    const prior = catalogWrites.get(this.filePath) ?? Promise.resolve();
+    const task = prior.then(write, write);
+    catalogWrites.set(this.filePath, task);
+    const clear = () => {
+      if (catalogWrites.get(this.filePath) === task) catalogWrites.delete(this.filePath);
+    };
+    void task.then(clear, clear);
+    return task;
+  }
+
   private async readFile(): Promise<CatalogFile> {
     try {
       const parsed: unknown = JSON.parse(await readFile(this.filePath, "utf8"));
-      if (parsed && typeof parsed === "object" && (parsed as CatalogFile).schemaVersion === 1)
+      if (
+        parsed &&
+        typeof parsed === "object" &&
+        (parsed as CatalogFile).schemaVersion === 1 &&
+        (parsed as CatalogFile).catalogs &&
+        typeof (parsed as CatalogFile).catalogs === "object" &&
+        !Array.isArray((parsed as CatalogFile).catalogs)
+      )
         return parsed as CatalogFile;
     } catch {
       /* missing or malformed cache is rebuilt */
@@ -382,7 +411,13 @@ export class AiModelCatalogService {
     const file = await this.readFile();
     file.catalogs[this.cacheKey(provider, key)] = { ...catalog, models: safeModels(catalog.models) };
     await mkdir(path.dirname(this.filePath), { recursive: true });
-    await writeFile(this.filePath, JSON.stringify(file, null, 2), "utf8");
+    const partial = `${this.filePath}.${randomUUID()}.partial`;
+    try {
+      await writeFile(partial, JSON.stringify(file, null, 2), { encoding: "utf8", flag: "wx" });
+      await finalizePartialOutput(partial, this.filePath);
+    } finally {
+      await rm(partial, { force: true }).catch(() => undefined);
+    }
   }
 
   private async withSavedReadiness(
@@ -401,9 +436,11 @@ export class AiModelCatalogService {
     modelId: string,
     capability: "READY" | "UNSUPPORTED",
   ): Promise<void> {
-    const catalog = await this.readCatalog(provider, key);
-    if (!catalog) return;
-    catalog.models = catalog.models.map((model) => (model.id === modelId ? { ...model, capability } : model));
-    await this.saveCatalog(provider, key, catalog);
+    await this.queueWrite(async () => {
+      const catalog = await this.readCatalog(provider, key);
+      if (!catalog) return;
+      catalog.models = catalog.models.map((model) => (model.id === modelId ? { ...model, capability } : model));
+      await this.saveCatalog(provider, key, catalog);
+    });
   }
 }

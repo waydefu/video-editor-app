@@ -41,6 +41,24 @@ describe("runFfmpegWithProgress stdin handling", () => {
     // Without an stdin error listener, emitting EPIPE would throw here as an uncaught exception.
     await new Promise((resolve) => setTimeout(resolve, 20));
     child.emit("exit", 0);
+    child.emit("close", 0);
     await expect(run).resolves.toMatchObject({ cancelled: true });
   });
+});
+
+it("waits for stdout/stderr closure after exit so the final FFmpeg failure is not lost", async () => {
+  const run = runFfmpegWithProgress("ffmpeg", [], 1000, undefined, () => undefined);
+  const child = fakeChildren.at(-1) as EventEmitter & { stderr: PassThrough };
+  let settled = false;
+  const result = run.catch((error: Error) => {
+    settled = true;
+    return error;
+  });
+  child.emit("exit", 1);
+  await new Promise((resolve) => setImmediate(resolve));
+  const completedTooSoon = settled;
+  child.stderr.write("last diagnostic: disk had no space\n");
+  child.emit("close", 1);
+  expect(completedTooSoon).toBe(false);
+  expect(await result).toMatchObject({ message: expect.stringContaining("disk had no space") });
 });

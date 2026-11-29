@@ -192,3 +192,87 @@ describe("remote command operation identity", () => {
     expect(server.status()).toMatchObject({ enabled: false, qrDataUrl: undefined });
   });
 });
+
+function openEvents(server: RemoteControlServer, auth: Record<string, string>) {
+  const req = Object.assign(new PassThrough(), {
+    method: "GET",
+    url: "/api/events",
+    headers: { host: "127.0.0.1:43210", origin: "http://127.0.0.1:43210", ...auth },
+    socket: { remoteAddress: "127.0.0.1" },
+  });
+  const response = Object.assign(new EventEmitter(), {
+    status: 0,
+    body: "",
+    writeHead(status: number) {
+      this.status = status;
+    },
+    write: vi.fn(() => true),
+    end(body?: string) {
+      this.body = body ?? "";
+      this.emit("close");
+    },
+    destroy: vi.fn(function (this: EventEmitter) {
+      this.emit("close");
+    }),
+  });
+  const complete = (server as unknown as { handle(req: unknown, response: unknown): Promise<void> }).handle(
+    req,
+    response,
+  );
+  return { response, complete };
+}
+
+describe("remote event stream resource safety", () => {
+  it("drops a stalled SSE consumer rather than accumulating an unbounded render progress queue", async () => {
+    const { server, state, status } = await start();
+    const auth = await pair(server, status.pairingUrl!);
+    const { response, complete } = openEvents(server, auth);
+    await complete;
+    expect(response.status).toBe(200);
+    response.write.mockReturnValue(false);
+    state.setProjectName("stalled");
+    expect(response.destroy).toHaveBeenCalledOnce();
+    state.setProjectName("later");
+    expect(response.write).toHaveBeenCalledTimes(2);
+  });
+
+  it("limits concurrent event streams for each authenticated session", async () => {
+    const { server, status } = await start();
+    const auth = await pair(server, status.pairingUrl!);
+    const streams = Array.from({ length: 5 }, () => openEvents(server, auth));
+    await Promise.all(streams.map((stream) => stream.complete));
+    expect(streams.map((stream) => stream.response.status)).toEqual([200, 200, 200, 200, 429]);
+    streams[0].response.emit("close");
+    const replacement = openEvents(server, auth);
+    await replacement.complete;
+    expect(replacement.response.status).toBe(200);
+  });
+
+  it("does not echo malformed JSON or local paths in remote command failures", async () => {
+    const { server, state, status } = await start();
+    const auth = await pair(server, status.pairingUrl!);
+    state.setHandlers({
+      startPrepared: vi.fn(),
+      resumeCheckpoint: vi.fn(),
+      cancel: async () => {
+        throw new Error("Could not access C:\\private\\source.mp4");
+      },
+    });
+    state.markStarting(request);
+    const malformed = post(server, "/api/command/cancel-intent", auth, "PRIVATE_PAYLOAD");
+    await malformed.complete;
+    expect(malformed.response.status).toBe(400);
+    expect(malformed.response.body).not.toContain("PRIVATE_PAYLOAD");
+    const intent = post(server, "/api/command/cancel-intent", auth, "{}");
+    await intent.complete;
+    const cancelled = post(
+      server,
+      "/api/command/cancel",
+      auth,
+      JSON.stringify({ confirmation: "CANCEL", cancelNonce: JSON.parse(intent.response.body).cancelNonce }),
+    );
+    await cancelled.complete;
+    expect(cancelled.response.status).toBe(400);
+    expect(cancelled.response.body).not.toContain("private");
+  });
+});

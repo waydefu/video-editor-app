@@ -123,3 +123,71 @@ describe("resume storage recovery planner", () => {
     expect(plan.deleteArtifactIds).toEqual([]);
   });
 });
+
+it("does not count cleanup bytes on another volume as primary free space", () => {
+  const plan = buildResumeStoragePlan({
+    checkpointId: "checkpoint-1234",
+    primary: status("e", "PRIMARY", 10 * GIB, GIB),
+    peakAdditionalBytes: 30 * GIB,
+    nextJobBytes: 30 * GIB,
+    cleanupCandidates: [
+      {
+        artifactId: "cache-other-volume",
+        artifactType: "PREVIEW_CACHE",
+        path: "C:\\cache",
+        drive: "C:\\",
+        sizeBytes: 50 * GIB,
+        status: "REBUILDABLE_CACHE",
+        referencedByCurrentCheckpoint: false,
+        safeToDelete: true,
+        safeToMove: false,
+        reason: "rebuildable",
+      },
+    ],
+  });
+  expect(plan.action).toBe("SAFE_PAUSE");
+  expect(plan.deleteArtifactIds).toEqual([]);
+});
+
+it("does not claim that a second directory on the same volume recovers disk space", () => {
+  const primary = status("e", "PRIMARY", 10 * GIB, GIB);
+  const plan = buildResumeStoragePlan({
+    checkpointId: "checkpoint-1234",
+    primary,
+    fallback: { ...primary, id: "other-dir", path: "E:\\OtherTemp", role: "FALLBACK" },
+    peakAdditionalBytes: 30 * GIB,
+    nextJobBytes: 5 * GIB,
+  });
+  expect(plan.action).toBe("SAFE_PAUSE");
+});
+
+it("expires consent when the configured destination changes while its id and free space stay identical", () => {
+  const oldFallback = status("fallback", "FALLBACK", 75 * GIB, 2 * GIB);
+  const input = {
+    checkpointId: "checkpoint-1234",
+    primary: status("primary", "PRIMARY", 165 * GIB, GIB),
+    fallback: oldFallback,
+    peakAdditionalBytes: 218 * GIB,
+    nextJobBytes: 80 * GIB,
+    moveCandidates: [
+      {
+        artifactId: "segment",
+        sourcePath: "E:\\Temp\\segment.mkv",
+        destinationPath: "C:\\Temp\\segment.mkv",
+        sourceLocationId: "primary",
+        destinationLocationId: "fallback",
+        sizeBytes: 57 * GIB,
+        reason: "verified",
+      },
+    ],
+  };
+  const original = buildResumeStoragePlan(input);
+  const changed = buildResumeStoragePlan({
+    ...input,
+    fallback: { ...oldFallback, path: "C:\\OtherTemp" },
+    moveCandidates: [{ ...input.moveCandidates[0]!, destinationPath: "C:\\OtherTemp\\segment.mkv" }],
+  });
+  expect(original.action).toBe("PROPOSE_MOVE");
+  expect(changed.action).toBe("PROPOSE_MOVE");
+  expect(original.planId).not.toBe(changed.planId);
+});

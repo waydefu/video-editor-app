@@ -108,7 +108,7 @@ import {
 import { DiskSubtitleVisionCache } from "./services/subtitle-vision-cache";
 import { mergeSubtitleVisionDrafts } from "./services/subtitle-draft-merge";
 import { buildTimelinePlan } from "../shared/timeline-plan";
-import { UserPreferencesStore } from "./services/user-preferences";
+import { sanitizePostSuccessPowerPreference, UserPreferencesStore } from "./services/user-preferences";
 import { TranslationSettingsStore } from "./services/translation-settings";
 import { SubtitleTranslationService } from "./services/subtitle-translation";
 import { SubtitlePreviewService } from "./services/subtitle-preview";
@@ -701,14 +701,27 @@ export function registerIpc(
     return [...backgroundJobs.values()].sort((left, right) => right.startedAt.localeCompare(left.startedAt));
   });
   ipcMain.handle("preferences:update", async (_event, update: UserPreferencesUpdate) => {
+    const requestedPower = update?.renderDefaults?.postSuccessPower;
+    if (requestedPower !== undefined) {
+      const scheduled = postSuccessPower.status();
+      const preference = sanitizePostSuccessPowerPreference(requestedPower);
+      // Cancelling a pending action is a safety decision, not a disk-write commit.
+      // A full/slow settings disk must never leave an unwanted countdown armed.
+      if (
+        scheduled.state === "SCHEDULED" &&
+        (!preference.enabled || preference.action !== scheduled.action || preference.trigger !== scheduled.trigger)
+      )
+        postSuccessPower.cancel("電源動作設定已變更；已安全取消先前排定的電源動作。");
+    }
+    const persist = () => userPreferences.update(update);
     if (update?.renderDefaults?.transitionSeconds !== undefined) {
       const transition = update.renderDefaults.transitionSeconds;
       return runProjectScopedJob(store.getProjectContext(), async () => {
         await store.setTimelineTransitionSeconds(transition);
-        return userPreferences.update(update);
+        return persist();
       });
     }
-    return userPreferences.update(update);
+    return persist();
   });
   ipcMain.handle("render-temp:choose", (event) =>
     withRenderAdmission(async () => {

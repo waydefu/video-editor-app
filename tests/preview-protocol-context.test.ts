@@ -84,3 +84,21 @@ it("rejects a preview whose async cache resolution spans a project reopen", asyn
   expect(response.status).toBe(404);
   await response.text();
 });
+
+it("does not serve the current proxy under an older immutable cache URL", async () => {
+  const fixture = projectFixture();
+  const video = await mediaFixture();
+  const assetId = "a".repeat(64);
+  const currentKey = "b".repeat(64);
+  const oldKey = "c".repeat(64);
+  fixture.store.getAsset = () => ({ id: assetId, previewCacheKey: currentKey }) as ReturnType<ProjectStore["getAsset"]>;
+  const resolveExisting = vi.fn(async () => video);
+  registerPreviewProtocol({ resolveExisting } as unknown as PreviewCache, fixture.store);
+  const handler = protocolHandlers.get("preview-media")!;
+  const response = await handler(new Request(`preview-media://cache/${assetId}/video_proxy?key=${oldKey}`));
+  expect(response.status).toBe(404);
+  expect(resolveExisting).not.toHaveBeenCalled();
+  const current = await handler(new Request(`preview-media://cache/${assetId}/video_proxy?key=${currentKey}`));
+  expect(current.status).toBe(200);
+  expect(await current.text()).toBe("isolated video bytes");
+});

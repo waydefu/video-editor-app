@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import { createHash } from "node:crypto";
 import { link, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -10,9 +10,11 @@ import { renderThumbnail } from "../src/main/services/thumbnail-render";
 // "fail": ffmpeg exits 1. "ok": ffmpeg writes a 256-byte image and exits 0. "hang": ffmpeg runs until killed.
 const ffmpegMode = vi.hoisted(() => ({ mode: "fail" as "fail" | "ok" | "hang" }));
 const spawnedArgs = vi.hoisted(() => [] as string[][]);
+const spawnedText = vi.hoisted(() => [] as string[]);
 vi.mock("node:child_process", () => ({
   spawn: (_command: string, args: string[]) => {
     spawnedArgs.push(args);
+    spawnedText.push(readFileSync(`${args[args.length - 1]}.txt`, "utf8"));
     const child = Object.assign(new EventEmitter(), {
       stderr: new EventEmitter(),
       kill: () => {
@@ -84,6 +86,39 @@ describe("thumbnail safety boundary", () => {
         "definitely-not-a-real-ffmpeg",
       ),
     ).rejects.toThrow(/來源路徑無效/);
+  });
+
+  it("passes percent signs and FFmpeg expansion-like text literally, without cutting a grapheme", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "thumb-literal-"));
+    const asset = { kind: "IMAGE", sourcePath: path.join(dir, "a.png") } as never;
+    const candidate = {
+      sourceTimeMs: 0,
+      style: { ...(cand as { style: object }).style, text: "100% %{pts} " + "a".repeat(66) + "👩‍💻" },
+    } as never;
+    try {
+      spawnedArgs.length = 0;
+      spawnedText.length = 0;
+      await expect(renderThumbnail(asset, candidate, path.join(dir, "o.jpg"), "jpg", "ffmpeg")).rejects.toThrow();
+      expect(spawnedArgs[0][spawnedArgs[0].indexOf("-vf") + 1]).toContain("expansion=none");
+      expect(spawnedText[0]).toBe("100% %{pts} " + "a".repeat(66));
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects non-finite style and video time before launching FFmpeg", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "thumb-finite-"));
+    const asset = { kind: "VIDEO", sourcePath: path.join(dir, "a.mp4") } as never;
+    try {
+      spawnedArgs.length = 0;
+      const invalid = { sourceTimeMs: NaN, style: { ...(cand as { style: object }).style, fontSizePx: NaN } } as never;
+      await expect(renderThumbnail(asset, invalid, path.join(dir, "o.jpg"), "jpg", "ffmpeg")).rejects.toThrow(
+        /數值|時間/,
+      );
+      expect(spawnedArgs).toHaveLength(0);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it("falls back to white when textColor is not a plain hex color", async () => {
