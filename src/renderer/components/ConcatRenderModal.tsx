@@ -1044,7 +1044,7 @@ export function ConcatRenderModal({
       setResult(completed);
       setResumeOffer(undefined);
       setHistoryRefreshKey((value) => value + 1);
-      if (isYoutubeEligible && autoUploadEnabled && !completed.cancelled) {
+      if (isYoutubeEligible && autoUploadEnabled && !completed.cancelled && !completed.historyWarning) {
         setUploadCountdownSeconds(60);
         setAutoUploadStatus("COUNTING");
       } else {
@@ -2224,6 +2224,11 @@ export function ConcatRenderModal({
                   ? "已從最高品質來源重新編碼固定時間段，並套用已保存的局部放大；未使用代理作為輸出來源。"
                   : `已依目前順序串接 ${renderItems.length} 個${isIntro ? "建議片段" : "影片／照片片段"}${result.includedIntroSegmentCount ? `，前方包含 ${result.includedIntroSegmentCount} 段已確認片頭${result.mainStartCardDurationSeconds ? `及 ${result.mainStartCardDurationSeconds} 秒正片開始提示頁` : ""}` : ""}，交接處套用 ${result.transitionSeconds} 秒疊化${result.photoShutterAppliedCount ? `，${result.photoShutterAppliedCount} 次照片出現已加入沙丘快門聲` : ""}${result.bgmAppliedCount ? `，並在${result.bgmScopesApplied?.intro && result.bgmScopesApplied?.main ? "片頭與正片" : result.bgmScopesApplied?.intro ? "片頭" : "正片"}混入 ${result.bgmAppliedCount} 首配樂` : ""}${result.autoDubClipCount ? `，其中 ${result.autoDubClipCount} 個無聲片段已自動鋪上第一首配樂` : ""}。`}
             </p>
+            {result.historyWarning && (
+              <p className="notice error" role="alert">
+                {result.historyWarning}
+              </p>
+            )}
             {result.subtitleBurnedLanguages?.length ? (
               <p className="inline-notice">
                 已永久嵌入{" "}
@@ -2382,69 +2387,73 @@ export function ConcatRenderModal({
               </>
             )}
             <div className="concat-footer-actions">
-              <button
-                className="secondary-button"
-                type="button"
-                onClick={() => {
-                  setOutputOpenError(undefined);
-                  void window.sourceApp
-                    .playConcatOutput(result.jobId)
-                    .catch((reason: unknown) =>
-                      setOutputOpenError(reason instanceof Error ? reason.message : String(reason)),
-                    );
-                }}
-              >
-                ▶ 播放完成檔
-              </button>
-              <button
-                className="secondary-button"
-                type="button"
-                onClick={() => void window.sourceApp.revealConcatOutput(result.jobId)}
-              >
-                在檔案總管中顯示
-              </button>
-              {isYoutubeEligible && (
-                <button
-                  className="youtube-connect-button"
-                  type="button"
-                  disabled={Boolean(platformHandoffBusy)}
-                  onClick={() => void openYoutubeChromeHandoff()}
-                >
-                  {platformHandoffBusy === "YOUTUBE" ? "正在準備…" : "用 Chrome 拖放上傳（預設）"}
-                </button>
-              )}
-              {isYoutubeEligible && (
-                <button
-                  className="secondary-button"
-                  type="button"
-                  onClick={() => {
-                    setAutoUploadStatus("OPENED");
-                    setUploadCountdownSeconds(undefined);
-                    setShowYoutubeUpload(true);
-                  }}
-                >
-                  上傳 YouTube 預覽
-                </button>
-              )}
-              {isMain && (
-                <button
-                  className="bilibili-upload-button"
-                  type="button"
-                  disabled={Boolean(platformHandoffBusy)}
-                  onClick={() => void openPlatformHandoff("BILIBILI")}
-                >
-                  {platformHandoffBusy === "BILIBILI" ? "開啟中…" : "前往 BiliBili 投稿"}
-                </button>
-              )}
-              {isMain && (
-                <button
-                  className="tiktok-upload-button"
-                  type="button"
-                  disabled={Boolean(platformHandoffBusy)}
-                  onClick={() => void openPlatformHandoff("TIKTOK")}
-                >
-                  {platformHandoffBusy === "TIKTOK" ? "開啟中…" : "前往 TikTok 投稿"}
-                </button>
+              {!result.historyWarning && (
+                <>
+                  <button
+                    className="secondary-button"
+                    type="button"
+                    onClick={() => {
+                      setOutputOpenError(undefined);
+                      void window.sourceApp
+                        .playConcatOutput(result.jobId)
+                        .catch((reason: unknown) =>
+                          setOutputOpenError(reason instanceof Error ? reason.message : String(reason)),
+                        );
+                    }}
+                  >
+                    ▶ 播放完成檔
+                  </button>
+                  <button
+                    className="secondary-button"
+                    type="button"
+                    onClick={() => void window.sourceApp.revealConcatOutput(result.jobId)}
+                  >
+                    在檔案總管中顯示
+                  </button>
+                  {isYoutubeEligible && (
+                    <button
+                      className="youtube-connect-button"
+                      type="button"
+                      disabled={Boolean(platformHandoffBusy)}
+                      onClick={() => void openYoutubeChromeHandoff()}
+                    >
+                      {platformHandoffBusy === "YOUTUBE" ? "正在準備…" : "用 Chrome 拖放上傳（預設）"}
+                    </button>
+                  )}
+                  {isYoutubeEligible && (
+                    <button
+                      className="secondary-button"
+                      type="button"
+                      onClick={() => {
+                        setAutoUploadStatus("OPENED");
+                        setUploadCountdownSeconds(undefined);
+                        setShowYoutubeUpload(true);
+                      }}
+                    >
+                      上傳 YouTube 預覽
+                    </button>
+                  )}
+                  {isMain && (
+                    <button
+                      className="bilibili-upload-button"
+                      type="button"
+                      disabled={Boolean(platformHandoffBusy)}
+                      onClick={() => void openPlatformHandoff("BILIBILI")}
+                    >
+                      {platformHandoffBusy === "BILIBILI" ? "開啟中…" : "前往 BiliBili 投稿"}
+                    </button>
+                  )}
+                  {isMain && (
+                    <button
+                      className="tiktok-upload-button"
+                      type="button"
+                      disabled={Boolean(platformHandoffBusy)}
+                      onClick={() => void openPlatformHandoff("TIKTOK")}
+                    >
+                      {platformHandoffBusy === "TIKTOK" ? "開啟中…" : "前往 TikTok 投稿"}
+                    </button>
+                  )}
+                </>
               )}
               <button className="primary-button" type="button" onClick={onClose}>
                 完成

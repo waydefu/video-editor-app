@@ -2,8 +2,12 @@ import { createHash } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ConcatRenderRequest } from "../src/shared/domain";
+import { ProjectStore } from "../src/main/services/project-store";
+import { SourceService } from "../src/main/services/source-service";
+import { MediaProbe } from "../src/main/services/media-probe";
+import { ConcatRenderService } from "../src/main/services/concat-render";
 import { RenderCheckpointStore } from "../src/main/services/render-checkpoint";
 import { RenderElapsedTracker } from "../src/main/services/render-elapsed";
 import { runProcess } from "../src/main/services/process-runner";
@@ -31,6 +35,31 @@ function request(): ConcatRenderRequest {
 }
 
 describe("persistent render checkpoint", () => {
+  it.each([true, false, undefined])(
+    "preserves original overwrite authorization on resume (%s)",
+    async (allowOverwrite) => {
+      const root = await mkdtemp(path.join(os.tmpdir(), "resume-policy-"));
+      roots.push(root);
+      const project = new ProjectStore(path.join(root, "project"));
+      await project.initialize();
+      const checkpointStore = new RenderCheckpointStore(project.getRenderStateRoot());
+      const checkpoint = await checkpointStore.create(
+        project.getProject().id,
+        project.getProject().updatedAt,
+        "signature",
+        "NORMAL",
+        path.join(root, "output.mp4"),
+        request(),
+      );
+      checkpoint.allowOverwrite = allowOverwrite;
+      await checkpointStore.save(checkpoint);
+      const service = new ConcatRenderService(project, new SourceService(project, new MediaProbe()));
+      const render = vi.spyOn(service, "render").mockResolvedValue({} as never);
+      await service.resume(checkpoint.checkpointId, undefined, () => {});
+      expect(render.mock.calls[0][4]).toEqual({ allowOverwrite: allowOverwrite === true });
+    },
+  );
+
   it("creates new work roots in the selected Render TEMP and keeps that root across reopen", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "render-checkpoint-selected-temp-"));
     roots.push(root);

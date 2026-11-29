@@ -141,7 +141,12 @@ async function backupOfficialWithoutClobber(officialPath: string): Promise<strin
 export async function promoteSubtitleAiDraft(
   officialPath: string,
   choice: SubtitleDraftConflictChoice,
-  options: { saveAsPath?: string; signal?: AbortSignal } = {},
+  options: {
+    saveAsPath?: string;
+    signal?: AbortSignal;
+    reviewedCues?: SubtitleCue[];
+    validateBeforeCommit?: () => void;
+  } = {},
 ): Promise<SubtitleDraftPromotionResult> {
   assertSrtPath(officialPath);
   if (!["BACKUP", "SAVE_AS", "OVERWRITE", "CANCEL"].includes(choice)) throw new Error("字幕衝突處理選項無效。");
@@ -164,7 +169,9 @@ export async function promoteSubtitleAiDraft(
   let backupPath: string | undefined;
   try {
     // Validate the stored bytes too, so a damaged or manually changed draft cannot be promoted.
-    const draftContents = await readFile(draftPath);
+    const draftContents = options.reviewedCues
+      ? Buffer.from(serializeSrt(validateDraftCueSequence(options.reviewedCues)), "utf8")
+      : await readFile(draftPath);
     validateDraftCueSequence(parseSrt(draftContents.toString("utf8")));
     // Publish the exact bytes validated, rather than reading a possibly changed draft again.
     await writeFile(partialPath, draftContents, { flag: "wx" });
@@ -172,6 +179,7 @@ export async function promoteSubtitleAiDraft(
 
     if (choice === "SAVE_AS" || (choice === "BACKUP" && !officialExists)) {
       // Never clobber a destination created after the preflight.
+      options.validateBeforeCommit?.();
       await link(partialPath, outputPath);
       await rm(partialPath, { force: true }).catch((error: unknown) => {
         console.warn("已發佈字幕，但無法清理暫存檔。", error);
@@ -179,6 +187,7 @@ export async function promoteSubtitleAiDraft(
     } else {
       if (choice === "BACKUP" && officialExists) backupPath = await backupOfficialWithoutClobber(officialPath);
       if (options.signal?.aborted) throw new DOMException("字幕草稿發佈已取消。", "AbortError");
+      options.validateBeforeCommit?.();
       await rename(partialPath, officialPath);
     }
     return { cancelled: false, outputPath, backupPath };

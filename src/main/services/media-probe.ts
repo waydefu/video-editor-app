@@ -60,11 +60,18 @@ export class MediaProbe {
   constructor(private readonly executable = process.env.FFPROBE_PATH || "ffprobe") {}
 
   async probe(sourcePath: string, signal?: AbortSignal): Promise<BasicMediaInfo> {
+    // A probe is metadata-only, unlike a potentially hours-long render. Bound stalled I/O without bounding render duration.
+    const deadline = AbortSignal.timeout(120_000);
+    const probeSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
     const { stdout } = await runProcess(
       this.executable,
       ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", sourcePath],
-      signal,
-    );
+      probeSignal,
+    ).catch((error: unknown) => {
+      if (!signal?.aborted && deadline.aborted)
+        throw new Error("媒體中繼資料讀取逾時（120 秒），請確認來源磁碟連線後重試。", { cause: error });
+      throw error;
+    });
     const output = JSON.parse(stdout) as ProbeOutput;
     const video = output.streams?.find((stream) => stream.codec_type === "video");
     const audio = output.streams?.find((stream) => stream.codec_type === "audio");

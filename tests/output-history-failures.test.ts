@@ -20,7 +20,7 @@ vi.mock("node:fs/promises", async () => {
   };
 });
 
-import { OutputHistoryStore } from "../src/main/services/output-history";
+import { OutputHistoryStore, registerCompletedRender } from "../src/main/services/output-history";
 
 const roots: string[] = [];
 beforeEach(() => {
@@ -70,6 +70,27 @@ describe("OutputHistoryStore failure boundaries", () => {
     const reopened = new OutputHistoryStore(appRoot);
     await reopened.initialize();
     expect((await reopened.snapshot()).outputs.map((item) => item.jobId)).toEqual(["first-render"]);
+  });
+
+  it("S-05 reports a successful output with a warning when the history write fails", async () => {
+    const { appRoot, videoPath } = await sandbox();
+    const store = new OutputHistoryStore(appRoot);
+    await store.initialize();
+    controls.failCommit = true;
+    const completed = {
+      jobId: "done",
+      outputPath: videoPath,
+      sizeBytes: 20,
+      expectedDurationMs: 1000,
+      transitionSeconds: 0.3 as const,
+      resolution: "360P" as const,
+      purpose: "CONCAT" as const,
+    };
+    const result = await registerCompletedRender(store, completed);
+    expect(result.historyWarning).toContain("不需要重新轉檔");
+    expect(result.outputPath).toBe(videoPath);
+    expect(await readFile(videoPath, "utf8")).toBe("irreplaceable output");
+    expect((await store.snapshot()).outputs).toEqual([]);
   });
 
   it("does not overwrite invalid history when the safety backup cannot be made", async () => {
