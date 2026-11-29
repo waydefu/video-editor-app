@@ -38,4 +38,5 @@
 
 - Linux 基準（PR #14）：837 pass、51 fail、2 skip（890）。51 個既有失敗來自 Windows 磁碟/路徑、網路介面、字型/FFmpeg 等環境與既有行為，需逐案比對而非忽略新增失敗。
 - 最終 Linux 整合測試：900 通過、51 失敗、2 跳過（953）；新增 63 項通過測試。逐項比較 51 個失敗檔名與測試名稱，無新增或消失。`npm run typecheck`、`npm run build`、`npm run format:check`、`git diff --check` 通過。Windows CI 仍以本輪 PR 的實際結果為準。
+- 初次 Windows CI run `46277401449` 兩個版本皆 951 pass / 1 fail / 1 skip。唯一失敗為 Main-start 測試的預期 drawtext 數量寫成 2，原本的兩列提示字與兩個浮水印合計 4；已更正為同時確認 4 個 drawtext 及 4 個 `expansion=none`，並重新執行 Windows CI（應以新 head 為準）。Linux 的 FFmpeg 7.1.5 及缺少 Windows 字型無法直接代替該 Windows 整合測試。
 - 真實 Windows UI/DPI、GPU、20h 完整轉檔、exFAT/跨實體磁碟、LAN、休眠/關機及真實第三方 AI/OAuth 仍需實機驗收；不宣稱零缺陷或 OS 級跨多檔原子交易。單筆未快取 cue 超過 5,000 UTF-16 字元時，明確要求先拆分，不發送、不截斷，原文 zh-TW 不受此翻譯限制；實際供應商上限仍未實測。
