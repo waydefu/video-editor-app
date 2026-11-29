@@ -119,3 +119,46 @@ describe("post-success power scheduler", () => {
     });
   });
 });
+
+describe("power scheduler recovery", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("cancels a countdown when work becomes busy even if it finishes before the deadline", async () => {
+    vi.useFakeTimers();
+    let busy = false;
+    const executor = vi.fn(async () => undefined);
+    const scheduler = new PostSuccessPowerScheduler({ executor, isBusy: () => busy, countdownSeconds: 5 });
+    scheduler.notifySuccess("RENDER_SUCCESS", { enabled: true, trigger: "RENDER_SUCCESS", action: "SHUTDOWN" });
+    busy = true;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(scheduler.status().state).toBe("CANCELLED");
+    busy = false;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(executor).not.toHaveBeenCalled();
+  });
+
+  it("clears a previous countdown when a later success is refused due to busy work", async () => {
+    vi.useFakeTimers();
+    let busy = false;
+    const executor = vi.fn(async () => undefined);
+    const scheduler = new PostSuccessPowerScheduler({ executor, isBusy: () => busy });
+    const preference = { enabled: true, trigger: "RENDER_SUCCESS", action: "SLEEP" } as const;
+    expect(scheduler.notifySuccess("RENDER_SUCCESS", preference)).toBe(true);
+    busy = true;
+    expect(scheduler.notifySuccess("RENDER_SUCCESS", preference)).toBe(false);
+    expect(scheduler.status().state).toBe("CANCELLED");
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(executor).not.toHaveBeenCalled();
+  });
+
+  it("returns to idle when a successful Suspend call returns after waking", async () => {
+    vi.useFakeTimers();
+    const executor = vi.fn(async () => undefined);
+    const scheduler = new PostSuccessPowerScheduler({ executor, countdownSeconds: 1 });
+    scheduler.notifySuccess("RENDER_SUCCESS", { enabled: true, trigger: "RENDER_SUCCESS", action: "SLEEP" });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(executor).toHaveBeenCalledOnce();
+    expect(scheduler.status().state).toBe("IDLE");
+  });
+});

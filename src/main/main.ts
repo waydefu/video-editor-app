@@ -7,6 +7,7 @@ import {
   dialog,
   ipcMain,
   nativeTheme,
+  powerMonitor,
   powerSaveBlocker,
   protocol,
   safeStorage,
@@ -119,8 +120,15 @@ app.on("before-quit", (event) => {
     process.env.APP_SUBTITLE_UI_QA === "1" ||
     Boolean(process.env.APP_SUBTITLE_REVIEW_QA);
   const target = BrowserWindow.getAllWindows().find((window) => !window.isDestroyed());
-  // Render active: reuse the in-app close confirmation instead of quitting past it.
-  if (!automated && target && (renderPowerGuard.isActive || blockingWork() !== undefined)) {
+  // On Windows, always reuse renderer close confirmation, even if only
+  // unsaved UI edits remain and the main-process background-work gate is idle.
+  // Keep the existing resident-app behavior on macOS.
+  if (
+    !automated &&
+    target &&
+    !applicationQuitting &&
+    (process.platform === "win32" || renderPowerGuard.isActive || blockingWork() !== undefined)
+  ) {
     event.preventDefault();
     target.webContents.send("app:close-requested");
     return;
@@ -175,6 +183,9 @@ function createWindow(): BrowserWindow {
   const trustedEntryUrl = devServer ?? pathToFileURL(entryFilePath).href;
   // A navigation to an untrusted page must never inherit the app's IPC preload bridge.
   window.webContents.on("will-navigate", (event, targetUrl) => {
+    if (!isTrustedAppNavigation(targetUrl, trustedEntryUrl, Boolean(devServer))) event.preventDefault();
+  });
+  window.webContents.on("will-redirect", (event, targetUrl) => {
     if (!isTrustedAppNavigation(targetUrl, trustedEntryUrl, Boolean(devServer))) event.preventDefault();
   });
   // External links are opened only through explicit, validated main-process actions.
@@ -374,13 +385,28 @@ void app.whenReady().then(async () => {
     path.join(app.getPath("userData"), "updates"),
     path.join(process.resourcesPath, "assets", "update-public-key.pem"),
   );
-  ipcMain.handle("app:update-check", () => updates.check());
-  ipcMain.handle("app:update-download", () => updates.download());
+  let closePreparationInProgress = false;
+  const assertNotClosing = () => {
+    if (closePreparationInProgress) throw new Error("正在安全關閉，不能開始新的更新作業。");
+  };
+  ipcMain.handle("app:update-check", () => {
+    assertNotClosing();
+    return updates.check();
+  });
+  ipcMain.handle("app:update-download", () => {
+    assertNotClosing();
+    return updates.download();
+  });
   ipcMain.handle("app:update-prepare", () => {
-    if (renderPowerGuard.isActive) throw new Error("請先完成轉檔，再準備新版。");
+    assertNotClosing();
+    const reason = blockingWork();
+    if (reason) throw new Error(`${reason}。請先完成作業，再準備新版。`);
     return updates.prepare();
   });
-  ipcMain.handle("app:update-arm", () => updates.arm());
+  ipcMain.handle("app:update-arm", () => {
+    assertNotClosing();
+    return updates.arm();
+  });
   ipcMain.handle("app:update-disarm", () => updates.disarm());
   ipcMain.handle("app:update-open-release", () => shell.openExternal(officialReleasesUrl));
   ipcMain.handle("app:update-show-archive", async () => {
@@ -571,16 +597,23 @@ void app.whenReady().then(async () => {
     remoteControl,
     postSuccessPower,
   );
-  blockingWork = blockingWorkReason;
+  // Update handlers are registered separately from registerIpc's activity
+  // gate; include their real busy state in close, OS shutdown and power checks.
+  blockingWork = (options) =>
+    closePreparationInProgress
+      ? "應用程式正在安全關閉"
+      : updates.isBusy
+        ? "更新作業正在進行"
+        : blockingWorkReason(options);
+  powerMonitor.on("resume", () => postSuccessPower.onSystemResume());
   postSuccessPower.subscribe((status) => {
     for (const window of BrowserWindow.getAllWindows())
       if (!window.isDestroyed()) window.webContents.send("power-action:status", status);
   });
   ipcMain.removeAllListeners("app:confirm-close");
-  let updateClosing = false;
   ipcMain.on("app:confirm-close", async (event) => {
     const target = BrowserWindow.fromWebContents(event.sender);
-    if (!target || target.isDestroyed() || updateClosing) return;
+    if (!target || target.isDestroyed() || closePreparationInProgress) return;
     if (renderPowerGuard.isActive) {
       target.webContents.send("app:close-requested");
       return;
@@ -596,33 +629,39 @@ void app.whenReady().then(async () => {
       });
       return;
     }
-    if (updates.isArmed) {
-      updateClosing = true;
-      let release: (() => void) | undefined;
-      try {
-        release = sealForUpdate();
-        const executable = await updates.verifiedLaunch();
-        await remoteControl.stop();
-        if (!updates.isArmed || target.isDestroyed()) throw new Error("已取消版本切換。");
-        app.relaunch({ execPath: executable, args: [UPDATE_HANDOFF_ARG] });
-      } catch (error) {
-        release?.();
-        updateClosing = false;
-        await updates.disarm();
-        await dialog.showMessageBox({
-          type: "warning",
-          title: "未切換新版",
-          message: error instanceof Error ? error.message : String(error),
-          detail: "舊版仍在執行，請完成作業或重新準備更新。",
+    const switchingVersion = updates.isArmed;
+    closePreparationInProgress = true;
+    let release: (() => void) | undefined;
+    try {
+      // Ordinary close needs the same admission seal as an armed update:
+      // new renderer/remote jobs must not race an in-flight shutdown.
+      release = sealForUpdate();
+      const executable = switchingVersion ? await updates.verifiedLaunch() : undefined;
+      await remoteControl.stop();
+      if (target.isDestroyed() || (switchingVersion && !updates.isArmed)) throw new Error("已取消安全關閉或版本切換。");
+      if (executable) app.relaunch({ execPath: executable, args: [UPDATE_HANDOFF_ARG] });
+      if (postSuccessPower.isScheduled) postSuccessPower.cancel("使用者確認關閉 App；已明確取消尚未執行的電源動作。");
+      // On platforms that keep the app resident after its last window closes,
+      // release the seal so activation can safely open another window.
+      if (!switchingVersion && process.platform === "darwin") {
+        target.once("closed", () => {
+          release?.();
+          closePreparationInProgress = false;
         });
-        return;
       }
+      confirmedCloseWindowIds.add(target.id);
+      target.close();
+    } catch (error) {
+      release?.();
+      closePreparationInProgress = false;
+      if (switchingVersion) await updates.disarm();
+      await dialog.showMessageBox({
+        type: "warning",
+        title: switchingVersion ? "未切換新版" : "尚未關閉",
+        message: error instanceof Error ? error.message : String(error),
+        detail: "舊版仍在執行，請完成作業後再試。",
+      });
     }
-    if (postSuccessPower.isScheduled) {
-      postSuccessPower.cancel("使用者確認關閉 App；已明確取消尚未執行的電源動作。");
-    }
-    confirmedCloseWindowIds.add(target.id);
-    target.close();
   });
   ipcMain.removeAllListeners("app:move-cursor-to-safe-action");
   ipcMain.on(

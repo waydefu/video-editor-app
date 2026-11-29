@@ -60,6 +60,44 @@ describe("OpenAI provider adapter", () => {
     expect(String(fetcher.mock.calls[0][0])).toBe("https://api.openai.com/v1/audio/transcriptions");
   });
 
+  it("uses JSON without timestamp parameters for the selectable GPT transcription models", async () => {
+    for (const transcriptionModel of ["gpt-4o-transcribe", "gpt-4o-mini-transcribe-2025-12-15"]) {
+      const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+        const form = init?.body as FormData;
+        expect(form.get("response_format")).toBe("json");
+        expect(form.has("timestamp_granularities[]")).toBe(false);
+        return Response.json({ text: "完整的短音訊轉錄" });
+      });
+      const result = await new OpenAiProvider(fetcher as typeof fetch).transcribeBytes(
+        new Uint8Array([1, 2, 3]),
+        "short.wav",
+        "audio/wav",
+        { ...account, transcriptionModel },
+        "zh",
+        undefined,
+        8_000,
+      );
+      expect(result.segments).toEqual([{ startMs: 0, endMs: 8_000, text: "完整的短音訊轉錄" }]);
+    }
+  });
+
+  it("continues requesting Whisper segment timestamps when explicitly selected", async () => {
+    const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const form = init?.body as FormData;
+      expect(form.get("response_format")).toBe("verbose_json");
+      expect(form.get("timestamp_granularities[]")).toBe("segment");
+      return Response.json({ segments: [{ start: 2, end: 3, text: "Whisper" }] });
+    });
+    const result = await new OpenAiProvider(fetcher as typeof fetch).transcribeBytes(
+      new Uint8Array([1]),
+      "short.wav",
+      "audio/wav",
+      { ...account, transcriptionModel: "whisper-1" },
+      "zh",
+    );
+    expect(result.segments).toEqual([{ startMs: 2_000, endMs: 3_000, text: "Whisper", speaker: undefined }]);
+  });
+
   it("uses low-detail images, project context and strict JSON story matching", async () => {
     const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body));

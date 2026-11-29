@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, open, readFile, rename, rm, stat, writeFile, type FileHandle } from "node:fs/promises";
+import { mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import type { Stats } from "node:fs";
 import path from "node:path";
 import type {
@@ -13,17 +13,24 @@ import type {
   RenderVideoCodec,
 } from "../../shared/domain";
 import { MediaProbe } from "./media-probe";
+import { fileVersion, sameFileVersion, type FileVersion } from "./file-version";
 import { OUTPUT_RESOLUTIONS, outputDimensions } from "../../shared/render-profile";
 
 /**
- * File identity recorded at registration. Size and mtime are checked on every listing;
- * the fingerprint (size + first and last 4 MiB) is checked only on get/upload so that
- * listing a library of multi-GB videos never hashes whole files.
+ * V2 records contain a full SHA-256 and file identity. Listing and ordinary
+ * opening use cheap metadata checks; publication recomputes the full hash
+ * without allocating more than a small bounded buffer.
  */
 interface StoredIdentity {
+  algorithm: "sha256-v2";
   sizeBytes: number;
   mtimeMs: number;
+  version: FileVersion;
   fingerprint: string;
+}
+export interface VerifiedUploadOutput extends PreviewOutputRecord {
+  /** Main-process-only validation of the exact record/file just verified. */
+  validateSource: () => Promise<void>;
 }
 interface StoredOutput extends Omit<PreviewOutputRecord, "exists" | "identityState"> {
   identity?: StoredIdentity;
@@ -33,42 +40,49 @@ interface StoredHistory {
   outputs: StoredOutput[];
 }
 
-const IDENTITY_EDGE_BYTES = 4 * 1024 * 1024;
+const IDENTITY_READ_BYTES = 1024 * 1024;
 const CHANGED_MESSAGE =
   "此預覽檔已與登錄時不同（大小、修改時間或內容有變），可能已被替換；為避免誤傳，已停止直接上傳。請在歷史清單按「確認此檔案」，確認目前的檔案即為此成品。";
 const UNVERIFIED_MESSAGE =
-  "此紀錄是舊版 App 建立的，沒有檔案身分資料，尚未確認可安全上傳。請在歷史清單按「確認此檔案」，確認目前的檔案即為此成品。";
+  "此紀錄沒有檔案身分資料或使用舊版不完整的指紋，尚未確認可安全上傳。請在歷史清單按「確認此檔案」，確認目前的檔案即為此成品。";
 
-async function readRange(handle: FileHandle, position: number, length: number): Promise<Buffer> {
-  const buffer = Buffer.alloc(length);
-  const { bytesRead } = await handle.read(buffer, 0, length, position);
-  if (bytesRead !== length) throw new Error("讀取預覽檔指紋時檔案長度改變");
-  return buffer;
-}
-
-async function fingerprintFile(filePath: string, sizeBytes: number): Promise<string> {
+async function fingerprintFile(filePath: string, expected: FileVersion, signal?: AbortSignal): Promise<string> {
+  signal?.throwIfAborted();
   const handle = await open(filePath, "r");
   try {
+    const before = await handle.stat();
+    if (!before.isFile() || !sameFileVersion(before, expected)) throw new Error(CHANGED_MESSAGE);
     const hash = createHash("sha256");
-    hash.update(`head-tail-sha256-v1:${sizeBytes}:`);
-    const headLength = Math.min(sizeBytes, IDENTITY_EDGE_BYTES);
-    hash.update(await readRange(handle, 0, headLength));
-    const tailStart = Math.max(0, sizeBytes - IDENTITY_EDGE_BYTES);
-    hash.update(await readRange(handle, tailStart, sizeBytes - tailStart));
+    const buffer = Buffer.allocUnsafe(IDENTITY_READ_BYTES);
+    let position = 0;
+    while (position < expected.size) {
+      signal?.throwIfAborted();
+      const { bytesRead } = await handle.read(buffer, 0, Math.min(buffer.length, expected.size - position), position);
+      if (bytesRead < 1) throw new Error("讀取預覽檔指紋時檔案長度改變");
+      hash.update(buffer.subarray(0, bytesRead));
+      position += bytesRead;
+    }
+    const [after, currentPath] = await Promise.all([handle.stat(), stat(filePath)]);
+    signal?.throwIfAborted();
+    if (!sameFileVersion(after, expected) || !currentPath.isFile() || !sameFileVersion(currentPath, expected))
+      throw new Error(CHANGED_MESSAGE);
     return hash.digest("hex");
   } finally {
     await handle.close();
   }
 }
 
-async function captureIdentity(filePath: string): Promise<StoredIdentity | undefined> {
+async function captureIdentity(filePath: string, expected?: Stats): Promise<StoredIdentity | undefined> {
   try {
-    const file = await stat(filePath);
+    const file = expected ?? (await stat(filePath));
     if (!file.isFile() || file.size < 1) return undefined;
+    const version = fileVersion(file);
     return {
+      algorithm: "sha256-v2",
       sizeBytes: file.size,
       mtimeMs: file.mtimeMs,
-      fingerprint: await fingerprintFile(filePath, file.size),
+      version,
+      fingerprint: await fingerprintFile(filePath, version),
     };
   } catch {
     // Without evidence the entry is shown as UNVERIFIED rather than trusted.
@@ -77,7 +91,7 @@ async function captureIdentity(filePath: string): Promise<StoredIdentity | undef
 }
 
 function statMatchesIdentity(identity: StoredIdentity, file: Stats): boolean {
-  return file.size === identity.sizeBytes && file.mtimeMs === identity.mtimeMs;
+  return sameFileVersion(identity.version, file);
 }
 
 function identityStateFromStat(item: StoredOutput, file: Stats): PreviewOutputIdentityState {
@@ -120,10 +134,32 @@ function validVideoCodec(value: unknown): value is RenderVideoCodec {
 function sanitizeIdentity(value: unknown): StoredIdentity | undefined {
   if (!value || typeof value !== "object") return undefined;
   const item = value as Partial<StoredIdentity>;
-  if (!Number.isFinite(item.sizeBytes) || Number(item.sizeBytes) < 0) return undefined;
+  // Older head/tail-only fingerprints cannot prove the middle of a video.
+  if (item.algorithm !== "sha256-v2" || !item.version || typeof item.version !== "object") return undefined;
+  if (!Number.isFinite(item.sizeBytes) || Number(item.sizeBytes) < 1) return undefined;
   if (!Number.isFinite(item.mtimeMs)) return undefined;
   if (typeof item.fingerprint !== "string" || !/^[a-f0-9]{64}$/.test(item.fingerprint)) return undefined;
-  return { sizeBytes: Number(item.sizeBytes), mtimeMs: Number(item.mtimeMs), fingerprint: item.fingerprint };
+  const version = item.version;
+  if (
+    !Object.values({
+      size: version.size,
+      mtimeMs: version.mtimeMs,
+      ctimeMs: version.ctimeMs,
+      birthtimeMs: version.birthtimeMs,
+      dev: version.dev,
+      ino: version.ino,
+    }).every(Number.isFinite) ||
+    version.size !== item.sizeBytes ||
+    version.mtimeMs !== item.mtimeMs
+  )
+    return undefined;
+  return {
+    algorithm: "sha256-v2",
+    sizeBytes: Number(item.sizeBytes),
+    mtimeMs: Number(item.mtimeMs),
+    version,
+    fingerprint: item.fingerprint,
+  };
 }
 
 function sanitizeRecord(value: unknown): StoredOutput | undefined {
@@ -233,6 +269,14 @@ export class OutputHistoryStore {
     projectName?: string,
     projectId?: string,
   ): Promise<PreviewOutputRecord> {
+    const outputPath = path.resolve(result.outputPath);
+    const current = await stat(outputPath).catch(() => undefined);
+    // Undefined is a legacy/non-rendered result; null explicitly means the
+    // publication could not prove which file reached the destination.
+    const canCapture =
+      current?.isFile() &&
+      (result.outputFileVersion === undefined ||
+        (result.outputFileVersion !== null && sameFileVersion(current, result.outputFileVersion)));
     const record: StoredOutput = {
       jobId: result.jobId,
       outputPath: path.resolve(result.outputPath),
@@ -252,8 +296,10 @@ export class OutputHistoryStore {
       aspectRatio: result.aspectRatio,
       attemptElapsedMs: result.attemptElapsedMs,
       cumulativeElapsedMs: result.cumulativeElapsedMs,
-      identity: await captureIdentity(path.resolve(result.outputPath)),
+      identity: canCapture ? await captureIdentity(outputPath, current) : undefined,
     };
+    // The render result and the file may have diverged before registration.
+    if (record.identity && record.identity.sizeBytes !== result.sizeBytes) record.identity = undefined;
     await this.mutate((outputs) => {
       const key = canonicalPath(record.outputPath);
       return [
@@ -296,9 +342,11 @@ export class OutputHistoryStore {
             : media.videoCodec?.toLowerCase() === "h264"
               ? "H264"
               : undefined;
+        const identity = await captureIdentity(resolved, file);
+        if (!identity) throw new Error("影片於分析或建立指紋時已變更，請重新匯入。");
         additions.push({
           jobId: randomUUID(),
-          identity: await captureIdentity(resolved),
+          identity,
           outputPath: resolved,
           fileName: path.basename(resolved),
           purpose: "UNKNOWN",
@@ -366,7 +414,7 @@ export class OutputHistoryStore {
     if (!record) throw new Error("找不到這筆預覽成品紀錄。");
     const file = await stat(record.outputPath).catch(() => undefined);
     if (!file?.isFile() || file.size < 1) throw new Error("預覽成品已移動、刪除或離線；可保留紀錄供日後核對。");
-    const identityState = await this.currentIdentityState(record, file);
+    const identityState = identityStateFromStat(record, file);
     return {
       ...publicFields(record),
       exists: true,
@@ -376,11 +424,34 @@ export class OutputHistoryStore {
     };
   }
 
-  /** Lookup for upload and Chrome handoff: only a fully verified output may be sent. */
-  async getForUpload(jobId: string): Promise<PreviewOutputRecord> {
+  /** Lookup for upload: verify the entire file, and bind subsequent operations to it. */
+  async getForUpload(jobId: string, signal?: AbortSignal): Promise<VerifiedUploadOutput> {
+    signal?.throwIfAborted();
     const output = await this.get(jobId);
-    if (output.identityState === "VERIFIED") return output;
-    throw new Error(output.identityState === "CHANGED" ? CHANGED_MESSAGE : UNVERIFIED_MESSAGE);
+    const record = this.history.outputs.find((item) => item.jobId === jobId);
+    const identity = record?.identity;
+    if (!record || !identity || output.identityState !== "VERIFIED")
+      throw new Error(output.identityState === "CHANGED" ? CHANGED_MESSAGE : UNVERIFIED_MESSAGE);
+    const digest = await fingerprintFile(output.outputPath, identity.version, signal).catch(() => undefined);
+    signal?.throwIfAborted();
+    if (digest !== identity.fingerprint) throw new Error(CHANGED_MESSAGE);
+    const validateSource = async () => {
+      signal?.throwIfAborted();
+      const currentFile = await stat(output.outputPath).catch(() => undefined);
+      signal?.throwIfAborted();
+      const currentRecord = this.history.outputs.find((item) => item.jobId === jobId);
+      if (
+        currentRecord?.outputPath !== output.outputPath ||
+        !currentRecord.identity ||
+        currentRecord.identity.fingerprint !== identity.fingerprint ||
+        !sameFileVersion(currentRecord.identity.version, identity.version) ||
+        !currentFile?.isFile() ||
+        !statMatchesIdentity(identity, currentFile)
+      )
+        throw new Error(CHANGED_MESSAGE);
+    };
+    await validateSource();
+    return { ...output, validateSource };
   }
 
   /**
@@ -396,13 +467,6 @@ export class OutputHistoryStore {
     if (!identity) throw new Error("預覽成品已移動、刪除或離線，無法確認；請先放回原檔再試。");
     await this.mutate((outputs) => outputs.map((item) => (item.jobId === jobId ? { ...item, identity } : item)));
     return this.get(jobId);
-  }
-
-  private async currentIdentityState(item: StoredOutput, file: Stats): Promise<PreviewOutputIdentityState> {
-    if (!item.identity) return "UNVERIFIED";
-    if (!statMatchesIdentity(item.identity, file)) return "CHANGED";
-    const fingerprint = await fingerprintFile(item.outputPath, file.size).catch(() => undefined);
-    return fingerprint === item.identity.fingerprint ? "VERIFIED" : "CHANGED";
   }
 
   async removeRecord(jobId: string): Promise<PreviewOutputHistorySnapshot> {
@@ -446,7 +510,11 @@ export async function registerCompletedRender(
   projectId?: string,
 ): Promise<ConcatRenderResult> {
   try {
-    await history.registerRender(result, projectName, projectId);
+    const registered = await history.registerRender(result, projectName, projectId);
+    if (result.outputFileVersion !== undefined && registered.identityState === "UNVERIFIED") {
+      result.historyWarning =
+        "影片已產出，但成品檔案身分未能確認或已變更。請在歷史清單確認此檔案後再上傳，不需要重新轉檔。";
+    }
   } catch (error) {
     result.historyWarning = `影片已產出，但無法保存成品紀錄：${error instanceof Error ? error.message : String(error)}。請從輸出位置手動加入 MP4，不需要重新轉檔。`;
     console.warn(result.historyWarning);

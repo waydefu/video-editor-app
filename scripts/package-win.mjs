@@ -1,4 +1,5 @@
 import { packager } from "@electron/packager";
+import { runtimePackageIgnore } from "./package-runtime-filter.mjs";
 import { createHash, createPublicKey } from "node:crypto";
 import { existsSync } from "node:fs";
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
@@ -40,13 +41,7 @@ const appPaths = await packager({
   asar: true,
   prune: true,
   electronZipDir: process.env.ELECTRON_ZIP_DIR?.trim() || undefined,
-  ignore: [
-    /^\/(?:artifacts|docs|release|scripts|src|tests|\.upload-staging|\.recovery)(?:\/|$)/,
-    /^\/\.v069-validation(?:\/|$)/,
-    /^\/\.v070-validation(?:\/|$)/,
-    /^\/\.v071-validation(?:\/|$)/,
-    /^\/(?:tsconfig\..*|vite\.config\..*|vitest\.config\..*|啟動素材整理App\.cmd)$/,
-  ],
+  ignore: runtimePackageIgnore,
 });
 
 if (appPaths.length !== 1) {

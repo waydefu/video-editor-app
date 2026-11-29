@@ -61,10 +61,16 @@ function serviceFor(
   openDefault = vi.fn(async () => ""),
   starter = vi.fn(async () => undefined),
 ) {
-  const store = { getAsset: vi.fn(() => structuredClone(asset)) } as unknown as ProjectStore;
+  let generation = 0;
+  const store = {
+    getAsset: vi.fn(() => structuredClone(asset)),
+    getProjectContext: () => ({ projectId: "project", generation }),
+    isCurrentProjectContext: (context: { generation: number }) => generation === context.generation,
+  } as unknown as ProjectStore;
   const sources = { refreshAsset: vi.fn(async () => structuredClone(asset)) } as unknown as SourceService;
   const previews = {
     ensure: vi.fn(async () => undefined),
+    ensureWithPath: vi.fn(async () => ({ cachePath: proxyPath })),
     resolveExisting: vi.fn(async () => proxyPath),
   } as unknown as PreviewCache;
   const settings = { resolve: vi.fn(async () => player) } as unknown as PlayerSettingsStore;
@@ -72,6 +78,10 @@ function serviceFor(
     instance: new ExternalPlayerService(store, sources, previews, settings, openDefault, starter),
     sources,
     previews,
+    settings,
+    switchProject: () => {
+      generation++;
+    },
     openDefault,
     starter,
   };
@@ -92,7 +102,7 @@ describe("external media launch boundary", () => {
     const result = await harness.instance.open(item.asset.id, "PROXY");
     expect(result).toMatchObject({ status: "OPENED", target: "PROXY", playerLabel: "Custom" });
     expect(harness.starter).toHaveBeenCalledWith(item.executablePath, [item.proxyPath]);
-    expect(harness.previews.ensure).toHaveBeenCalledWith(item.asset.id, "VIDEO_PROXY");
+    expect(harness.previews.ensureWithPath).toHaveBeenCalledWith(item.asset.id, "VIDEO_PROXY");
     expect(await hash(item.sourcePath)).toBe(before);
   });
 
@@ -108,9 +118,9 @@ describe("external media launch boundary", () => {
     };
     const harness = serviceFor(item.asset, item.proxyPath, player);
     await harness.instance.open(item.asset.id, "ORIGINAL");
-    expect(harness.sources.refreshAsset).toHaveBeenCalledWith(item.asset.id);
+    expect(harness.sources.refreshAsset).toHaveBeenCalledWith(item.asset.id, { projectId: "project", generation: 0 });
     expect(harness.starter).toHaveBeenCalledWith(item.executablePath, [item.sourcePath]);
-    expect(harness.previews.ensure).not.toHaveBeenCalled();
+    expect(harness.previews.ensureWithPath).not.toHaveBeenCalled();
     expect(await hash(item.sourcePath)).toBe(before);
   });
 
@@ -176,4 +186,25 @@ describe("external media launch boundary", () => {
     expect(harness.starter).toHaveBeenCalledWith(item.executablePath, [completed]);
     expect(await hash(completed)).toBe(before);
   });
+});
+
+it("does not launch a player if the project changed during player discovery", async () => {
+  const item = await fixture(".mov");
+  const player: ExternalPlayerOption = { id: "SYSTEM_DEFAULT", label: "default", kind: "SYSTEM", available: true };
+  const harness = serviceFor(item.asset, item.proxyPath, player);
+  vi.mocked(harness.settings.resolve).mockImplementationOnce(async () => {
+    harness.switchProject();
+    return player;
+  });
+  await expect(harness.instance.open(item.asset.id, "PROXY")).rejects.toThrow(/專案/);
+  expect(harness.openDefault).not.toHaveBeenCalled();
+  expect(harness.starter).not.toHaveBeenCalled();
+});
+
+it("routes the MP4 proxy by the actual file extension, not the MOV source extension", async () => {
+  const item = await fixture(".mov");
+  const player: ExternalPlayerOption = { id: "SYSTEM_DEFAULT", label: "default", kind: "SYSTEM", available: true };
+  const harness = serviceFor(item.asset, item.proxyPath, player);
+  await harness.instance.open(item.asset.id, "PROXY");
+  expect(harness.settings.resolve).toHaveBeenCalledWith(".mp4");
 });

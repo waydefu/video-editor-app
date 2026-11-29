@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, utimes, writeFile, open, rename } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { OutputHistoryStore } from "../src/main/services/output-history";
+import { OutputHistoryStore, registerCompletedRender } from "../src/main/services/output-history";
+import { fileVersion } from "../src/main/services/file-version";
+import type { ConcatRenderResult } from "../src/shared/domain";
 import type { MediaProbe } from "../src/main/services/media-probe";
 
 const roots: string[] = [];
@@ -333,4 +335,132 @@ describe("output file identity (R2-05)", () => {
     const untouched = onDisk.outputs.find((item: { outputPath: string }) => item.outputPath === other);
     expect(untouched.identity).toBeUndefined();
   });
+});
+
+it("refuses a same-size middle-only modification preserving size and mtime", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "history-middle-"));
+  roots.push(root);
+  const outputPath = path.join(root, "video.mp4");
+  const size = 9 * 1024 * 1024;
+  await writeFile(outputPath, Buffer.alloc(size, 7));
+  // A whole-second timestamp is exactly reproducible across filesystem precision.
+  const timestamp = new Date("2025-01-01T00:00:00.000Z");
+  await utimes(outputPath, timestamp, timestamp);
+  const store = new OutputHistoryStore(root);
+  await store.initialize();
+  await store.registerRender({
+    jobId: "middle-only",
+    outputPath,
+    sizeBytes: size,
+    expectedDurationMs: 1000,
+    transitionSeconds: 0.3,
+    resolution: "360P",
+    purpose: "CONCAT",
+  });
+  const handle = await open(outputPath, "r+");
+  try {
+    await handle.write(Buffer.from([42]), 0, 1, Math.floor(size / 2));
+  } finally {
+    await handle.close();
+  }
+  await utimes(outputPath, timestamp, timestamp);
+  await expect(store.getForUpload("middle-only")).rejects.toThrow(/已與登錄時不同/);
+});
+
+it("does not attach old metadata to a different file introduced during import probing", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "history-pending-probe-"));
+  roots.push(root);
+  const outputPath = path.join(root, "video.mp4");
+  await writeFile(outputPath, "first video");
+  const probe = {
+    probe: vi.fn(async () => {
+      await writeFile(outputPath, "replacement data with different length");
+      return { videoCodec: "h264", width: 640, height: 360, durationMs: 1000 };
+    }),
+  } as unknown as MediaProbe;
+  const store = new OutputHistoryStore(root, probe);
+  await store.initialize();
+  const result = await store.importExisting([outputPath]);
+  expect(result.addedCount).toBe(0);
+  expect(result.errors.join(" ")).toMatch(/變更|改變/);
+  expect(result.history.outputs).toEqual([]);
+});
+
+it("records complete file SHA-256 and requires fresh confirmation for legacy edge-only identities", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "history-legacy-identity-"));
+  roots.push(root);
+  const outputPath = path.join(root, "video.mp4");
+  await writeFile(outputPath, Buffer.alloc(9 * 1024 * 1024, 7));
+  const store = new OutputHistoryStore(root);
+  await store.initialize();
+  await store.registerRender({
+    jobId: "edge-legacy",
+    outputPath,
+    sizeBytes: (await stat(outputPath)).size,
+    expectedDurationMs: 1000,
+    transitionSeconds: 0.3,
+    resolution: "360P",
+    purpose: "CONCAT",
+  });
+  const raw = JSON.parse(await readFile(store.historyPath, "utf8"));
+  expect(raw.outputs[0].identity.fingerprint).toBe(await sha256(outputPath));
+  delete raw.outputs[0].identity.algorithm;
+  delete raw.outputs[0].identity.version;
+  await writeFile(store.historyPath, JSON.stringify(raw));
+  const reopened = new OutputHistoryStore(root);
+  await reopened.initialize();
+  await expect(reopened.getForUpload("edge-legacy")).rejects.toThrow(/舊版不完整/);
+  expect((await reopened.confirmIdentity("edge-legacy")).identityState).toBe("VERIFIED");
+  const originalVerification = await reopened.getForUpload("edge-legacy");
+  await writeFile(outputPath, "new approved file");
+  await reopened.confirmIdentity("edge-legacy");
+  await expect(originalVerification.validateSource()).rejects.toThrow(/已與登錄時不同/);
+  const controller = new AbortController();
+  controller.abort();
+  await expect(reopened.getForUpload("edge-legacy", controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+  expect((await reopened.get("edge-legacy")).identityState).toBe("VERIFIED");
+});
+
+describe("render result to history identity handoff", () => {
+  it.each(["unchanged", "same-size replacement", "unavailable proof"] as const)(
+    "does not trust an unrelated output file (%s)",
+    async (mode) => {
+      const root = await mkdtemp(path.join(os.tmpdir(), "history-render-version-"));
+      roots.push(root);
+      const outputPath = path.join(root, "finished.mp4");
+      const timestamp = new Date("2025-01-01T00:00:00.000Z");
+      await writeFile(outputPath, "render");
+      await utimes(outputPath, timestamp, timestamp);
+      const expected = fileVersion(await stat(outputPath));
+      if (mode === "same-size replacement") {
+        const replaced = path.join(root, "other.mp4");
+        await writeFile(replaced, "foreign".slice(0, 6));
+        await utimes(replaced, timestamp, timestamp);
+        await rename(replaced, outputPath);
+      }
+      const completed: ConcatRenderResult = {
+        jobId: "completed-handoff",
+        outputPath,
+        sizeBytes: expected.size,
+        outputFileVersion: mode === "unavailable proof" ? null : expected,
+        expectedDurationMs: 1000,
+        transitionSeconds: 0.3,
+        resolution: "360P",
+        purpose: "CONCAT",
+      };
+      const store = new OutputHistoryStore(root);
+      await store.initialize();
+      const result = await registerCompletedRender(store, completed);
+      const listed = (await store.snapshot()).outputs[0];
+      expect(listed.identityState).toBe(mode === "unchanged" ? "VERIFIED" : "UNVERIFIED");
+      if (mode === "unchanged") {
+        expect(result.historyWarning).toBeUndefined();
+        await expect(store.getForUpload(completed.jobId)).resolves.toMatchObject({ outputPath });
+      } else {
+        expect(result.historyWarning).toContain("成品檔案身分");
+        await expect(store.getForUpload(completed.jobId)).rejects.toThrow(/尚未確認/);
+      }
+      expect(await readFile(outputPath, "utf8")).toBe(mode === "same-size replacement" ? "foreig" : "render");
+    },
+  );
 });

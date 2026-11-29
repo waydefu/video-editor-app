@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import type {
@@ -152,7 +153,10 @@ export function sanitizePostSuccessPowerPreference(value: unknown): PostSuccessP
   return {
     // Opt-in must be the literal boolean true. Old settings never gain power
     // behavior merely because a new version introduces this preference.
-    enabled: candidate.enabled === true,
+    enabled:
+      candidate.enabled === true &&
+      (candidate.trigger === "RENDER_SUCCESS" || candidate.trigger === "YOUTUBE_UPLOAD_SUCCESS") &&
+      (candidate.action === "HIBERNATE" || candidate.action === "SLEEP" || candidate.action === "SHUTDOWN"),
     trigger: candidate.trigger === "YOUTUBE_UPLOAD_SUCCESS" ? "YOUTUBE_UPLOAD_SUCCESS" : "RENDER_SUCCESS",
     action: candidate.action === "HIBERNATE" || candidate.action === "SLEEP" ? candidate.action : "SHUTDOWN",
   };
@@ -502,8 +506,13 @@ export class UserPreferencesStore {
       this.current = sanitize(JSON.parse(await readFile(this.settingsPath, "utf8")));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
-      this.current = defaults();
-      await this.writeNow();
+      if (error instanceof SyntaxError) {
+        // Preserve the only copy of invalid settings bytes before recovering safely.
+        await copyFile(this.settingsPath, `${this.settingsPath}.corrupt-${randomUUID()}`, constants.COPYFILE_EXCL);
+      }
+      const next = defaults();
+      await this.writeNow(next);
+      this.current = next;
     }
   }
 
@@ -675,17 +684,17 @@ export class UserPreferencesStore {
       const next = structuredClone(this.current);
       mutator(next);
       next.updatedAt = new Date().toISOString();
+      await this.writeNow(next);
       this.current = next;
-      await this.writeNow();
     });
     this.writeChain = operation.catch(() => undefined);
     await operation;
   }
 
-  private async writeNow(): Promise<void> {
+  private async writeNow(value: UserPreferences): Promise<void> {
     const partial = `${this.settingsPath}.${process.pid}.${randomUUID()}.partial`;
     try {
-      await writeFile(partial, `${JSON.stringify(this.current, null, 2)}\n`, { encoding: "utf8", flag: "wx" });
+      await writeFile(partial, `${JSON.stringify(value, null, 2)}\n`, { encoding: "utf8", flag: "wx" });
       await finalizePartialOutput(partial, this.settingsPath);
     } catch (error) {
       await rm(partial, { force: true });

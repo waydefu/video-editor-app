@@ -198,6 +198,8 @@ describe("actual FFmpeg audio processing", () => {
 
   it("creates a real stereo-monitoring preview and measured meter cache for virtual 5.1", async () => {
     const fakeStore = {
+      getProjectContext: () => ({ projectId: "project", generation: 0 }),
+      isCurrentProjectContext: () => true,
       getProject: () => ({
         sources: [
           {
@@ -225,6 +227,8 @@ describe("actual FFmpeg audio processing", () => {
 
   it("keeps a real short preview aligned, invalidates by timeline revision, and removes stale cache", async () => {
     const fakeStore = {
+      getProjectContext: () => ({ projectId: "project", generation: 0 }),
+      isCurrentProjectContext: () => true,
       getProject: () => ({
         timelineRevision: 7,
         sources: [{ id: "b".repeat(64), sourcePath: source, fileName: "stereo.mp4", kind: "VIDEO" }],
@@ -250,7 +254,7 @@ describe("actual FFmpeg audio processing", () => {
     const probed = await new MediaProbe().probe(previewPath);
     expect(Math.abs((probed.durationMs ?? 0) - created.durationMs)).toBeLessThanOrEqual(75);
 
-    const stalePartial = path.join(previewRoot, ".orphan.partial.m4a");
+    const stalePartial = path.join(previewRoot, `.${"a".repeat(64)}.11111111-1111-1111-1111-111111111111.partial.m4a`);
     await writeFile(stalePartial, "temporary");
     const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60_000);
     await utimes(stalePartial, twoHoursAgo, twoHoursAgo);
@@ -261,6 +265,8 @@ describe("actual FFmpeg audio processing", () => {
 
   it("keeps audio previews on their assigned TEMP root when later jobs switch roots", async () => {
     const fakeStore = {
+      getProjectContext: () => ({ projectId: "project", generation: 0 }),
+      isCurrentProjectContext: () => true,
       getProject: () => ({
         timelineRevision: 21,
         sources: [{ id: "c".repeat(64), sourcePath: source, fileName: "stereo.mp4", kind: "VIDEO" }],

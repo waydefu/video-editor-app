@@ -9,23 +9,51 @@ export function youtubeTextLength(value: string): number {
   return Array.from(value).length;
 }
 
+const encoder = new TextEncoder();
+const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/** YouTube's data API counts description UTF-8 bytes, not UTF-16 units. */
+export function youtubeDescriptionBytes(value: string): number {
+  return encoder.encode(value).byteLength;
+}
+
+function validYoutubeMetadata(value: string): boolean {
+  // UTF-8 cannot represent an isolated UTF-16 surrogate; paired emoji are allowed.
+  return !/[<>]|\p{Surrogate}/u.test(value);
+}
+
+export function validateYoutubeDescription(value: string): string {
+  if (typeof value !== "string") throw new Error("YouTube 說明必須是文字。");
+  const bytes = youtubeDescriptionBytes(value);
+  if (bytes > YOUTUBE_DESCRIPTION_LIMIT)
+    throw new Error(`YouTube 說明不得超過 ${YOUTUBE_DESCRIPTION_LIMIT} UTF-8 位元組（目前 ${bytes}）。`);
+  if (!validYoutubeMetadata(value)) throw new Error("YouTube 說明不可包含角括號或無效的 Unicode 字元。");
+  return value;
+}
+
 export function validateYoutubeTitle(value: string): { value: string; charCount: number } {
+  if (typeof value !== "string") throw new Error("YouTube 標題必須是文字。");
   const normalized = value.trim();
   const charCount = youtubeTextLength(normalized);
   if (!normalized || charCount > YOUTUBE_TITLE_LIMIT)
     throw new Error(`YouTube 標題必須介於 1 到 ${YOUTUBE_TITLE_LIMIT} 個字元（目前 ${charCount}）。`);
+  if (!validYoutubeMetadata(normalized)) throw new Error("YouTube 標題不可包含角括號或無效的 Unicode 字元。");
   return { value: normalized, charCount };
 }
 
 export function isValidYoutubeChapterSet(chapters: PublishChapterCue[], durationMs: number): boolean {
-  if (chapters.length < YOUTUBE_CHAPTER_MIN_COUNT || !chapters.length || chapters[0].startMs !== 0) return false;
+  if (!Number.isFinite(durationMs) || durationMs <= 0) return false;
+  if (!Array.isArray(chapters) || chapters.length < YOUTUBE_CHAPTER_MIN_COUNT || chapters[0]?.startMs !== 0)
+    return false;
   for (let index = 0; index < chapters.length; index += 1) {
     const current = chapters[index];
     const next = chapters[index + 1];
     if (
+      !current ||
       !Number.isInteger(current.startMs) ||
       current.startMs < 0 ||
       current.startMs >= durationMs ||
+      typeof current.title !== "string" ||
       !current.title.trim()
     )
       return false;
@@ -40,9 +68,13 @@ export function chapterText(chapters: PublishChapterCue[]): string {
   return chapters
     .map((chapter) => {
       const totalSeconds = Math.floor(chapter.startMs / 1000);
-      const minutes = Math.floor(totalSeconds / 60);
+      const hours = Math.floor(totalSeconds / 3_600);
+      const minutes = Math.floor(totalSeconds / 60) % 60;
       const seconds = totalSeconds % 60;
-      return `${minutes}:${String(seconds).padStart(2, "0")} ${chapter.title.trim()}`;
+      const time = hours
+        ? `${hours}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`
+        : `${minutes}:${String(seconds).padStart(2, "0")}`;
+      return `${time} ${chapter.title.replace(/[\r\n\u2028\u2029]+/g, " ").trim()}`;
     })
     .join("\n");
 }
@@ -53,6 +85,13 @@ export interface YoutubeDescriptionDraft {
   truncated: boolean;
 }
 
+// The stored AI draft keeps its existing UTF-16 budget. The actual upload uses
+// a separate UTF-8 budget below.
+function sliceCompleteCharacters(value: string, limit: number): string {
+  const sliced = value.slice(0, limit);
+  return /[\uD800-\uDBFF]$/.test(sliced) ? sliced.slice(0, -1) : sliced;
+}
+
 /**
  * Build the exact YouTube description that will be sent by the upload dialog.
  * Chapters and hashtags are reserved first so a long prose draft cannot silently
@@ -60,24 +99,45 @@ export interface YoutubeDescriptionDraft {
  */
 export function buildYoutubeDescription(
   assets: Pick<AiPublishAssets, "description" | "englishSummary" | "hashtags" | "chapters">,
-  maxLength = 5_000,
+  maxLength = YOUTUBE_DESCRIPTION_LIMIT,
 ): YoutubeDescriptionDraft {
+  const budget = Number.isFinite(maxLength)
+    ? Math.max(0, Math.min(YOUTUBE_DESCRIPTION_LIMIT, Math.floor(maxLength)))
+    : YOUTUBE_DESCRIPTION_LIMIT;
   const chapters = chapterText(assets.chapters).trim();
-  const hashtags = assets.hashtags
-    .map((item) => item.trim())
-    .filter(Boolean)
-    .join(" ");
-  const reserved = [chapters, hashtags].filter(Boolean).join("\n\n");
+  const hashtagItems = assets.hashtags.map((item) => item.trim()).filter(Boolean);
   const prose = [assets.description.trim(), assets.englishSummary.trim()].filter(Boolean).join("\n\n");
-  const separatorLength = prose && reserved ? 2 : 0;
-  const proseBudget = Math.max(0, maxLength - reserved.length - separatorLength);
-  const trimmedProse = prose.slice(0, proseBudget).trimEnd();
-  const text = [trimmedProse, reserved].filter(Boolean).join("\n\n").slice(0, maxLength);
+  // A partial chapter block is not a valid chapter set. Keep it whole or leave
+  // it missing so the review gate prompts the user to shorten it.
+  const chaptersIncluded = Boolean(chapters) && youtubeDescriptionBytes(chapters) <= budget;
+  const chapterBlock = chaptersIncluded ? chapters : "";
+  const keptTags: string[] = [];
+  let reservedBytes = youtubeDescriptionBytes(chapterBlock);
+  for (const hashtag of hashtagItems) {
+    const extra = (keptTags.length ? 1 : chapterBlock ? 2 : 0) + youtubeDescriptionBytes(hashtag);
+    if (reservedBytes + extra <= budget) {
+      keptTags.push(hashtag);
+      reservedBytes += extra;
+    }
+  }
+  const reserved = [chapterBlock, keptTags.join(" ")].filter(Boolean).join("\n\n");
+  const proseBudget = Math.max(0, budget - reservedBytes - (prose && reserved ? 2 : 0));
+  let trimmedProse = "";
+  let used = 0;
+  for (const { segment } of segmenter.segment(prose)) {
+    const bytes = youtubeDescriptionBytes(segment);
+    if (used + bytes > proseBudget) break;
+    trimmedProse += segment;
+    used += bytes;
+  }
+  trimmedProse = trimmedProse.trimEnd();
   return {
-    text,
-    chaptersIncluded: Boolean(chapters) && text.includes(chapters),
+    text: [trimmedProse, reserved].filter(Boolean).join("\n\n"),
+    chaptersIncluded,
     truncated:
-      trimmedProse.length < prose.length || text.length < [prose, reserved].filter(Boolean).join("\n\n").length,
+      trimmedProse.length < prose.length ||
+      (Boolean(chapters) && !chaptersIncluded) ||
+      keptTags.length !== hashtagItems.length,
   };
 }
 
@@ -126,13 +186,13 @@ export function validateExternalPublishPayload(
   const titles = item.titles.map((raw) => {
     const entry = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
     const text = typeof entry.text === "string" ? entry.text.trim() : "";
-    if (!text || youtubeTextLength(text) > 100) throw new Error("外部 AI 標題超過 100 字元或為空。");
+    validateYoutubeTitle(text);
     return { text, reason: typeof entry.reason === "string" ? entry.reason.trim() : "外部 AI" };
   });
   if (typeof item.description !== "string" || typeof item.englishSummary !== "string" || !Array.isArray(item.hashtags))
     throw new Error("外部 AI 結果缺少 description／englishSummary／hashtags。");
   const hashtags = item.hashtags
-    .filter((tag): tag is string => typeof tag === "string" && /^#[^\s#]+/.test(tag.trim()))
+    .filter((tag): tag is string => typeof tag === "string" && /^#[^\s#<>]+$/.test(tag.trim()))
     .map((tag) => tag.trim());
   if (!hashtags.length) throw new Error("至少需要一個 hashtag。");
   if (!Array.isArray(item.thumbnails) || item.thumbnails.length !== 3)
@@ -154,8 +214,9 @@ export function validateExternalPublishPayload(
   const chapters = Array.isArray(item.chapters)
     ? item.chapters.map((raw) => {
         const entry = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
-        const startMs = Number(entry.startMs);
+        const startMs = entry.startMs;
         if (
+          typeof startMs !== "number" ||
           !Number.isInteger(startMs) ||
           startMs < 0 ||
           startMs >= durationMs ||
@@ -172,8 +233,8 @@ export function validateExternalPublishPayload(
     : [];
   return {
     titles,
-    description: item.description.slice(0, 5_000),
-    englishSummary: item.englishSummary.slice(0, 5_000),
+    description: sliceCompleteCharacters(item.description, 5_000),
+    englishSummary: sliceCompleteCharacters(item.englishSummary, 5_000),
     hashtags,
     thumbnails,
     chapters,

@@ -10,6 +10,42 @@ import { TranslationSettingsStore } from "./translation-settings";
 type TargetLanguage = Exclude<SubtitleRenderLanguage, "zh-TW">;
 type FetchLike = typeof fetch;
 
+function assertActive(signal?: AbortSignal): void {
+  if (signal?.aborted) throw new DOMException("字幕翻譯已取消。", "AbortError");
+}
+
+/** Bound request size for long timelines without changing the cue mapping. */
+async function translateBatches(
+  texts: string[],
+  request: (batch: string[]) => Promise<string[]>,
+  signal?: AbortSignal,
+): Promise<string[]> {
+  const results: string[] = [];
+  let next = 0;
+  while (next < texts.length) {
+    assertActive(signal);
+    const batch: string[] = [];
+    let characters = 0;
+    while (next < texts.length && batch.length < 100) {
+      const text = texts[next];
+      if (batch.length && characters + text.length > 5_000) break;
+      batch.push(text);
+      characters += text.length;
+      next += 1;
+    }
+    const translated = await request(batch);
+    assertActive(signal);
+    if (
+      !Array.isArray(translated) ||
+      translated.length !== batch.length ||
+      translated.some((text) => typeof text !== "string" || !text.trim())
+    )
+      throw new Error("字幕翻譯沒有逐項傳回完整結果。");
+    results.push(...translated);
+  }
+  return results;
+}
+
 export interface SubtitleTranslationResult {
   byLanguage: Partial<Record<SubtitleRenderLanguage, string[]>>;
   providers: SubtitleTranslationProvider[];
@@ -82,22 +118,31 @@ export class SubtitleTranslationService {
     const byLanguage: SubtitleTranslationResult["byLanguage"] = {};
     const providers = new Set<SubtitleTranslationProvider>();
     for (const language of languages) {
-      if (signal?.aborted) throw new DOMException("字幕翻譯已取消。", "AbortError");
+      assertActive(signal);
       if (language === "zh-TW") {
         byLanguage[language] = texts;
         providers.add("ORIGINAL");
         continue;
       }
       const cached = await this.readCache(texts, language);
+      assertActive(signal);
       if (cached) {
         byLanguage[language] = cached.translations;
         providers.add(cached.provider);
         continue;
       }
+      // A single oversized cue cannot be safely batched without changing its meaning.
+      if (texts.some((text) => text.length > 5_000))
+        throw new Error("單筆字幕文字超過 5,000 字元翻譯限制，請先拆分字幕後再重試；原始文字未截斷。");
       let translations: string[] | undefined;
       let openAiError = "";
       try {
-        translations = await this.openAi.translateTexts(texts, language, this.aiSettings.getRuntimeAccount(), signal);
+        const account = this.aiSettings.getRuntimeAccount();
+        translations = await translateBatches(
+          texts,
+          (batch) => this.openAi.translateTexts(batch, language, account, signal),
+          signal,
+        );
         providers.add("OPENAI");
         try {
           await this.writeCache(texts, language, translations, "OPENAI");
@@ -105,15 +150,16 @@ export class SubtitleTranslationService {
           /* derived cache failure must not discard a valid translation */
         }
       } catch (error) {
+        assertActive(signal);
         if (error instanceof Error && error.name === "AbortError") throw error;
         openAiError = error instanceof Error ? error.message : String(error);
       }
       if (!translations) {
         try {
-          translations = await this.google.translateTexts(
+          const key = this.translationSettings.getGoogleCloudApiKey();
+          translations = await translateBatches(
             texts,
-            language,
-            this.translationSettings.getGoogleCloudApiKey(),
+            (batch) => this.google.translateTexts(batch, language, key, signal),
             signal,
           );
           providers.add("GOOGLE_CLOUD");
@@ -123,13 +169,16 @@ export class SubtitleTranslationService {
             /* derived cache is optional */
           }
         } catch (googleError) {
+          assertActive(signal);
           if (googleError instanceof Error && googleError.name === "AbortError") throw googleError;
           const googleMessage = googleError instanceof Error ? googleError.message : String(googleError);
           throw new Error(`字幕翻譯失敗。OpenAI：${openAiError || "未設定或不可用"} Google 後援：${googleMessage}`);
         }
       }
+      assertActive(signal);
       byLanguage[language] = translations;
     }
+    assertActive(signal);
     return { byLanguage, providers: [...providers] };
   }
 

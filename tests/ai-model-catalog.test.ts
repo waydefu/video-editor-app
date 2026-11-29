@@ -95,4 +95,62 @@ describe("dynamic AI model catalog", () => {
     // A quota failure is not evidence the previously verified model is text-only.
     expect(await service.resolve("OPENAI", "test-secret", "auto")).toBe("gpt-4o");
   });
+  it("downgrades the actual cached Auto model when a fresh capability test rejects it", async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(json({ data: [{ id: "gpt-4o" }] }))
+      .mockResolvedValueOnce(json({ output_text: '{"ok":true}' }))
+      .mockResolvedValueOnce(json({ error: { code: "model_not_found" } }, 404));
+    const service = new AiModelCatalogService(await tempRoot(), fetcher);
+    const key = "fake-key-for-test-auto-downgrade";
+    await service.refresh("OPENAI", key);
+    expect((await service.test("OPENAI", key, "auto")).ok).toBe(true);
+    expect(await service.test("OPENAI", key, "auto")).toMatchObject({ ok: false, modelId: "gpt-4o" });
+    await expect(service.resolve("OPENAI", key, "auto")).rejects.toThrow(/已通過/);
+  });
+
+  it("does not report a successful persisted capability when its cache write fails", async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(json({ data: [{ id: "gpt-4o" }] }))
+      .mockResolvedValueOnce(json({ output_text: '{"ok":true}' }));
+    const service = new AiModelCatalogService(await tempRoot(), fetcher);
+    const key = "fake-key-for-test";
+    await service.refresh("OPENAI", key);
+    const persistence = vi.spyOn(service as unknown as { saveCatalog: () => Promise<void> }, "saveCatalog");
+    persistence.mockRejectedValueOnce(new Error("cache disk write failed"));
+    try {
+      expect(await service.test("OPENAI", key, "gpt-4o")).toMatchObject({
+        ok: false,
+        modelId: "gpt-4o",
+        message: "cache disk write failed",
+      });
+    } finally {
+      persistence.mockRestore();
+    }
+  });
+
+  it("preserves all independent provider/account catalogs during concurrent refreshes across service instances", async () => {
+    const root = await tempRoot();
+    const fetcher = vi.fn(async () => json({ data: [{ id: "gpt-4o" }] }));
+    const keys = Array.from({ length: 8 }, (_, index) => "fake-key-for-test-" + index);
+    await Promise.all(keys.map((k) => new AiModelCatalogService(root, fetcher as typeof fetch).refresh("OPENAI", k)));
+    const saved = JSON.parse(await readFile(path.join(root, "settings", "ai-model-catalog.json"), "utf8"));
+    expect(Object.keys(saved.catalogs)).toHaveLength(keys.length);
+  });
+
+  it("rebuilds a structurally corrupt cache instead of crashing on refresh", async () => {
+    const root = await tempRoot();
+    const { mkdir, writeFile } = await import("node:fs/promises");
+    await mkdir(path.join(root, "settings"), { recursive: true });
+    await writeFile(
+      path.join(root, "settings", "ai-model-catalog.json"),
+      JSON.stringify({ schemaVersion: 1, catalogs: null }),
+    );
+    const service = new AiModelCatalogService(
+      root,
+      vi.fn(async () => json({ data: [{ id: "gpt-4o" }] })) as typeof fetch,
+    );
+    expect(await service.refresh("OPENAI", "fake-key-for-test")).toMatchObject({ models: [{ id: "gpt-4o" }] });
+  });
 });

@@ -3,6 +3,7 @@ import "@testing-library/jest-dom/vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { MaterialSubtitleAnalysisModal } from "../../src/renderer/components/MaterialSubtitleAnalysisModal";
+import { projectSubtitleSnapshotToken } from "../../src/shared/subtitle-snapshot-token";
 import type { AppApi, ProjectManifest, SourceAsset, SubtitleCue } from "../../src/shared/domain";
 
 describe("material visual subtitle review", () => {
@@ -66,10 +67,10 @@ describe("material visual subtitle review", () => {
     expect(screen.getByText(/目前重疊字幕/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "加入字幕頁調整重疊" }));
     await waitFor(() =>
-      expect(setSubtitleCues).toHaveBeenCalledWith([
-        existing,
-        expect.objectContaining({ id: "draft", reviewStatus: "DRAFT" }),
-      ]),
+      expect(setSubtitleCues).toHaveBeenCalledWith(
+        [existing, expect.objectContaining({ id: "draft", reviewStatus: "DRAFT" })],
+        projectSubtitleSnapshotToken(project),
+      ),
     );
     expect(onOpenSubtitleReview).toHaveBeenCalled();
   });

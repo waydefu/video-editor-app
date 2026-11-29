@@ -64,7 +64,8 @@ export function resourceProfileFromLegacy(input: {
   lowMemorySegmented?: boolean;
   highSpeedMode?: boolean;
 }): RenderResourceProfile {
-  if (input.resourceProfile && input.resourceProfile in RENDER_RESOURCE_PROFILES) return input.resourceProfile;
+  if (input.resourceProfile && Object.hasOwn(RENDER_RESOURCE_PROFILES, input.resourceProfile))
+    return input.resourceProfile;
   if (input.highSpeedMode === true) return "HIGH_SPEED";
   if (input.lowMemorySegmented === true) return "LOW_DISK";
   return "BALANCED";

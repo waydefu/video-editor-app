@@ -64,6 +64,12 @@ describe("editing validation rules", () => {
     ).toHaveLength(2);
     expect(() => validateSubtitleCues([{ id: "a", startMs: 0, endMs: 1000, text: " " }])).toThrow(/不可空白/);
   });
+  it("rejects duplicate cue ids across scopes and invalid source anchors", () => {
+    const cue = { id: "same", startMs: 0, endMs: 1000, text: "字幕" };
+    expect(() => validateSubtitleCues([cue, { ...cue, timelineScope: "INTRO" }])).toThrow(/重複/);
+    expect(() => validateSubtitleCues([{ ...cue, sourceInMs: Number.NaN }])).toThrow(/來源時間/);
+    expect(() => validateSubtitleCues([{ ...cue, sourceInMs: 100, sourceOutMs: 50 }])).toThrow(/來源時間/);
+  });
   it("accepts the 60-character line limit and safe per-cue positions", () => {
     expect(
       validateSubtitleCues([

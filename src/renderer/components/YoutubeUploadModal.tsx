@@ -13,6 +13,9 @@ import {
   chapterText,
   isValidYoutubeChapterSet,
   youtubeTextLength,
+  youtubeDescriptionBytes,
+  validateYoutubeDescription,
+  validateYoutubeTitle,
 } from "../../shared/publish-rules";
 import { formatBytes, formatDuration } from "../format";
 
@@ -31,6 +34,7 @@ interface Props {
   onClose(): void;
   publishAssets?: AiPublishAssets;
   automaticUpload?: boolean;
+  loadCurrentPublishAssets?: boolean;
 }
 
 function fileStem(filePath: string): string {
@@ -52,6 +56,7 @@ export function YoutubeUploadModal({
   onClose,
   publishAssets,
   automaticUpload = false,
+  loadCurrentPublishAssets = true,
 }: Props) {
   const previewLabel =
     renderResult.purpose === "INTRO" ? "片頭預覽" : renderResult.purpose === "SHORTS" ? "Shorts 預覽" : "正片預覽";
@@ -73,43 +78,68 @@ export function YoutubeUploadModal({
   const [result, setResult] = useState<YoutubeUploadResult>();
   const [error, setError] = useState<string>();
   const [publishAssetsReady, setPublishAssetsReady] = useState(
-    Boolean(publishAssets) || renderResult.purpose === "INTRO",
+    Boolean(publishAssets) || renderResult.purpose === "INTRO" || !loadCurrentPublishAssets,
   );
   const [preferencesReady, setPreferencesReady] = useState(false);
+  const [initializationError, setInitializationError] = useState<string>();
+  const [retryingThumbnail, setRetryingThumbnail] = useState(false);
+  const retryingThumbnailRef = useRef(false);
   const automaticStartedRef = useRef(false);
+  const uploadInFlightRef = useRef(false);
+  const titleEditedRef = useRef(false);
+  const descriptionEditedRef = useRef(false);
+  const privacyEditedRef = useRef(false);
 
-  const applyPublishAssets = (assets: AiPublishAssets) => {
+  const applyPublishAssets = (assets: AiPublishAssets, force = false) => {
     setActivePublishAssets(assets);
-    setTitle(selectedTitle(assets) ?? fileStem(renderResult.outputPath));
-    setDescription(buildYoutubeDescription(assets).text);
+    if (force || !titleEditedRef.current) setTitle(selectedTitle(assets) ?? fileStem(renderResult.outputPath));
+    if (force || !descriptionEditedRef.current) setDescription(buildYoutubeDescription(assets).text);
     setThumbnailPath(selectedThumbnail(assets)?.outputPath);
   };
-  const refreshSettings = () =>
-    window.sourceApp
-      .getYoutubeSettings()
-      .then(setSettings)
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
   useEffect(() => {
-    void refreshSettings();
+    let active = true;
+    void window.sourceApp
+      .getYoutubeSettings()
+      .then((value) => {
+        if (active) setSettings(value);
+      })
+      .catch((reason: unknown) => {
+        if (active) setError(reason instanceof Error ? reason.message : String(reason));
+      });
     void window.sourceApp
       .getUserPreferences()
-      .then((preferences) => setPrivacyStatus(preferences.youtubeUploadDefaults.privacyStatus))
-      .catch(() => undefined)
-      .finally(() => setPreferencesReady(true));
+      .then((preferences) => {
+        if (active && !privacyEditedRef.current) setPrivacyStatus(preferences.youtubeUploadDefaults.privacyStatus);
+      })
+      .catch(() => {
+        if (!active) return;
+        if (!privacyEditedRef.current) setPrivacyStatus("private");
+        setInitializationError("無法讀取上次的可見度設定，請手動確認。");
+      })
+      .finally(() => {
+        if (active) setPreferencesReady(true);
+      });
     // Intro previews are short-lived QA uploads. Do not silently attach the
     // main video's title, chapters, or thumbnail to an intro-only test.
-    if (!publishAssets && renderResult.purpose !== "INTRO")
-      void window.sourceApp
-        .getAiPublishAssets?.()
+    if (loadCurrentPublishAssets && !publishAssets && renderResult.purpose !== "INTRO")
+      void Promise.resolve(window.sourceApp.getAiPublishAssets?.())
         .then((assets) => {
-          if (assets) applyPublishAssets(assets);
+          if (active && assets) applyPublishAssets(assets);
         })
-        .catch(() => undefined)
-        .finally(() => setPublishAssetsReady(true));
+        .catch(() => {
+          if (active) setInitializationError("無法讀取 AI 發布素材，請手動確認。");
+        })
+        .finally(() => {
+          if (active) setPublishAssetsReady(true);
+        });
     window.sourceApp.onYoutubeUploadProgress(setProgress);
-    return () => window.sourceApp.clearYoutubeUploadProgressListeners();
+    return () => {
+      active = false;
+      window.sourceApp.clearYoutubeUploadProgressListeners();
+    };
   }, []);
   const changePrivacy = (value: YoutubePrivacyStatus) => {
+    privacyEditedRef.current = true;
     setPrivacyStatus(value);
     void window.sourceApp
       .updateUserPreferences({ youtubeUploadDefaults: { privacyStatus: value } })
@@ -134,9 +164,30 @@ export function YoutubeUploadModal({
   const durationMs = renderResult.durationMs ?? renderResult.expectedDurationMs;
   const chaptersValid = !chapters.length || isValidYoutubeChapterSet(chapters, durationMs ?? Number.MAX_SAFE_INTEGER);
   const titleLength = youtubeTextLength(title.trim());
+  const descriptionBytes = youtubeDescriptionBytes(description);
+  const validate = (validator: () => unknown): string | undefined => {
+    try {
+      validator();
+      return undefined;
+    } catch (reason) {
+      return reason instanceof Error ? reason.message : String(reason);
+    }
+  };
+  const titleError = validate(() => validateYoutubeTitle(title));
+  const descriptionError = validate(() => validateYoutubeDescription(description));
+  const metadataError = titleError ?? descriptionError;
+  const uploadReady =
+    channelMatches &&
+    preferencesReady &&
+    publishAssetsReady &&
+    !metadataError &&
+    chaptersIncluded &&
+    chaptersValid &&
+    madeForKids !== "UNSET";
 
   const startUpload = async () => {
-    if (madeForKids === "UNSET" || !reviewConfirmed) return;
+    if (uploadInFlightRef.current || !uploadReady || !reviewConfirmed) return;
+    uploadInFlightRef.current = true;
     setUploading(true);
     setError(undefined);
     setResult(undefined);
@@ -155,6 +206,7 @@ export function YoutubeUploadModal({
       const message = reason instanceof Error ? reason.message : String(reason);
       setError(message.includes("取消") ? "已取消 YouTube 上傳；本機輸出影片仍完整保留。" : message);
     } finally {
+      uploadInFlightRef.current = false;
       setUploading(false);
     }
   };
@@ -170,15 +222,24 @@ export function YoutubeUploadModal({
       !publishAssetsReady
     )
       return;
+    // Attempt automation exactly once. Correcting invalid metadata later must
+    // require a fresh manual review rather than immediately triggering upload.
+    automaticStartedRef.current = true;
+    if (initializationError) {
+      setReviewConfirmed(false);
+      setError(`YouTube 全自動上傳已停止：${initializationError}`);
+      return;
+    }
     if (!channelMatches) {
+      setReviewConfirmed(false);
       setError("YouTube 全自動上傳已等待，但目前登入頻道與設定的目標頻道不一致；不會誤傳到其他頻道。");
       return;
     }
-    if (!title.trim() || titleLength > 100 || !chaptersIncluded || !chaptersValid) {
-      setError("YouTube 全自動上傳已停止：標題、說明或章節未通過最後格式檢查，請改用手動確認。");
+    if (metadataError || !chaptersIncluded || !chaptersValid) {
+      setReviewConfirmed(false);
+      setError(`YouTube 全自動上傳已停止：${metadataError ?? "章節未通過最後格式檢查。"} 請改用手動確認。`);
       return;
     }
-    automaticStartedRef.current = true;
     setMadeForKids("NO");
     setReviewing(true);
     setReviewConfirmed(true);
@@ -194,6 +255,8 @@ export function YoutubeUploadModal({
     settings,
     title,
     titleLength,
+    metadataError,
+    initializationError,
     uploading,
   ]);
 
@@ -215,7 +278,13 @@ export function YoutubeUploadModal({
                 : "正片或僅片頭都能以任何解析度上傳供人工預覽；預設「不公開」，不通知訂閱者。"}
             </p>
           </div>
-          <button className="icon-button" type="button" disabled={uploading} onClick={onClose} aria-label="關閉">
+          <button
+            className="icon-button"
+            type="button"
+            disabled={uploading || retryingThumbnail}
+            onClick={onClose}
+            aria-label="關閉"
+          >
             ×
           </button>
         </header>
@@ -234,12 +303,21 @@ export function YoutubeUploadModal({
                 {thumbnailPath && (
                   <button
                     className="secondary-button"
+                    disabled={retryingThumbnail}
                     onClick={async () => {
+                      if (retryingThumbnailRef.current) return;
+                      retryingThumbnailRef.current = true;
+                      setRetryingThumbnail(true);
+                      setError(undefined);
                       try {
-                        await window.sourceApp.retryYoutubeThumbnail?.(result.videoId, thumbnailPath);
+                        if (!window.sourceApp.retryYoutubeThumbnail) throw new Error("目前版本不支援重新上傳縮圖。");
+                        await window.sourceApp.retryYoutubeThumbnail(result.videoId, thumbnailPath);
                         setResult({ ...result, thumbnailStatus: "UPLOADED", thumbnailError: undefined });
                       } catch (reason) {
                         setError(reason instanceof Error ? reason.message : String(reason));
+                      } finally {
+                        retryingThumbnailRef.current = false;
+                        setRetryingThumbnail(false);
                       }
                     }}
                   >
@@ -249,6 +327,11 @@ export function YoutubeUploadModal({
               </p>
             )}
             {result.thumbnailStatus === "UPLOADED" && <p className="inline-notice">影片與選定縮圖都已送出。</p>}
+            {error && (
+              <p className="inline-error" role="alert">
+                {error}
+              </p>
+            )}
             <div className="output-path-box">
               <span>預覽連結</span>
               <strong>{result.videoUrl}</strong>
@@ -268,7 +351,7 @@ export function YoutubeUploadModal({
               >
                 用設定的瀏覽器觀看
               </button>
-              <button className="primary-button" type="button" onClick={onClose}>
+              <button className="primary-button" type="button" disabled={retryingThumbnail} onClick={onClose}>
                 完成
               </button>
             </div>
@@ -303,7 +386,7 @@ export function YoutubeUploadModal({
             <section className="youtube-review-copy">
               <span>③ 標題 · {titleLength}/100</span>
               <h3>{title}</h3>
-              <span>④ 實際送出的說明 · {description.length}/5000</span>
+              <span>④ 實際送出的說明 · {descriptionBytes}/5000 UTF-8 位元組</span>
               <pre>{description}</pre>
             </section>
             <section className="youtube-review-checklist" aria-label="YouTube 上傳檢查清單">
@@ -311,9 +394,13 @@ export function YoutubeUploadModal({
                 <strong>{channelMatches ? "✓" : "!"} 頻道</strong>
                 <span>{settings?.channelTitle ?? "尚未連結"}</span>
               </div>
-              <div className={titleLength > 0 && titleLength <= 100 ? "is-ready" : "is-blocked"}>
-                <strong>{titleLength > 0 && titleLength <= 100 ? "✓" : "!"} 標題</strong>
-                <span>{titleLength}/100 字</span>
+              <div className={!titleError ? "is-ready" : "is-blocked"}>
+                <strong>{!titleError ? "✓" : "!"} 標題</strong>
+                <span>{titleError ?? `${titleLength}/100 字`}</span>
+              </div>
+              <div className={!descriptionError ? "is-ready" : "is-blocked"}>
+                <strong>{!descriptionError ? "✓" : "!"} 說明</strong>
+                <span>{descriptionError ?? `${descriptionBytes}/5000 UTF-8 位元組`}</span>
               </div>
               <div className={chaptersIncluded && chaptersValid ? "is-ready" : "is-blocked"}>
                 <strong>{chaptersIncluded && chaptersValid ? "✓" : "!"} 章節</strong>
@@ -399,15 +486,7 @@ export function YoutubeUploadModal({
                   <button
                     className="youtube-connect-button"
                     type="button"
-                    disabled={
-                      !reviewConfirmed ||
-                      !channelMatches ||
-                      !title.trim() ||
-                      titleLength > 100 ||
-                      madeForKids === "UNSET" ||
-                      !chaptersIncluded ||
-                      !chaptersValid
-                    }
+                    disabled={!reviewConfirmed || !uploadReady}
                     onClick={() => void startUpload()}
                   >
                     確認內容並開始上傳
@@ -450,22 +529,31 @@ export function YoutubeUploadModal({
                   影片標題
                   <input
                     value={title}
-                    maxLength={100}
+                    aria-invalid={Boolean(titleError)}
                     disabled={uploading}
-                    onChange={(event) => setTitle(event.target.value)}
+                    onChange={(event) => {
+                      titleEditedRef.current = true;
+                      setTitle(event.target.value);
+                    }}
                   />
-                  <small>{titleLength}/100</small>
+                  <small>
+                    {titleLength}/100{titleError ? ` · ${titleError}` : ""}
+                  </small>
                 </label>
                 <label className="youtube-upload-field">
                   說明
                   <textarea
                     value={description}
-                    maxLength={5_000}
+                    aria-invalid={Boolean(descriptionError)}
                     disabled={uploading}
-                    onChange={(event) => setDescription(event.target.value)}
+                    onChange={(event) => {
+                      descriptionEditedRef.current = true;
+                      setDescription(event.target.value);
+                    }}
                   />
                   <small>
-                    {description.length}/5000
+                    {descriptionBytes}/5000 UTF-8 位元組
+                    {descriptionError ? ` · ${descriptionError}` : ""}
                     {chapters.length
                       ? ` · ${chaptersIncluded ? `已含 ${chapters.length} 段章節` : "章節已被移除"}`
                       : ""}
@@ -475,7 +563,7 @@ export function YoutubeUploadModal({
                   <button
                     className="secondary-button youtube-restore-copy"
                     type="button"
-                    onClick={() => applyPublishAssets(activePublishAssets)}
+                    onClick={() => applyPublishAssets(activePublishAssets, true)}
                   >
                     重新帶入 AI 標題／說明／章節／縮圖
                   </button>
@@ -556,6 +644,7 @@ export function YoutubeUploadModal({
                 {error}
               </p>
             )}
+            {initializationError && <p className="inline-warning">{initializationError}</p>}
             <footer className="youtube-upload-actions">
               <button className="secondary-button" type="button" onClick={onClose}>
                 返回
@@ -563,7 +652,13 @@ export function YoutubeUploadModal({
               <button
                 className="primary-button"
                 type="button"
-                disabled={!channelMatches || !title.trim() || titleLength > 100 || madeForKids === "UNSET"}
+                disabled={
+                  !channelMatches ||
+                  !preferencesReady ||
+                  !publishAssetsReady ||
+                  Boolean(metadataError) ||
+                  madeForKids === "UNSET"
+                }
                 onClick={() => {
                   setReviewing(true);
                   setReviewConfirmed(false);

@@ -313,6 +313,7 @@ export function OutputHistoryModal({ onClose, onOpenYoutubeSettings }: Props) {
       {youtubeOutput && (
         <YoutubeUploadModal
           renderResult={youtubeOutput}
+          loadCurrentPublishAssets={false}
           onOpenSettings={onOpenYoutubeSettings}
           onClose={() => setYoutubeOutput(undefined)}
         />

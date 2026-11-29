@@ -4,8 +4,10 @@ import type { ImportProgress, ImportResult, ProjectManifest, SourceAsset, Source
 import { DEFAULT_IMAGE_DURATION_MS } from "../../shared/domain";
 import { normalizedPathIdentity, previewCacheKey } from "./identity";
 import { MediaProbe } from "./media-probe";
+import { fileVersion, sameFileVersion, type FileVersion } from "./file-version";
 import {
   isStaleProjectContextError,
+  StaleProjectContextError,
   type ProjectContext,
   type SourceTechnicalPatch,
   ProjectStore,
@@ -72,21 +74,29 @@ export class SourceService {
   ): Promise<ImportResult> {
     const files: string[] = [];
     let unsupportedCount = 0;
+    const errors: string[] = [];
 
     for (const selectedPath of selectedPaths) {
       throwIfAborted(signal);
-      const selectedStat = await stat(selectedPath);
+      let selectedStat;
+      try {
+        selectedStat = await stat(selectedPath);
+      } catch (error) {
+        errors.push(`${path.basename(selectedPath)}：${error instanceof Error ? error.message : String(error)}`);
+        continue;
+      }
       if (selectedStat.isDirectory()) {
-        const discovered = await this.walkDirectory(selectedPath, signal, (currentName) => {
+        const discovered = await this.walkDirectory(selectedPath, signal, (currentName, count) => {
           onProgress?.({
             phase: "DISCOVERING",
-            discovered: files.length,
+            discovered: files.length + count,
             processed: 0,
             currentName,
           });
         });
         files.push(...discovered.files);
         unsupportedCount += discovered.unsupportedCount;
+        errors.push(...discovered.errors);
       } else if (selectedStat.isFile()) {
         if (kindForPath(selectedPath)) files.push(selectedPath);
         else unsupportedCount += 1;
@@ -97,7 +107,6 @@ export class SourceService {
     const existingIds = new Set(project.sources.map((asset) => asset.id));
     const uniqueSelected = new Set<string>();
     const assets: SourceAsset[] = [];
-    const errors: string[] = [];
     let duplicateCount = 0;
     let nextOrder = project.sources.reduce((max, asset) => Math.max(max, asset.addedOrder), -1) + 1;
 
@@ -124,6 +133,7 @@ export class SourceService {
           continue;
         }
         const modifiedAt = fileStat.mtime.toISOString();
+        const sourceFileVersion = fileVersion(fileStat);
         assets.push({
           id,
           sourcePath: canonicalPath,
@@ -134,6 +144,7 @@ export class SourceService {
           sizeBytes: fileStat.size,
           fileCreatedAt: fileStat.birthtime.toISOString(),
           fileModifiedAt: modifiedAt,
+          sourceFileVersion,
           addedAt: new Date().toISOString(),
           addedOrder: nextOrder,
           sourcePolicy: "READ_ONLY",
@@ -143,6 +154,7 @@ export class SourceService {
             sourcePath: canonicalPath,
             sizeBytes: fileStat.size,
             modifiedAt,
+            sourceFileVersion,
           }),
           metadataState: "PENDING",
           imageDurationMs: kind === "IMAGE" ? DEFAULT_IMAGE_DURATION_MS : undefined,
@@ -157,11 +169,12 @@ export class SourceService {
     // Checked again at the commit point: an abort during the last ADDING step must not add anything.
     // All assets are committed in one write, so an abort here means no earlier items were committed either.
     if (signal?.aborted) return emptyCancelledResult(this.store.getProject());
-    let updated: ProjectManifest;
+    let committed: Awaited<ReturnType<ProjectStore["addImportedAssets"]>>;
     try {
-      updated = assets.length > 0 ? await this.store.addAssets(assets, context) : this.store.getProject();
+      committed = await this.store.addImportedAssets(assets, context, signal);
     } catch (error) {
-      if (isStaleProjectContextError(error)) return emptyCancelledResult(this.store.getProject());
+      if (isStaleProjectContextError(error) || (error as Error).name === "AbortError")
+        return emptyCancelledResult(this.store.getProject());
       throw error;
     }
     onProgress?.({
@@ -171,12 +184,12 @@ export class SourceService {
     });
     return {
       cancelled: false,
-      addedCount: assets.length,
-      duplicateCount,
+      addedCount: committed.addedAssetIds.length,
+      duplicateCount: duplicateCount + assets.length - committed.addedAssetIds.length,
       unsupportedCount,
       errors: errors.slice(0, 25),
-      project: updated,
-      addedAssetIds: assets.map((asset) => asset.id),
+      project: committed.project,
+      addedAssetIds: committed.addedAssetIds,
     };
   }
 
@@ -192,7 +205,23 @@ export class SourceService {
     if (asset.metadataState === "READY" && hasDisplayMetadata && hasAudioMetadata) return asset;
 
     // The guard pins the exact file version the probe measured; a changed or relinked file drops the result.
-    const guard = { sourcePath: asset.sourcePath, sizeBytes: asset.sizeBytes, fileModifiedAt: asset.fileModifiedAt };
+    const guard = {
+      sourcePath: asset.sourcePath,
+      sizeBytes: asset.sizeBytes,
+      fileModifiedAt: asset.fileModifiedAt,
+      sourceFileVersion: asset.sourceFileVersion,
+    };
+    const beforeProbe = await stat(asset.sourcePath);
+    if (
+      !beforeProbe.isFile() ||
+      beforeProbe.size !== guard.sizeBytes ||
+      beforeProbe.mtime.toISOString() !== guard.fileModifiedAt ||
+      (guard.sourceFileVersion && !sameFileVersion(guard.sourceFileVersion, fileVersion(beforeProbe)))
+    ) {
+      await this.refreshAsset(assetId, ctx);
+      throw new Error("來源檔案在讀取中繼資料時已變更，請重新讀取。");
+    }
+    const version = fileVersion(beforeProbe);
     let patch: SourceTechnicalPatch;
     try {
       const mediaInfo = await this.probe.probe(asset.sourcePath, signal);
@@ -204,28 +233,43 @@ export class SourceService {
         metadataError: error instanceof Error ? error.message : String(error),
       };
     }
+    // A probe may outlive a file replacement even when no other job refreshed the manifest.
+    const afterProbe = await stat(asset.sourcePath);
+    if (!afterProbe.isFile() || !sameFileVersion(version, fileVersion(afterProbe))) {
+      await this.refreshAsset(assetId, ctx);
+      throw new Error("來源檔案在讀取中繼資料時已變更，請重新讀取。");
+    }
+    throwIfAborted(signal);
     return this.applyTechnicalPatch(ctx, assetId, guard, patch);
   }
 
   async refreshAsset(assetId: string, context?: ProjectContext): Promise<SourceAsset> {
     const ctx = context ?? this.store.getProjectContext();
+    if (!this.store.isCurrentProjectContext(ctx)) throw new StaleProjectContextError();
     const asset = this.store.getAsset(assetId);
     if (!asset) throw new Error("找不到來源項目。");
     const current = await stat(asset.sourcePath);
+    if (!this.store.isCurrentProjectContext(ctx)) throw new StaleProjectContextError();
     if (!current.isFile()) throw new Error("來源路徑已不是檔案。");
     const modifiedAt = current.mtime.toISOString();
+    const sourceFileVersion = fileVersion(current);
     const expectedPreviewCacheKey = previewCacheKey({
       assetId: asset.id,
       sourcePath: asset.sourcePath,
       sizeBytes: current.size,
       modifiedAt,
+      sourceFileVersion,
     });
-    const sourceChanged = asset.sizeBytes !== current.size || asset.fileModifiedAt !== modifiedAt;
-    if (!sourceChanged && asset.previewCacheKey === expectedPreviewCacheKey) return asset;
+    const sourceChanged =
+      asset.sizeBytes !== current.size ||
+      asset.fileModifiedAt !== modifiedAt ||
+      (asset.sourceFileVersion !== undefined && !sameFileVersion(asset.sourceFileVersion, sourceFileVersion));
+    if (!sourceChanged && asset.sourceFileVersion && asset.previewCacheKey === expectedPreviewCacheKey) return asset;
 
     const patch: SourceTechnicalPatch = {
       sizeBytes: current.size,
       fileModifiedAt: modifiedAt,
+      sourceFileVersion,
       previewCacheKey: expectedPreviewCacheKey,
       ...(sourceChanged
         ? {
@@ -236,49 +280,79 @@ export class SourceService {
           }
         : {}),
     };
-    return this.applyTechnicalPatch(ctx, assetId, { sourcePath: asset.sourcePath }, patch);
+    return this.applyTechnicalPatch(
+      ctx,
+      assetId,
+      {
+        sourcePath: asset.sourcePath,
+        sizeBytes: asset.sizeBytes,
+        fileModifiedAt: asset.fileModifiedAt,
+        sourceFileVersion: asset.sourceFileVersion,
+      },
+      patch,
+    );
   }
 
   private async applyTechnicalPatch(
     context: ProjectContext,
     assetId: string,
-    guard: { sourcePath: string; sizeBytes?: number; fileModifiedAt?: string },
+    guard: { sourcePath: string; sizeBytes?: number; fileModifiedAt?: string; sourceFileVersion?: FileVersion },
     patch: SourceTechnicalPatch,
   ): Promise<SourceAsset> {
     const updated = await this.store.patchSourceTechnical(context, assetId, guard, patch);
-    if (!updated) throw new Error("來源項目已移除或已變更，已捨棄這次的中繼資料結果。");
-    return updated;
+    if (updated) return updated;
+    // Two refreshes may race to install the exact same file fingerprint.
+    // Accept only that already-committed technical refresh; never apply an old
+    // probe, or overwrite a different replacement on a missed CAS guard.
+    if (!this.store.isCurrentProjectContext(context)) throw new StaleProjectContextError();
+    const current = this.store.getAsset(assetId);
+    if (
+      current &&
+      current.sourcePath === guard.sourcePath &&
+      patch.sourceFileVersion &&
+      current.sourceFileVersion &&
+      sameFileVersion(patch.sourceFileVersion, current.sourceFileVersion) &&
+      patch.previewCacheKey === current.previewCacheKey
+    )
+      return current;
+    throw new Error("來源項目已移除或已變更，已捨棄這次的中繼資料結果。");
   }
 
   private async walkDirectory(
     directoryPath: string,
     signal?: AbortSignal,
-    onDiscovered?: (name: string) => void,
-  ): Promise<{ files: string[]; unsupportedCount: number }> {
+    onDiscovered?: (name: string, count: number) => void,
+  ): Promise<{ files: string[]; unsupportedCount: number; errors: string[] }> {
     const files: string[] = [];
     let unsupportedCount = 0;
     const pending = [directoryPath];
+    const errors: string[] = [];
 
     while (pending.length > 0) {
       throwIfAborted(signal);
       const currentDirectory = pending.pop()!;
-      const directory = await opendir(currentDirectory);
-      for await (const entry of directory) {
-        throwIfAborted(signal);
-        if (entry.isSymbolicLink()) continue;
-        const entryPath = path.join(currentDirectory, entry.name);
-        if (entry.isDirectory()) pending.push(entryPath);
-        else if (entry.isFile()) {
-          if (kindForPath(entryPath)) {
-            files.push(entryPath);
-            onDiscovered?.(entry.name);
-          } else {
-            unsupportedCount += 1;
+      try {
+        const directory = await opendir(currentDirectory);
+        for await (const entry of directory) {
+          throwIfAborted(signal);
+          if (entry.isSymbolicLink()) continue;
+          const entryPath = path.join(currentDirectory, entry.name);
+          if (entry.isDirectory()) pending.push(entryPath);
+          else if (entry.isFile()) {
+            if (kindForPath(entryPath)) {
+              files.push(entryPath);
+              onDiscovered?.(entry.name, files.length);
+            } else {
+              unsupportedCount += 1;
+            }
           }
         }
+      } catch (error) {
+        throwIfAborted(signal);
+        errors.push(`${path.basename(currentDirectory)}：${error instanceof Error ? error.message : String(error)}`);
       }
     }
-    return { files, unsupportedCount };
+    return { files, unsupportedCount, errors };
   }
 }
 

@@ -1,8 +1,8 @@
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { AiSettingsStore, DEFAULT_AI_ACCOUNT_ID } from "../src/main/services/ai-settings";
+import { AiSettingsStore, DEFAULT_AI_ACCOUNT_ID, GEMINI_REVIEW_CREDENTIAL_ID } from "../src/main/services/ai-settings";
 
 const roots: string[] = [];
 const protector = {
@@ -115,4 +115,61 @@ describe("AI settings", () => {
     expect(await readFile(store.settingsPath, "utf8")).not.toContain(apiKey);
     expect(await readFile(store.credentialsPath, "utf8")).not.toContain(apiKey);
   });
+});
+
+it("does not allow an OpenAI account to share the reserved Gemini credential ID", async () => {
+  const store = new AiSettingsStore(await root(), protector, "", false, "");
+  await store.initialize();
+  const secret = "fixture-openai-abcdefghijklmnop";
+  await store.saveGeminiReviewSettings({ enabled: true, model: "auto" });
+  await expect(
+    store.saveAccount({
+      id: GEMINI_REVIEW_CREDENTIAL_ID,
+      name: "OpenAI",
+      provider: "OPENAI",
+      visionModel: "auto",
+      transcriptionModel: "whisper-1",
+      apiKey: secret,
+    }),
+  ).rejects.toThrow(/保留|無效/);
+  expect(store.getRuntimeGeminiReview().apiKey).toBeUndefined();
+});
+
+it("discards an ambiguous legacy credential instead of routing it to the wrong AI provider", async () => {
+  const dataRoot = await root();
+  const original = new AiSettingsStore(dataRoot, protector, "", false, "");
+  await original.initialize();
+  const settings = JSON.parse(await readFile(original.settingsPath, "utf8"));
+  settings.accounts.push({ ...settings.accounts[0], id: GEMINI_REVIEW_CREDENTIAL_ID });
+  settings.geminiReview = { enabled: true, model: "auto" };
+  const credential = "fixture-ambiguous-abcdefghijklmnop";
+  await writeFile(original.settingsPath, JSON.stringify(settings));
+  await writeFile(
+    original.credentialsPath,
+    JSON.stringify({
+      schemaVersion: 1,
+      encryptedKeys: { [GEMINI_REVIEW_CREDENTIAL_ID]: protector.protect(credential) },
+    }),
+  );
+  const reopened = new AiSettingsStore(dataRoot, protector, "", false, "");
+  await reopened.initialize();
+  expect(reopened.getSnapshot().accounts.map((a) => a.id)).not.toContain(GEMINI_REVIEW_CREDENTIAL_ID);
+  expect(reopened.getRuntimeGeminiReview().apiKey).toBeUndefined();
+});
+
+it("validates active account existence within the same write queue as removal", async () => {
+  const store = new AiSettingsStore(await root(), protector);
+  await store.initialize();
+  await store.saveAccount({
+    id: "added-account",
+    name: "A",
+    provider: "OPENAI",
+    visionModel: "auto",
+    transcriptionModel: "whisper-1",
+  });
+  const remove = store.removeAccount("added-account");
+  const activate = store.setActiveAccount("added-account");
+  await expect(activate).rejects.toThrow(/找不到/);
+  await remove;
+  expect(store.getSnapshot().activeAccountId).toBe(DEFAULT_AI_ACCOUNT_ID);
 });

@@ -83,18 +83,28 @@ function cacheKey(
     .update(
       JSON.stringify({
         videoFingerprint: frame.videoFingerprint,
+        videoDurationMs: frame.videoDurationMs,
         contextRevision: frame.contextRevision,
         segmentType: frame.segmentType,
         context: frame.context,
       }),
     )
     .digest("hex");
-  return [frame.fingerprint, frame.timestampMs, contextHash, provider.kind, provider.version, density, language].join(
-    ":",
-  );
+  return [
+    frame.id,
+    frame.fingerprint,
+    frame.timestampMs,
+    contextHash,
+    provider.kind,
+    provider.version,
+    density,
+    language,
+  ].join(":");
 }
 
 function validateDraft(draft: SubtitleVisionDraft, framesById: Map<string, SubtitleVisionFrame>): SubtitleVisionDraft {
+  if (!draft || typeof draft.text !== "string" || !Array.isArray(draft.provenance))
+    throw new Error("AI 字幕格式無效。");
   const frame = framesById.get(draft.frameId);
   if (!frame) throw new Error("AI 回傳了不屬於本批次的影格識別碼。");
   const text = draft.text.replace(/\s+/g, " ").trim();
@@ -141,6 +151,9 @@ export async function runSubtitleVisionDrafts(
           frame.fingerprint,
           frame.timestampMs,
           frame.contextRevision,
+          frame.videoDurationMs,
+          frame.segmentType,
+          frame.context,
         ]),
         provider: provider.kind,
         providerVersion: provider.version,
@@ -153,8 +166,17 @@ export async function runSubtitleVisionDrafts(
   const prior = options.resume;
   if (prior && prior.runSignature !== runSignature)
     throw new Error("字幕分析 Resume 已過期；影片、內容或 Provider 設定已變更。");
-  let nextIndex = Math.max(0, Math.min(frames.length, Math.round(prior?.nextIndex ?? 0)));
-  const drafts = [...(prior?.drafts ?? [])];
+  if (
+    prior &&
+    (!Number.isInteger(prior.nextIndex) ||
+      prior.nextIndex < 0 ||
+      prior.nextIndex > frames.length ||
+      !Array.isArray(prior.drafts))
+  )
+    throw new Error("字幕分析 Resume 記錄無效。");
+  let nextIndex = prior?.nextIndex ?? 0;
+  const processedFramesById = new Map(frames.slice(0, nextIndex).map((frame) => [frame.id, frame]));
+  const drafts = (prior?.drafts ?? []).map((draft) => validateDraft(draft, processedFramesById));
   const progress: SubtitleVisionRunProgress = {
     processed: nextIndex,
     total: frames.length,
@@ -169,19 +191,34 @@ export async function runSubtitleVisionDrafts(
     options.onProgress?.({ ...progress });
   };
 
-  while (nextIndex < frames.length) {
+  const assertActive = () => {
     if (options.signal?.aborted) throw new DOMException("AI 字幕分析已取消；既有正式字幕保持不變。", "AbortError");
+  };
+  while (nextIndex < frames.length) {
+    assertActive();
     const window = frames.slice(nextIndex, nextIndex + batchSize);
     const misses: SubtitleVisionFrame[] = [];
+    const completedByFrame = new Map<string, SubtitleVisionDraft[]>();
     for (const frame of window) {
-      const cached = await cache.get(cacheKey(frame, provider, density, language));
+      let cached: SubtitleVisionDraft[] | undefined;
+      try {
+        const raw = await cache.get(cacheKey(frame, provider, density, language));
+        if (Array.isArray(raw)) {
+          const frameById = new Map([[frame.id, frame]]);
+          cached = raw.map((draft) => validateDraft(draft, frameById));
+        }
+      } catch {
+        // Cache is derived data; an unreadable or mismatched entry must be reanalyzed.
+      }
+      assertActive();
       if (cached) {
-        drafts.push(...cached);
+        completedByFrame.set(frame.id, cached);
         progress.cacheHits += 1;
       } else misses.push(frame);
     }
     if (misses.length) {
       const result = await provider.analyzeBatch(misses, { language, density }, options.signal);
+      assertActive();
       progress.requests += 1;
       progress.inputTokens += Math.max(0, Math.round(result.inputTokens ?? 0));
       progress.outputTokens += Math.max(0, Math.round(result.outputTokens ?? 0));
@@ -189,14 +226,25 @@ export async function runSubtitleVisionDrafts(
       const validated = result.drafts.map((draft) => validateDraft(draft, framesById));
       for (const frame of misses) {
         const forFrame = validated.filter((draft) => draft.frameId === frame.id);
-        await cache.set(cacheKey(frame, provider, density, language), forFrame);
-        drafts.push(...forFrame);
+        assertActive();
+        try {
+          await cache.set(cacheKey(frame, provider, density, language), forFrame);
+        } catch {
+          // A derived cache write failure must not discard a completed provider result.
+        }
+        assertActive();
+        completedByFrame.set(frame.id, forFrame);
       }
     }
+    // Cache hits and newly analyzed results must have the same deterministic
+    // order as a fresh pass, including frames joined into one corrected cue.
+    for (const frame of window) drafts.push(...(completedByFrame.get(frame.id) ?? []));
     nextIndex += window.length;
     progress.processed = nextIndex;
     publish();
   }
+  assertActive();
   publish();
+  assertActive();
   return { runSignature, nextIndex, drafts, progress: { ...progress } };
 }

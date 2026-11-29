@@ -19,6 +19,12 @@ describe("subtitle text wrapping", () => {
     expect(wrapSubtitleText("這是一段很長的字幕", 4)).toEqual(["這是一段", "很長的字", "幕"]);
   });
 
+  it("does not split surrogate pairs or composed glyphs at wrap boundaries", () => {
+    expect(wrapSubtitleText("甲乙丙🌲丁", 4)).toEqual(["甲乙丙🌲", "丁"]);
+    expect(wrapSubtitleText("甲乙丙e\u0301丁", 4)).toEqual(["甲乙丙e\u0301", "丁"]);
+    expect(wrapSubtitleText("完整文字", Number.NaN)).toEqual(["完整文字"]);
+  });
+
   it("keeps explicit line breaks and rejoins short lines", () => {
     expect(wrapSubtitleText("第一行\n第二行", 20)).toEqual(["第一行", "第二行"]);
   });

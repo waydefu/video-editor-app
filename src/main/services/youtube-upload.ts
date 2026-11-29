@@ -15,7 +15,8 @@ import type {
 import type { CredentialProtector } from "./ai-settings";
 import { finalizePartialOutput } from "./atomic-output";
 import { SettingsTransaction } from "./settings-transaction";
-import { validateYoutubeTitle } from "../../shared/publish-rules";
+import { validateYoutubeDescription, validateYoutubeTitle } from "../../shared/publish-rules";
+import { fileVersion, sameFileVersion } from "./file-version";
 
 const YOUTUBE_UPLOAD_SCOPE = "https://www.googleapis.com/auth/youtube.upload";
 const YOUTUBE_READ_SCOPE = "https://www.googleapis.com/auth/youtube.readonly";
@@ -67,6 +68,12 @@ export interface BrowserLauncher {
 
 type FetchLike = typeof fetch;
 type DelayLike = (milliseconds: number, signal?: AbortSignal) => Promise<void>;
+
+/** Bound each network operation, not the total duration of a multi-GB upload. */
+function networkSignal(signal?: AbortSignal, timeoutMs = 60_000): AbortSignal {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
 
 function defaultSettings(): YoutubeSettingsFile {
   return { schemaVersion: 1, preferredBrowser: "CHROME", targetChannelName: "漫步風光" };
@@ -447,7 +454,10 @@ export class YoutubeUploadService {
     } finally {
       void code.catch(() => undefined);
       dispose();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      });
     }
   }
 
@@ -464,7 +474,8 @@ export class YoutubeUploadService {
           method: "POST",
           headers: { "content-type": "application/x-www-form-urlencoded" },
           body: new URLSearchParams({ token: refreshToken }),
-          signal,
+          signal: networkSignal(signal, 30_000),
+          redirect: "error",
         });
       } catch {
         /* revoke is best effort; encrypted local token is always removed */
@@ -478,11 +489,11 @@ export class YoutubeUploadService {
     request: YoutubeUploadRequest,
     signal?: AbortSignal,
     onProgress: (progress: YoutubeUploadProgress) => void = () => undefined,
+    validateSource?: () => Promise<void>,
   ): Promise<YoutubeUploadResult> {
     assertNotAborted(signal);
     const title = validateYoutubeTitle(request?.title ?? "").value;
-    const description = request?.description?.trim() ?? "";
-    if (description.length > 5_000) throw new Error("YouTube 說明不可超過 5,000 個字元。");
+    const description = validateYoutubeDescription(request?.description?.trim() ?? "");
     if (request.privacyStatus !== "unlisted" && request.privacyStatus !== "private")
       throw new Error("為避免意外公開，本版只允許不公開或私人影片。");
     if (typeof request.madeForKids !== "boolean") throw new Error("請確認這支影片是否為兒童內容。");
@@ -502,76 +513,129 @@ export class YoutubeUploadService {
       throw new Error("只允許上傳本次 App 完成的 MP4 預覽檔。");
     const totalBytes = file.size;
     if (totalBytes <= 0) throw new Error("輸出影片是空檔案，無法上傳。");
-    onProgress({ phase: "AUTHORIZING", bytesUploaded: 0, totalBytes, percent: 0 });
-    const accessToken = await this.refreshAccessToken(
-      runtime.clientId,
-      runtime.clientSecret,
-      runtime.refreshToken,
-      signal,
-    );
-    onProgress({ phase: "STARTING", bytesUploaded: 0, totalBytes, percent: 0 });
-    const sessionResponse = await this.fetcher(UPLOAD_ENDPOINT, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${accessToken}`,
-        "content-type": "application/json; charset=UTF-8",
-        "x-upload-content-length": String(totalBytes),
-        "x-upload-content-type": "video/mp4",
-      },
-      body: JSON.stringify({
-        snippet: { title, description, categoryId: "22" },
-        status: { privacyStatus: request.privacyStatus, selfDeclaredMadeForKids: request.madeForKids },
-      }),
-      signal,
-    });
-    if (!sessionResponse.ok) throw new Error(`YouTube 無法建立上傳工作：${await this.responseError(sessionResponse)}`);
-    const uploadUrl = sessionResponse.headers.get("location");
-    if (!uploadUrl?.startsWith("https://www.googleapis.com/")) throw new Error("YouTube 未回傳有效的可續傳上傳位置。");
-
+    const expectedVersion = fileVersion(file);
     const handle = await open(outputPath, "r");
+    const assertStableSource = async () => {
+      assertNotAborted(signal);
+      const [current, currentPath] = await Promise.all([handle.stat(), stat(outputPath).catch(() => undefined)]);
+      if (
+        !current.isFile() ||
+        !currentPath?.isFile() ||
+        !sameFileVersion(expectedVersion, current) ||
+        !sameFileVersion(expectedVersion, currentPath)
+      )
+        throw new Error("上傳成品檔案已變更；已停止上傳以避免傳送錯誤資料。");
+    };
     let offset = 0;
     let stalledAcknowledgements = 0;
     let uploaded: UploadedVideoResponse | undefined;
+    let accessToken: string;
     try {
-      while (offset < totalBytes) {
-        assertNotAborted(signal);
-        const length = Math.min(UPLOAD_CHUNK_BYTES, totalBytes - offset);
-        const chunk = Buffer.allocUnsafe(length);
-        const { bytesRead } = await handle.read(chunk, 0, length, offset);
-        if (bytesRead !== length) throw new Error("讀取上傳影片時提早結束。");
-        let response: Response | undefined;
+      await assertStableSource();
+      await validateSource?.();
+      await assertStableSource();
+      onProgress({ phase: "AUTHORIZING", bytesUploaded: 0, totalBytes, percent: 0 });
+      accessToken = await this.refreshAccessToken(runtime.clientId, runtime.clientSecret, runtime.refreshToken, signal);
+      await assertStableSource();
+      onProgress({ phase: "STARTING", bytesUploaded: 0, totalBytes, percent: 0 });
+      const sessionResponse = await this.fetcher(UPLOAD_ENDPOINT, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${accessToken}`,
+          "content-type": "application/json; charset=UTF-8",
+          "x-upload-content-length": String(totalBytes),
+          "x-upload-content-type": "video/mp4",
+        },
+        body: JSON.stringify({
+          snippet: { title, description, categoryId: "22" },
+          status: { privacyStatus: request.privacyStatus, selfDeclaredMadeForKids: request.madeForKids },
+        }),
+        signal: networkSignal(signal),
+        redirect: "error",
+      });
+      if (!sessionResponse.ok)
+        throw new Error(`YouTube 無法建立上傳工作：${await this.responseError(sessionResponse)}`);
+      const uploadUrl = sessionResponse.headers.get("location");
+      if (!uploadUrl?.startsWith("https://www.googleapis.com/"))
+        throw new Error("YouTube 未回傳有效的可續傳上傳位置。");
+
+      // A failed PUT may already have reached YouTube. Reconcile the remote
+      // offset before sending any more bytes, including when the final reply
+      // was lost. Keep all retries inside the existing upload session.
+      const requestResumable = async (chunk?: Buffer<ArrayBuffer>): Promise<Response> => {
+        let queryOnly = chunk === undefined;
+        let refreshed = false;
         let lastError: unknown;
         for (let attempt = 0; attempt < 5; attempt += 1) {
+          if (queryOnly) assertNotAborted(signal);
+          else await assertStableSource();
+          let response: Response | undefined;
           try {
             response = await this.fetcher(uploadUrl, {
               method: "PUT",
               headers: {
                 authorization: `Bearer ${accessToken}`,
-                "content-type": "video/mp4",
-                "content-length": String(length),
-                "content-range": `bytes ${offset}-${offset + length - 1}/${totalBytes}`,
+                ...(queryOnly ? {} : { "content-type": "video/mp4" }),
+                "content-length": queryOnly ? "0" : String(chunk!.length),
+                "content-range": queryOnly
+                  ? `bytes */${totalBytes}`
+                  : `bytes ${offset}-${offset + chunk!.length - 1}/${totalBytes}`,
               },
-              body: chunk,
+              body: queryOnly ? undefined : chunk,
               redirect: "manual",
-              signal,
+              signal: networkSignal(signal, queryOnly ? 60_000 : 4 * 60_000),
             });
-            if (![500, 502, 503, 504].includes(response.status)) break;
-            lastError = new Error(`YouTube 暫時錯誤 ${response.status}`);
           } catch (error) {
-            if (signal?.aborted || (error instanceof Error && error.name === "AbortError"))
-              throw abortError("已取消 YouTube 上傳。");
+            if (signal?.aborted) throw abortError("已取消 YouTube 上傳。");
             lastError = error;
           }
-          const retryAfter = Number(response?.headers.get("retry-after"));
-          await this.delay(
-            Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1_000 : Math.min(8_000, 500 * 2 ** attempt),
-            signal,
-          );
+          if (response?.status === 401 && !refreshed && attempt < 4) {
+            await response.body?.cancel().catch(() => undefined);
+            accessToken = await this.refreshAccessToken(
+              runtime.clientId,
+              runtime.clientSecret,
+              runtime.refreshToken!,
+              signal,
+            );
+            refreshed = true;
+            queryOnly = true;
+            continue;
+          }
+          if (response && ![429, 500, 502, 503, 504].includes(response.status)) return response;
+          if (response) {
+            lastError = new Error(`YouTube 暫時錯誤 ${response.status}`);
+            await response.body?.cancel().catch(() => undefined);
+          }
+          // Never retry an uncertain data PUT directly.
+          queryOnly = true;
+          if (attempt < 4) {
+            const retryAfter = Number(response?.headers.get("retry-after"));
+            await this.delay(
+              Number.isFinite(retryAfter) && retryAfter > 0
+                ? Math.min(60_000, retryAfter * 1_000)
+                : Math.min(8_000, 500 * 2 ** attempt),
+              signal,
+            );
+          }
         }
-        if (!response)
-          throw new Error(
-            `YouTube 上傳連線失敗：${lastError instanceof Error ? lastError.message : String(lastError)}`,
-          );
+        throw new Error(
+          `YouTube 上傳連線失敗：${lastError instanceof Error ? lastError.message : String(lastError)}；請至 YouTube Studio 確認是否已建立影片再重試。`,
+        );
+      };
+
+      await assertStableSource();
+      while (offset < totalBytes) {
+        await assertStableSource();
+        const length = Math.min(UPLOAD_CHUNK_BYTES, totalBytes - offset);
+        const chunk = Buffer.allocUnsafe(length);
+        let bytesRead = 0;
+        while (bytesRead < length) {
+          const read = await handle.read(chunk, bytesRead, length - bytesRead, offset + bytesRead);
+          if (!read.bytesRead) throw new Error("讀取上傳影片時提早結束。");
+          bytesRead += read.bytesRead;
+        }
+        await assertStableSource();
+        const response = await requestResumable(chunk);
         if (response.status === 308) {
           // Google omits Range when *no bytes* were accepted. Never assume that
           // an attempted chunk was acknowledged just because the request returned 308.
@@ -603,6 +667,7 @@ export class YoutubeUploadService {
           continue;
         }
         if (!response.ok) throw new Error(`YouTube 上傳失敗：${await this.responseError(response)}`);
+        if (offset + length !== totalBytes) throw new Error("YouTube 在影片尚未傳送完畢時回傳完成，請檢查上傳工作。");
         uploaded = (await response.json()) as UploadedVideoResponse;
         offset = totalBytes;
         onProgress({ phase: "FINALIZING", bytesUploaded: totalBytes, totalBytes, percent: 100 });
@@ -611,17 +676,7 @@ export class YoutubeUploadService {
       // video ID. Query the existing session instead of claiming upload failure.
       if (!uploaded && offset === totalBytes) {
         for (let attempt = 0; attempt < 5; attempt += 1) {
-          assertNotAborted(signal);
-          const statusResponse = await this.fetcher(uploadUrl, {
-            method: "PUT",
-            headers: {
-              authorization: `Bearer ${accessToken}`,
-              "content-length": "0",
-              "content-range": `bytes */${totalBytes}`,
-            },
-            redirect: "manual",
-            signal,
-          });
+          const statusResponse = await requestResumable();
           if (statusResponse.ok) {
             uploaded = (await statusResponse.json()) as UploadedVideoResponse;
             onProgress({ phase: "FINALIZING", bytesUploaded: totalBytes, totalBytes, percent: 100 });
@@ -641,11 +696,15 @@ export class YoutubeUploadService {
 
     if (!uploaded?.id || !/^[A-Za-z0-9_-]{6,20}$/.test(uploaded.id))
       throw new Error("YouTube 已接收檔案，但未回傳有效的影片 ID；請到 YouTube Studio 檢查。");
+    if (uploaded.snippet?.channelId && uploaded.snippet.channelId !== runtime.settings.channelId)
+      throw new Error(
+        `YouTube 回傳了非預期的頻道 ID；請在 YouTube Studio 確認已建立的影片 ${uploaded.id}，勿直接重試上傳。`,
+      );
     let thumbnailStatus: YoutubeUploadResult["thumbnailStatus"] = "NOT_REQUESTED";
     let thumbnailError: string | undefined;
     if (request.thumbnailPath) {
       try {
-        await this.uploadThumbnail(uploaded.id, request.thumbnailPath, signal);
+        await this.uploadThumbnailWithToken(uploaded.id, request.thumbnailPath, accessToken!, signal);
         thumbnailStatus = "UPLOADED";
       } catch (error) {
         thumbnailStatus = "FAILED";
@@ -666,7 +725,13 @@ export class YoutubeUploadService {
 
   async retryThumbnail(videoId: string, thumbnailPath: string, signal?: AbortSignal): Promise<{ status: "UPLOADED" }> {
     const runtime = this.settingsStore.getRuntimeClient();
-    if (!runtime.refreshToken) throw new Error("YouTube 尚未連結頻道。");
+    if (!runtime.refreshToken || !runtime.settings.channelId || !runtime.settings.channelTitle)
+      throw new Error("YouTube 尚未連結頻道。");
+    if (
+      runtime.settings.channelTitle.trim().toLocaleLowerCase() !==
+      runtime.settings.targetChannelName.trim().toLocaleLowerCase()
+    )
+      throw new Error("目前連結頻道不是目標頻道；已阻擋縮圖重試。");
     const accessToken = await this.refreshAccessToken(
       runtime.clientId,
       runtime.clientSecret,
@@ -675,18 +740,6 @@ export class YoutubeUploadService {
     );
     await this.uploadThumbnailWithToken(videoId, thumbnailPath, accessToken, signal);
     return { status: "UPLOADED" };
-  }
-
-  private async uploadThumbnail(videoId: string, thumbnailPath: string, signal?: AbortSignal): Promise<void> {
-    const runtime = this.settingsStore.getRuntimeClient();
-    if (!runtime.refreshToken) throw new Error("YouTube 尚未連結頻道。");
-    const accessToken = await this.refreshAccessToken(
-      runtime.clientId,
-      runtime.clientSecret,
-      runtime.refreshToken,
-      signal,
-    );
-    await this.uploadThumbnailWithToken(videoId, thumbnailPath, accessToken, signal);
   }
 
   private async uploadThumbnailWithToken(
@@ -699,18 +752,34 @@ export class YoutubeUploadService {
     const extension = path.extname(thumbnailPath).toLowerCase();
     if (extension !== ".jpg" && extension !== ".jpeg" && extension !== ".png")
       throw new Error("YouTube 縮圖只支援 JPG 或 PNG。");
-    const file = await stat(thumbnailPath);
-    if (!file.isFile() || file.size <= 0) throw new Error("縮圖檔案不存在或為空。");
-    if (file.size > 2 * 1024 * 1024) throw new Error("縮圖超過 YouTube 2 MB 上限。");
+    const thumbnail = await open(thumbnailPath, "r");
+    let body: Buffer;
+    try {
+      const file = await thumbnail.stat();
+      if (!file.isFile() || file.size <= 0) throw new Error("縮圖檔案不存在或為空。");
+      if (file.size > 2 * 1024 * 1024) throw new Error("縮圖超過 YouTube 2 MB 上限。");
+      body = Buffer.allocUnsafe(file.size);
+      let position = 0;
+      while (position < body.length) {
+        const { bytesRead } = await thumbnail.read(body, position, body.length - position, position);
+        if (!bytesRead) throw new Error("縮圖檔案已變更。");
+        position += bytesRead;
+      }
+      const [after, currentPath] = await Promise.all([thumbnail.stat(), stat(thumbnailPath)]);
+      if (!sameFileVersion(file, after) || !sameFileVersion(file, currentPath)) throw new Error("縮圖檔案已變更。");
+    } finally {
+      await thumbnail.close();
+    }
     const response = await this.fetcher(`${THUMBNAIL_ENDPOINT}?videoId=${encodeURIComponent(videoId)}`, {
       method: "POST",
       headers: {
         authorization: `Bearer ${accessToken}`,
         "content-type": extension === ".png" ? "image/png" : "image/jpeg",
-        "content-length": String(file.size),
+        "content-length": String(body.length),
       },
-      body: await readFile(thumbnailPath),
-      signal,
+      body: new Uint8Array(body),
+      signal: networkSignal(signal),
+      redirect: "error",
     });
     if (!response.ok) throw new Error(`YouTube 縮圖上傳失敗：${await this.responseError(response)}`);
   }
@@ -740,10 +809,11 @@ export class YoutubeUploadService {
         grant_type: "authorization_code",
         redirect_uri: redirectUri,
       }),
-      signal,
+      signal: networkSignal(signal),
+      redirect: "error",
     });
     const token = (await response.json()) as TokenResponse;
-    if (!response.ok || !token.access_token)
+    if (!response.ok || typeof token.access_token !== "string" || !token.access_token)
       throw new Error(`Google 授權交換失敗：${token.error_description ?? token.error ?? response.status}`);
     return token;
   }
@@ -763,10 +833,11 @@ export class YoutubeUploadService {
         refresh_token: refreshToken,
         grant_type: "refresh_token",
       }),
-      signal,
+      signal: networkSignal(signal),
+      redirect: "error",
     });
     const token = (await response.json()) as TokenResponse;
-    if (!response.ok || !token.access_token)
+    if (!response.ok || typeof token.access_token !== "string" || !token.access_token)
       throw new Error(
         `YouTube 授權已失效：${token.error_description ?? token.error ?? response.status}。請重新連結頻道。`,
       );
@@ -780,7 +851,8 @@ export class YoutubeUploadService {
   ): Promise<{ id: string; title: string }> {
     const response = await this.fetcher(CHANNEL_ENDPOINT, {
       headers: { authorization: `Bearer ${accessToken}` },
-      signal,
+      signal: networkSignal(signal),
+      redirect: "error",
     });
     const body = (await response.json()) as {
       items?: Array<{ id?: string; snippet?: { title?: string } }>;
@@ -821,6 +893,8 @@ export class YoutubeUploadService {
       resolveCode = resolve;
       rejectCode = reject;
     });
+    // Cancellation may arrive before the browser-launch promise settles.
+    void code.catch(() => undefined);
     const finish = (value: string | Error) => {
       if (settled) return;
       settled = true;
@@ -833,12 +907,18 @@ export class YoutubeUploadService {
       const requestUrl = new URL(request.url ?? "/", "http://127.0.0.1");
       response.statusCode = 200;
       response.setHeader("content-type", "text/html; charset=utf-8");
-      if (requestUrl.pathname !== "/oauth2callback" || requestUrl.searchParams.get("state") !== expectedState) {
+      response.setHeader("cache-control", "no-store");
+      response.setHeader("referrer-policy", "no-referrer");
+      if (
+        request.method !== "GET" ||
+        requestUrl.pathname !== "/oauth2callback" ||
+        requestUrl.searchParams.get("state") !== expectedState
+      ) {
         response.statusCode = 400;
         response.end(
           "<!doctype html><meta charset=utf-8><title>授權失敗</title><h1>授權回應無效</h1><p>請關閉此頁並回到 SceneryWalker。</p>",
         );
-        finish(new Error("Google 授權回應 state 不符，已停止連結。"));
+        // Ignore unsolicited requests (e.g. browser probes) without terminating the real OAuth flow.
         return;
       }
       const oauthError = requestUrl.searchParams.get("error");

@@ -3,7 +3,11 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { OpenAiProvider } from "../src/main/services/openai-provider";
-import { normalizePublishResponse, PUBLISH_JSON_SCHEMA } from "../src/main/services/publish-generation";
+import {
+  applyGeneratedDraft,
+  normalizePublishResponse,
+  PUBLISH_JSON_SCHEMA,
+} from "../src/main/services/publish-generation";
 
 const input = {
   topic: { topic: "森林", locations: ["河內"], storySummary: "保育", audiencePromise: "認識地方" },
@@ -75,6 +79,35 @@ describe("publish generation contract", () => {
       ),
     ).toThrow(/候選影格/);
   });
+  it("filters malformed hashtags and rejects descriptions invalid for YouTube", () => {
+    expect(
+      normalizePublishResponse(
+        {
+          ...validResponse(),
+          hashtags: ["#森林 trailing", "#植物#自然", " #旅行 "],
+        },
+        input,
+      ).hashtags,
+    ).toEqual(["#旅行"]);
+    expect(() =>
+      normalizePublishResponse(
+        {
+          ...validResponse(),
+          description: "森".repeat(1667),
+        },
+        input,
+      ),
+    ).toThrow();
+    expect(() =>
+      normalizePublishResponse(
+        {
+          ...validResponse(),
+          description: "森林 <自然>",
+        },
+        input,
+      ),
+    ).toThrow();
+  });
   it("sends Responses store:false, strict schema and low-res image inputs", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "publish-gen-"));
     await writeFile(path.join(root, "frame.jpg"), Buffer.from("fake"));
@@ -113,5 +146,48 @@ describe("publish generation contract", () => {
     expect(result.requestId).toBe("req-test");
     expect(fetcher).toHaveBeenCalledOnce();
     await rm(root, { recursive: true, force: true });
+  });
+  it("retains existing selections and fields in fill-blanks mode, without duplicate IDs", () => {
+    const draft = normalizePublishResponse(validResponse(), input);
+    const metadata = {
+      topicSnapshot: { ...input.topic, capturedAt: "" },
+      provider: "CODEX_CHATGPT" as const,
+      analyzerVersion: "test",
+      generatedAt: "",
+      mainTimelineRevision: 1,
+      introTimelineRevision: 1,
+    };
+    const original = applyGeneratedDraft(undefined, draft, metadata);
+    original.description = "prior description";
+    original.titles[0] = { ...original.titles[0], text: "prior title" };
+    original.selectedTitleId = original.titles[1].id;
+    original.selectedThumbnailId = original.thumbnails[1].id;
+    const result = applyGeneratedDraft(original, draft, metadata, "FILL_BLANKS");
+    expect(result.description).toBe(original.description);
+    expect(result.titles.map((item) => item.text)).toContain("prior title");
+    expect(new Set(result.titles.map((item) => item.id)).size).toBe(result.titles.length);
+    expect(result.selectedTitleId).toBe(original.selectedTitleId);
+    expect(result.selectedThumbnailId).toBe(original.selectedThumbnailId);
+  });
+
+  it("preserves human-edited thumbnail and chapter candidates in preserve mode", () => {
+    const draft = normalizePublishResponse(validResponse(), input);
+    const metadata = {
+      topicSnapshot: { ...input.topic, capturedAt: "" },
+      provider: "CODEX_CHATGPT" as const,
+      analyzerVersion: "test",
+      generatedAt: "",
+      mainTimelineRevision: 1,
+      introTimelineRevision: 1,
+    };
+    const original = applyGeneratedDraft(undefined, draft, metadata);
+    original.userEdited = true;
+    original.thumbnails[1] = { ...original.thumbnails[1], userEdited: true, reason: "manual" };
+    original.chapters[1] = { ...original.chapters[1], userEdited: true, title: "manual" };
+    original.selectedThumbnailId = original.thumbnails[1].id;
+    const result = applyGeneratedDraft(original, draft, metadata, "PRESERVE_USER_EDITED");
+    expect(result.thumbnails.find((x) => x.id === original.selectedThumbnailId)).toEqual(original.thumbnails[1]);
+    expect(result.chapters).toEqual(original.chapters);
+    expect(result.selectedThumbnailId).toBe(original.selectedThumbnailId);
   });
 });

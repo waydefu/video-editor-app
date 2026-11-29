@@ -4,6 +4,7 @@ import type {
   BackgroundJobSnapshot,
   ImportProgress,
   ProjectHistoryState,
+  ProjectChangedEvent,
   ProjectManifest,
   PostSuccessPowerStatus,
   SortMode,
@@ -169,6 +170,8 @@ export function App() {
   // The generation is independent of the project ID: A → B → A can reopen the same manifest.
   const activeEpoch = useRef(0);
   const serverGeneration = useRef<number | undefined>(undefined);
+  const lastProjectEvent = useRef<ProjectChangedEvent | undefined>(undefined);
+  const activeFileOperation = useRef<object | undefined>(undefined);
   const activeImport = useRef<object | undefined>(undefined);
   const renderEpoch = activeEpoch.current;
   const isCurrent = () => activeEpoch.current === renderEpoch;
@@ -186,9 +189,27 @@ export function App() {
     },
     [renderEpoch],
   );
-  const adoptProjectResult = (updated: ProjectManifest, replaced: boolean, startedAt: number) => {
-    if (activeEpoch.current !== startedAt && activeProjectIdRef.current !== updated.id) return false;
-    if (activeEpoch.current === startedAt && replaced) {
+  const adoptProjectResult = (
+    updated: ProjectManifest,
+    replaced: boolean,
+    startedAt: number,
+    eventAtStart: ProjectChangedEvent | undefined,
+  ) => {
+    const event = lastProjectEvent.current;
+    const matchingEvent =
+      event !== undefined &&
+      event !== eventAtStart &&
+      event.projectId === updated.id &&
+      event.updatedAt === updated.updatedAt &&
+      JSON.stringify(event.project) === JSON.stringify(updated);
+    if (activeEpoch.current !== startedAt) {
+      // The main process normally broadcasts a replacement before its invoke
+      // resolves. Accept only that exact, single matching event, not A→B→A
+      // (or an unrelated later edit in the reopened project).
+      return Boolean(replaced && activeEpoch.current === startedAt + 1 && matchingEvent);
+    }
+    if (event !== eventAtStart && !matchingEvent) return false;
+    if (replaced) {
       activeEpoch.current += 1;
       activeImport.current = undefined;
       setBusy(false);
@@ -300,6 +321,7 @@ export function App() {
         setRemoveBusy(false);
         setError(undefined);
         closeProjectViews();
+        setLeaveAction(undefined);
         setActiveWorkspace("SOURCES");
         setShowFileMenu(false);
         setShowCloseConfirmation(false);
@@ -310,6 +332,7 @@ export function App() {
         dragOriginIndexRef.current = undefined;
       }
       serverGeneration.current = change.generation;
+      lastProjectEvent.current = change;
       setProjectState(structuredClone(change.project));
       setProjectFilePath(change.filePath);
       setSaveState("SAVED");
@@ -487,6 +510,7 @@ export function App() {
     setVolumeAssetState(undefined);
     setShowBgm(false);
     setShowSubtitles(false);
+    setUnsavedSubtitles(false);
     setConfirmRemoveAsset(undefined);
     setPlacementQueue([]);
     setLastRemovedMainId(undefined);
@@ -559,7 +583,11 @@ export function App() {
 
   /** Resolves true only when a project file was actually written (false on cancel or error). */
   const saveProjectFile = async (saveAs: boolean): Promise<boolean> => {
+    if (activeFileOperation.current) return false;
+    const operation = {};
+    activeFileOperation.current = operation;
     const startedAt = activeEpoch.current;
+    const eventAtStart = lastProjectEvent.current;
     setProjectFileBusy(true);
     setSaveState("SAVING");
     setError(undefined);
@@ -567,47 +595,63 @@ export function App() {
     try {
       const result = saveAs ? await window.sourceApp.saveProjectAs() : await window.sourceApp.saveProject();
       if (!result) {
-        setSaveState("SAVED");
+        if (activeEpoch.current === startedAt) setSaveState("SAVED");
         return false;
       }
-      if (!adoptProjectResult(result.project, saveAs, startedAt)) return false;
+      if (!adoptProjectResult(result.project, saveAs, startedAt, eventAtStart)) {
+        if (activeEpoch.current === startedAt) setSaveState("SAVED");
+        return false;
+      }
       setProjectFilePath(result.filePath);
       setSaveState("SAVED");
       setSavedAt(result.project.updatedAt);
       setNotice(`專案「${result.project.name}」已安全儲存。來源媒體與 cache 未複製或修改。`);
       return true;
     } catch (reason) {
-      setSaveState("ERROR");
-      setError(reason instanceof Error ? reason.message : String(reason));
+      if (activeEpoch.current === startedAt) {
+        setSaveState("ERROR");
+        setError(reason instanceof Error ? reason.message : String(reason));
+      }
       return false;
     } finally {
-      setProjectFileBusy(false);
+      if (activeFileOperation.current === operation) {
+        activeFileOperation.current = undefined;
+        setProjectFileBusy(false);
+      }
     }
   };
 
   const createNewProject = async () => {
+    if (activeFileOperation.current) return;
+    const operation = {};
+    activeFileOperation.current = operation;
     const startedAt = activeEpoch.current;
+    const eventAtStart = lastProjectEvent.current;
     setProjectFileBusy(true);
     setError(undefined);
     setShowFileMenu(false);
     setLeaveAction(undefined);
     try {
       const result = await window.sourceApp.newProject();
-      if (!adoptProjectResult(result.project, true, startedAt)) return;
+      if (!adoptProjectResult(result.project, true, startedAt, eventAtStart)) return;
       closeProjectViews();
       setProjectFilePath(undefined);
       setSaveState("SAVED");
       setSavedAt(result.project.updatedAt);
       setNotice("已建立新專案。完成後請用「另存專案…」命名儲存；原專案檔未變更。");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      if (activeEpoch.current === startedAt) setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
-      setProjectFileBusy(false);
+      if (activeFileOperation.current === operation) {
+        activeFileOperation.current = undefined;
+        setProjectFileBusy(false);
+      }
     }
   };
 
   /** New and Open share one guard: an unnamed project with user edits is only left after save, discard, or cancel. */
   const requestLeaveProject = (action: "NEW" | "OPEN") => {
+    if (activeFileOperation.current) return;
     setShowFileMenu(false);
     if (!projectFilePath && project && hasUnsavedUserEdits(project)) setLeaveAction(action);
     else void (action === "NEW" ? createNewProject() : openProjectFile());
@@ -624,7 +668,11 @@ export function App() {
   const discardAndLeaveProject = () => (leaveAction === "OPEN" ? openProjectFile() : createNewProject());
 
   const openProjectFile = async () => {
+    if (activeFileOperation.current) return;
+    const operation = {};
+    activeFileOperation.current = operation;
     const startedAt = activeEpoch.current;
+    const eventAtStart = lastProjectEvent.current;
     setProjectFileBusy(true);
     setError(undefined);
     setShowFileMenu(false);
@@ -632,16 +680,19 @@ export function App() {
     try {
       const result = await window.sourceApp.openProject();
       if (!result) return;
-      if (!adoptProjectResult(result.project, true, startedAt)) return;
+      if (!adoptProjectResult(result.project, true, startedAt, eventAtStart)) return;
       closeProjectViews();
       setProjectFilePath(result.filePath);
       setNotice(
         `已開啟專案「${result.project.name}」；來源檔仍以唯讀引用。${result.backupNotice ? ` ${result.backupNotice}` : ""}`,
       );
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      if (activeEpoch.current === startedAt) setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
-      setProjectFileBusy(false);
+      if (activeFileOperation.current === operation) {
+        activeFileOperation.current = undefined;
+        setProjectFileBusy(false);
+      }
     }
   };
 

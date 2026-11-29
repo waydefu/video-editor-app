@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useProjectOperationLifetime } from "../project-operation-lifetime";
 import type {
   AudioProtectionOptions,
   ConcatRenderEstimate,
@@ -18,6 +19,7 @@ interface Props {
 }
 
 export function ShortsStudio({ project, onClose }: Props) {
+  const captureOperation = useProjectOperationLifetime(project.id);
   const [segments, setSegments] = useState<IntroSuggestion[]>(() => structuredClone(project.introSegments));
   const [limit, setLimit] = useState<60 | 180>(60);
   const [includeBgm, setIncludeBgm] = useState(true);
@@ -27,7 +29,10 @@ export function ShortsStudio({ project, onClose }: Props) {
     ...DEFAULT_AUDIO_PROTECTION_OPTIONS,
   }));
   const [busy, setBusy] = useState(false);
-  const [checking, setChecking] = useState(false);
+  const [preparing, setPreparing] = useState(true);
+  const [checkingEstimate, setCheckingEstimate] = useState(false);
+  const checking = preparing || checkingEstimate;
+  const outputRequest = useRef(0);
   const [error, setError] = useState<string>();
   const [output, setOutput] = useState<OutputSelection>();
   const [estimate, setEstimate] = useState<ConcatRenderEstimate>();
@@ -39,19 +44,26 @@ export function ShortsStudio({ project, onClose }: Props) {
   );
 
   const prepareOutput = async () => {
-    setChecking(true);
+    const revision = ++outputRequest.current;
+    setPreparing(true);
+    setOutput(undefined);
+    setEstimate(undefined);
     setError(undefined);
     try {
-      setOutput(await window.sourceApp.prepareConcatOutput(`SceneryWalker_Shorts_${limit}s.mp4`));
+      const next = await window.sourceApp.prepareConcatOutput(`SceneryWalker_Shorts_${limit}s.mp4`);
+      if (revision === outputRequest.current) setOutput(next);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      if (revision === outputRequest.current) setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
-      setChecking(false);
+      if (revision === outputRequest.current) setPreparing(false);
     }
   };
 
   useEffect(() => {
     void prepareOutput();
+    return () => {
+      outputRequest.current += 1;
+    };
   }, [limit]);
 
   useEffect(() => {
@@ -76,10 +88,11 @@ export function ShortsStudio({ project, onClose }: Props) {
   useEffect(() => {
     if (!output || !window.sourceApp.estimateConcatRender || durationMs <= 0) {
       setEstimate(undefined);
+      setCheckingEstimate(false);
       return;
     }
     let active = true;
-    setChecking(true);
+    setCheckingEstimate(true);
     void window.sourceApp
       .estimateConcatRender({
         outputToken: output.token,
@@ -88,7 +101,12 @@ export function ShortsStudio({ project, onClose }: Props) {
         videoCodec: "H265_QSV",
         lowMemorySegmented,
         orderedAssetIds: segments.map((item) => item.assetId),
-        clipSelections: segments.map((item) => ({ assetId: item.assetId, inMs: item.inMs, outMs: item.outMs })),
+        clipSelections: segments.map((item) => ({
+          assetId: item.assetId,
+          inMs: item.inMs,
+          outMs: item.outMs,
+          introSegmentId: item.id,
+        })),
         transitionSeconds: 0.3,
       })
       .then((value) => {
@@ -101,7 +119,7 @@ export function ShortsStudio({ project, onClose }: Props) {
         if (active) setError(reason instanceof Error ? reason.message : String(reason));
       })
       .finally(() => {
-        if (active) setChecking(false);
+        if (active) setCheckingEstimate(false);
       });
     return () => {
       active = false;
@@ -117,7 +135,8 @@ export function ShortsStudio({ project, onClose }: Props) {
   };
 
   const start = async () => {
-    if (!output) return;
+    if (!output || busy || checking) return;
+    const isCurrent = captureOperation();
     setBusy(true);
     setError(undefined);
     setResult(undefined);
@@ -130,9 +149,15 @@ export function ShortsStudio({ project, onClose }: Props) {
           videoCodec: "H265_QSV",
           lowMemorySegmented,
           orderedAssetIds: segments.map((item) => item.assetId),
-          clipSelections: segments.map((item) => ({ assetId: item.assetId, inMs: item.inMs, outMs: item.outMs })),
+          clipSelections: segments.map((item) => ({
+            assetId: item.assetId,
+            inMs: item.inMs,
+            outMs: item.outMs,
+            introSegmentId: item.id,
+          })),
           transitionSeconds: 0.3,
         });
+        if (!isCurrent()) return;
         setEstimate(latest);
         if (!latest.canRender) {
           setError(latest.warning);
@@ -143,10 +168,16 @@ export function ShortsStudio({ project, onClose }: Props) {
           : latest.modeEstimates?.normal.warnings;
         if (selectedWarnings?.length && !window.confirm(`${selectedWarnings.join("\n")}\n\n仍要繼續轉檔嗎？`)) return;
       }
+      if (!isCurrent()) return;
       const completed = await window.sourceApp.startConcatRender({
         outputToken: output.token,
         orderedAssetIds: segments.map((item) => item.assetId),
-        clipSelections: segments.map((item) => ({ assetId: item.assetId, inMs: item.inMs, outMs: item.outMs })),
+        clipSelections: segments.map((item) => ({
+          assetId: item.assetId,
+          inMs: item.inMs,
+          outMs: item.outMs,
+          introSegmentId: item.id,
+        })),
         transitionSeconds: 0.3,
         resolution,
         videoCodec: "H265_QSV",
@@ -162,10 +193,13 @@ export function ShortsStudio({ project, onClose }: Props) {
         estimatedDurationMs: durationMs,
         subtitleBurnIn: { enabled: false, tracks: [] },
       });
+      if (!isCurrent()) return;
       setResult(completed);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
       void prepareOutput();
+    } catch (reason) {
+      if (!isCurrent()) return;
+      void prepareOutput();
+      setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
       setBusy(false);
     }
@@ -188,7 +222,7 @@ export function ShortsStudio({ project, onClose }: Props) {
           <div className="shorts-options">
             <label>
               長度上限
-              <select value={limit} onChange={(e) => setLimit(Number(e.target.value) as 60 | 180)}>
+              <select disabled={busy} value={limit} onChange={(e) => setLimit(Number(e.target.value) as 60 | 180)}>
                 <option value={60}>60 秒（專案預設）</option>
                 <option value={180}>180 秒（明確選擇）</option>
               </select>
@@ -200,6 +234,7 @@ export function ShortsStudio({ project, onClose }: Props) {
                   key={value}
                   type="button"
                   className={resolution === value ? "is-selected" : ""}
+                  disabled={busy}
                   aria-pressed={resolution === value}
                   onClick={() => setResolution(value)}
                 >
@@ -212,6 +247,7 @@ export function ShortsStudio({ project, onClose }: Props) {
               <button
                 type="button"
                 className={lowMemorySegmented ? "is-selected" : ""}
+                disabled={busy}
                 aria-pressed={lowMemorySegmented}
                 onClick={() => setLowMemorySegmented(true)}
               >
@@ -220,6 +256,7 @@ export function ShortsStudio({ project, onClose }: Props) {
               <button
                 type="button"
                 className={!lowMemorySegmented ? "is-selected" : ""}
+                disabled={busy}
                 aria-pressed={!lowMemorySegmented}
                 onClick={() => setLowMemorySegmented(false)}
               >
@@ -227,7 +264,12 @@ export function ShortsStudio({ project, onClose }: Props) {
               </button>
             </fieldset>
             <label>
-              <input type="checkbox" checked={includeBgm} onChange={(e) => setIncludeBgm(e.target.checked)} />{" "}
+              <input
+                type="checkbox"
+                disabled={busy}
+                checked={includeBgm}
+                onChange={(e) => setIncludeBgm(e.target.checked)}
+              />{" "}
               套用目前配樂／音量設定
             </label>
             <span className={durationMs > limit * 1000 ? "inline-warning" : "inline-notice"}>
@@ -250,14 +292,19 @@ export function ShortsStudio({ project, onClose }: Props) {
                         {formatDuration(segment.outMs)}
                       </span>
                     </div>
-                    <button aria-label="上移" onClick={() => move(index, -1)} disabled={index === 0}>
+                    <button aria-label="上移" onClick={() => move(index, -1)} disabled={busy || index === 0}>
                       ↑
                     </button>
-                    <button aria-label="下移" onClick={() => move(index, 1)} disabled={index === segments.length - 1}>
+                    <button
+                      aria-label="下移"
+                      onClick={() => move(index, 1)}
+                      disabled={busy || index === segments.length - 1}
+                    >
                       ↓
                     </button>
                     <button
                       className="danger-text"
+                      disabled={busy}
                       onClick={() => setSegments((current) => current.filter((item) => item.id !== segment.id))}
                     >
                       排除

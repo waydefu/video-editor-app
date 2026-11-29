@@ -16,7 +16,12 @@ export function srtTimestamp(milliseconds: number): string {
 }
 
 export function serializeSrt(cues: SubtitleCue[]): string {
-  return `${validateSubtitleCues(cues)
+  const validated = validateSubtitleCues(cues);
+  // Intro and Main define independent time origins. SRT has no field for scope;
+  // mixing them would silently emit two unrelated timelines as one.
+  if (new Set(validated.map((cue) => cue.timelineScope ?? "MAIN")).size > 1)
+    throw new Error("片頭與正片字幕使用各自時間軸，請分別匯出 SRT。");
+  return `${validated
     .map(
       (cue, index) =>
         `${index + 1}\r\n${srtTimestamp(cue.startMs)} --> ${srtTimestamp(cue.endMs)}\r\n${wrapSubtitleText(cue.text, resolveCueSubtitleWrapLimit(cue.lineWidthChars, undefined, cue.text)).join("\r\n")}`,
@@ -43,15 +48,16 @@ export async function exportSrt(
   cues: SubtitleCue[],
   outputPath: string,
   signal?: AbortSignal,
+  validateBeforeCommit?: () => void,
 ): Promise<SubtitleExportResult> {
   if (path.extname(outputPath).toLowerCase() !== ".srt") throw new Error("字幕必須輸出為 .srt。");
   if (signal?.aborted) throw new DOMException("字幕匯出已取消。", "AbortError");
   const parsed = path.parse(outputPath);
   const partialPath = path.join(parsed.dir, `.${parsed.name}.${randomUUID()}.partial.srt`);
   try {
-    await rm(partialPath, { force: true });
-    await writeFile(partialPath, serializeSrt(cues), { encoding: "utf8", signal });
+    await writeFile(partialPath, serializeSrt(cues), { encoding: "utf8", flag: "wx", signal });
     if (signal?.aborted) throw new DOMException("字幕匯出已取消。", "AbortError");
+    validateBeforeCommit?.();
     await finalizePartialOutput(partialPath, outputPath);
     return { outputPath, cueCount: cues.length };
   } catch (error) {

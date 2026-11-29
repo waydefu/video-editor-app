@@ -19,6 +19,7 @@ import type {
   SubtitleVisualPreflight,
   StandaloneSubtitleWorkspace,
 } from "../../shared/domain";
+import { projectSubtitleSnapshotToken } from "../../shared/subtitle-snapshot-token";
 import { buildTimelinePlan } from "../../shared/timeline-plan";
 import {
   SUBTITLE_WRAP_MANUAL_MAX,
@@ -133,6 +134,15 @@ function scopeNeedsReview(project: ProjectManifest, scope: SubtitleTimelineScope
   return timelineRevision !== reviewedRevision;
 }
 
+/** Re-review only cues whose own timeline changed. Intro and Main have independent revisions. */
+function reviewCueList(project: ProjectManifest): SubtitleCue[] {
+  return structuredClone(project.subtitleCues).map((cue) =>
+    scopeNeedsReview(project, cueScope(cue)) && cue.reviewStatus !== "REJECTED"
+      ? { ...cue, reviewStatus: "DRAFT" as const }
+      : cue,
+  );
+}
+
 function overlappingCueIds(cues: SubtitleCue[]): Set<string> {
   const result = new Set<string>();
   for (const timelineScope of ["INTRO", "MAIN"] as const) {
@@ -166,13 +176,7 @@ export function SubtitleStudio({
   onUnsavedChange,
   onClose,
 }: Props) {
-  const [cues, setCues] = useState<SubtitleCue[]>(() => {
-    const timelineNeedsReview =
-      project.subtitleCues.length > 0 && project.subtitleCues.some((cue) => scopeNeedsReview(project, cueScope(cue)));
-    return structuredClone(project.subtitleCues).map((cue) =>
-      timelineNeedsReview && cue.reviewStatus !== "REJECTED" ? { ...cue, reviewStatus: "DRAFT" as const } : cue,
-    );
-  });
+  const [cues, setCues] = useState<SubtitleCue[]>(() => reviewCueList(project));
   const [scope, setScope] = useState<SubtitleGenerationScope>(DEFAULT_SCOPE);
   const [subtitleStyle, setSubtitleStyle] = useState<SubtitlePreviewStyle>(DEFAULT_STYLE);
   const [selectedId, setSelectedId] = useState<string | undefined>(() => project.subtitleCues[0]?.id);
@@ -255,7 +259,16 @@ export function SubtitleStudio({
   const imagePlaybackAnchorRef = useRef<{ segmentId: string; projectMs: number; wallMs: number } | undefined>(
     undefined,
   );
-  const skipNextProjectSyncRef = useRef(false);
+  // Compare the actual subtitle snapshot, not unrelated background project saves.
+  // A local edit must not silently replace newer externally generated subtitles.
+  const subtitleSignature = useMemo(() => projectSubtitleSnapshotToken(project), [project]);
+  const latestSubtitleSignatureRef = useRef(subtitleSignature);
+  latestSubtitleSignatureRef.current = subtitleSignature;
+  const draftBaseSignatureRef = useRef(subtitleSignature);
+  const savedSubtitleSignatureRef = useRef<string | undefined>(undefined);
+  // The newly rendered project is already our committed result even before
+  // passive effects run. Immediate consecutive controls must not see a false conflict.
+  if (savedSubtitleSignatureRef.current === subtitleSignature) draftBaseSignatureRef.current = subtitleSignature;
   const selectedScopes = useMemo(
     () => [...(scope.intro ? ["INTRO" as const] : []), ...(scope.main ? ["MAIN" as const] : [])],
     [scope],
@@ -473,24 +486,28 @@ export function SubtitleStudio({
   };
 
   useEffect(() => {
-    if (skipNextProjectSyncRef.current) {
-      skipNextProjectSyncRef.current = false;
+    if (savedSubtitleSignatureRef.current === subtitleSignature) {
+      savedSubtitleSignatureRef.current = undefined;
+      draftBaseSignatureRef.current = subtitleSignature;
       return;
     }
+    savedSubtitleSignatureRef.current = undefined;
     if (!localDirty) {
-      const needs =
-        project.subtitleCues.length > 0 && project.subtitleCues.some((cue) => scopeNeedsReview(project, cueScope(cue)));
-      setCues(
-        structuredClone(project.subtitleCues).map((cue) =>
-          needs && cue.reviewStatus !== "REJECTED" ? { ...cue, reviewStatus: "DRAFT" as const } : cue,
-        ),
-      );
-      setSelectedId(project.subtitleCues[0]?.id);
-      setSelectedIds(project.subtitleCues[0] ? new Set([project.subtitleCues[0].id]) : new Set());
-    } else if (project.updatedAt) {
-      setNotice("專案在背景更新；目前未保存的字幕編輯仍保留，請保存或重新載入以採用外部版本。");
+      draftBaseSignatureRef.current = subtitleSignature;
+      const next = reviewCueList(project);
+      setCues(next);
+      // A background project save does not make the currently selected subtitle obsolete.
+      // Preserve the selection if its cue still exists; otherwise choose the first available cue.
+      const availableIds = new Set(next.map((cue) => cue.id));
+      setSelectedId((current) => (current && availableIds.has(current) ? current : next[0]?.id));
+      setSelectedIds((current) => {
+        const retained = new Set([...current].filter((id) => availableIds.has(id)));
+        return retained.size || !next[0] ? retained : new Set([next[0].id]);
+      });
+    } else if (draftBaseSignatureRef.current !== subtitleSignature) {
+      setNotice("字幕或時間線在背景更新；目前未保存的編輯仍保留。為避免覆蓋新版字幕，請關閉後重新開啟字幕審核。");
     }
-  }, [project.id, project.subtitleCues, project.updatedAt]);
+  }, [subtitleSignature]);
 
   useEffect(() => {
     if (selected) return;
@@ -704,12 +721,24 @@ export function SubtitleStudio({
   const persistCueList = async (
     nextCues: SubtitleCue[],
     successMessage: string,
+    keepBusy = false,
   ): Promise<ProjectManifest | undefined> => {
+    if (
+      latestSubtitleSignatureRef.current !== draftBaseSignatureRef.current ||
+      latestSubtitleSignatureRef.current !== subtitleSignature
+    ) {
+      setError("字幕或時間線已有新版，不能覆蓋背景更新。請保留需要的文字後關閉並重新開啟字幕審核。");
+      return undefined;
+    }
     setBusy(true);
     setError(undefined);
     try {
-      const updated = await window.sourceApp.setSubtitleCues(nextCues);
-      skipNextProjectSyncRef.current = true;
+      const updated = await window.sourceApp.setSubtitleCues(nextCues, subtitleSignature);
+      const signature = projectSubtitleSnapshotToken(updated);
+      savedSubtitleSignatureRef.current = signature;
+      // IPC may broadcast this save before resolving. In that case the prop
+      // already holds our result, so don't mistake it for an external edit.
+      if (latestSubtitleSignatureRef.current === signature) draftBaseSignatureRef.current = signature;
       onProjectUpdated(updated);
       setCues(structuredClone(updated.subtitleCues));
       setLocalDirty(false);
@@ -719,7 +748,7 @@ export function SubtitleStudio({
       setError(reason instanceof Error ? reason.message : String(reason));
       return undefined;
     } finally {
-      setBusy(false);
+      if (!keepBusy) setBusy(false);
     }
   };
 
@@ -744,7 +773,7 @@ export function SubtitleStudio({
     return Boolean(await persistCueList(cues, "所有尚未確認的文字／時間修改已保存，並綁定目前 timeline revision。"));
   };
   const requestClose = (destination: "close" | "settings" = "close") => {
-    if (standaloneDraft.busy) return;
+    if (standaloneDraft.busy || busy) return;
     if (localDirty || standaloneDraft.dirty) setClosePrompt(destination);
     else if (destination === "settings") onOpenAiSettings();
     else onClose();
@@ -858,6 +887,10 @@ export function SubtitleStudio({
   };
 
   const generate = async () => {
+    if (localDirty) {
+      setError("請先保存目前尚未確認的字幕修改，再執行 AI 字幕產生，避免覆蓋人工內容。");
+      return;
+    }
     if (!selectedScopes.length) {
       setError("請至少選擇片頭或正片。");
       return;
@@ -885,7 +918,7 @@ export function SubtitleStudio({
       setSelectedIds(firstGenerated ? new Set([firstGenerated.id]) : new Set());
       selectionAnchorId.current = firstGenerated?.id;
       setNotice(
-        `已由「${result.accountName}」建立 ${result.generatedCount} 筆已確認字幕（知識型畫面 ${result.visualOnlyCount}、語音 ${result.transcribedCount}）。仍可逐項修改、取消確認或刪除。`,
+        `已由「${result.accountName}」建立 ${result.generatedCount} 筆待確認字幕草稿（知識型畫面 ${result.visualOnlyCount}、語音 ${result.transcribedCount}）。請逐項確認、修改或刪除。`,
       );
       if (scope.intro) {
         try {
@@ -910,6 +943,10 @@ export function SubtitleStudio({
   };
 
   const startVisualAnalysis = async (confirmed = false) => {
+    if (localDirty) {
+      setError("請先保存目前尚未確認的字幕修改，再執行 AI 字幕分析，避免覆蓋人工內容。");
+      return;
+    }
     if (standaloneDraft.dirty || standaloneDraft.busy) {
       setError("請先儲存目前的獨立字幕草稿，再開始新的字幕工作。");
       return;
@@ -1003,14 +1040,15 @@ export function SubtitleStudio({
   };
 
   const exportFile = async () => {
+    if (selectedScopes.length !== 1 || busy) return;
     setBusy(true);
     setError(undefined);
     try {
-      const updated = await window.sourceApp.setSubtitleCues(cues);
-      onProjectUpdated(updated);
-      setCues(updated.subtitleCues);
+      // SRT has one time axis. Only persist immediately before an accepted export,
+      // not when the user cancels the native dialog.
       const output = await window.sourceApp.chooseSubtitleOutput(fileName(selectedScopes));
       if (!output) return;
+      if (!(await persistCueList(cues, "目前字幕修改已保存。", true))) return;
       setExporting(true);
       const result = await window.sourceApp.exportSubtitles(output.token, selectedScopes);
       setNotice(`已匯出 ${result.cueCount} 筆已確認 UTF-8 SRT：${result.outputPath}`);
@@ -1023,12 +1061,20 @@ export function SubtitleStudio({
   };
 
   const saveAiDraftFile = async () => {
-    if (!window.sourceApp.saveSubtitleAiDraft || !window.sourceApp.promoteSubtitleAiDraft) return;
+    if (
+      selectedScopes.length !== 1 ||
+      busy ||
+      !window.sourceApp.saveSubtitleAiDraft ||
+      !window.sourceApp.promoteSubtitleAiDraft
+    )
+      return;
     setBusy(true);
     setError(undefined);
     try {
       const output = await window.sourceApp.chooseSubtitleOutput(fileName(selectedScopes));
       if (!output) return;
+      // The main process writes its persisted cue list, not React's working copy.
+      if (!(await persistCueList(cues, "目前字幕修改已保存。", true))) return;
       const saved = await window.sourceApp.saveSubtitleAiDraft(output.token, selectedScopes);
       setSavedDraftToken({ token: output.token, officialExists: saved.officialExists });
       setNotice(`已安全保存 ${saved.cueCount} 筆待確認字幕：${saved.draftPath}`);
@@ -1047,6 +1093,7 @@ export function SubtitleStudio({
     if (!window.confirm(message)) return;
     setBusy(true);
     try {
+      if (localDirty && !(await persistCueList(cues, "目前字幕修改已保存。", true))) return;
       const promoted = await window.sourceApp.promoteSubtitleAiDraft(
         savedDraftToken.token,
         visualSrtPolicy === "OVERWRITE" ? "OVERWRITE" : "BACKUP",
@@ -1063,6 +1110,14 @@ export function SubtitleStudio({
   };
 
   const importFile = async () => {
+    if (localDirty) {
+      setError("請先保存目前尚未確認的字幕修改，再匯入 SRT，避免覆蓋人工內容。");
+      return;
+    }
+    if (selectedScopes.length !== 1) {
+      setError("SRT 只有單一時間軸；請僅選擇片頭或正片後匯入。");
+      return;
+    }
     setBusy(true);
     setError(undefined);
     setNotice(undefined);
@@ -1074,9 +1129,8 @@ export function SubtitleStudio({
       const targetScope: SubtitleTimelineScope = scope.intro && !scope.main ? "INTRO" : "MAIN";
       const retained = cues.filter((cue) => cueScope(cue) !== targetScope);
       const imported = result.cues.map((cue) => ({ ...cue, timelineScope: targetScope }));
-      const updated = await window.sourceApp.setSubtitleCues([...retained, ...imported]);
-      onProjectUpdated(updated);
-      setCues(structuredClone(updated.subtitleCues));
+      const updated = await persistCueList([...retained, ...imported], "字幕已保存。", true);
+      if (!updated) return;
       setSelectedId(imported[0]?.id);
       setCursor(imported[0]?.startMs ?? 0);
       setNotice(
@@ -1116,21 +1170,14 @@ export function SubtitleStudio({
     if (!window.confirm(`刪除${label}？\n只會從專案字幕清單移除，不會刪除任何影片或代理檔。`)) return;
     const next = cues.filter((cue) => !ids.has(cue.id));
     const nextSelected = visibleCues.find((cue) => !ids.has(cue.id));
-    setBusy(true);
-    setError(undefined);
-    try {
-      const updated = await window.sourceApp.setSubtitleCues(next);
-      onProjectUpdated(updated);
-      setCues(structuredClone(updated.subtitleCues));
-      setSelectedId(nextSelected?.id);
-      setSelectedIds(nextSelected ? new Set([nextSelected.id]) : new Set());
-      selectionAnchorId.current = nextSelected?.id;
-      setNotice(`${ids.size === 1 ? "已刪除該筆字幕" : `已刪除${label}`}並保存；影片、照片與代理檔保持不變。`);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-    } finally {
-      setBusy(false);
-    }
+    const updated = await persistCueList(
+      next,
+      `${ids.size === 1 ? "已刪除該筆字幕" : `已刪除${label}`}並保存；影片、照片與代理檔保持不變。`,
+    );
+    if (!updated) return;
+    setSelectedId(nextSelected?.id);
+    setSelectedIds(nextSelected ? new Set([nextSelected.id]) : new Set());
+    selectionAnchorId.current = nextSelected?.id;
   };
 
   const deleteSelectedCue = async () => {
@@ -1429,7 +1476,7 @@ export function SubtitleStudio({
       const editing = isTextEditingTarget(event.target);
       if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
         event.preventDefault();
-        void save();
+        if (localDirty && !busy && !generating && !buildingPreview) void save();
         return;
       }
       if (editing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
@@ -1624,7 +1671,7 @@ export function SubtitleStudio({
           <button
             className="icon-button"
             onClick={() => requestClose()}
-            disabled={standaloneDraft.busy}
+            disabled={standaloneDraft.busy || busy}
             aria-label="關閉"
           >
             ×
@@ -2897,6 +2944,9 @@ export function SubtitleStudio({
             每筆確認、取消確認、上下移與刪除都會立即保存；底部按鈕只用來保存尚未確認的文字／時間修改。來源保持唯讀。
           </p>
           <div>
+            {selectedScopes.length !== 1 && (
+              <small role="status">SRT 只有單一時間軸；請只選片頭或正片，分別匯入／匯出字幕。</small>
+            )}
             {exporting && (
               <button className="cancel-button" onClick={() => void window.sourceApp.cancelSubtitleExport()}>
                 取消匯出
@@ -2911,7 +2961,14 @@ export function SubtitleStudio({
             </button>
             <button
               className="secondary-button"
-              disabled={busy || generating || buildingPreview || !counts.draft || !window.sourceApp.saveSubtitleAiDraft}
+              disabled={
+                busy ||
+                generating ||
+                buildingPreview ||
+                selectedScopes.length !== 1 ||
+                !counts.draft ||
+                !window.sourceApp.saveSubtitleAiDraft
+              }
               onClick={() => void saveAiDraftFile()}
             >
               保存 {counts.draft} 筆 .ai-draft.srt
@@ -2919,7 +2976,7 @@ export function SubtitleStudio({
             {savedDraftToken && (
               <button
                 className="secondary-button"
-                disabled={busy || generating || buildingPreview || counts.draft > 0}
+                disabled={busy || generating || buildingPreview}
                 onClick={() => void promoteSavedAiDraft()}
               >
                 升級已確認草稿為正式 SRT
@@ -2927,7 +2984,7 @@ export function SubtitleStudio({
             )}
             <button
               className="primary-button"
-              disabled={busy || generating || buildingPreview || !counts.confirmed}
+              disabled={busy || generating || buildingPreview || selectedScopes.length !== 1 || !counts.confirmed}
               onClick={() => void exportFile()}
             >
               匯出 {counts.confirmed} 筆已確認 SRT

@@ -21,6 +21,7 @@ import {
   MAX_IMAGE_DURATION_MS,
   MIN_IMAGE_DURATION_MS,
 } from "../../shared/domain";
+import { useProjectOperationLifetime } from "../project-operation-lifetime";
 import { formatDuration, formatMinuteSecondInput, parseMinuteSecondInput } from "../format";
 import { ClipRangeControl } from "./ClipRangeControl";
 import { ConcatRenderModal } from "./ConcatRenderModal";
@@ -121,6 +122,9 @@ export function IntroStudio({ project, videos, onClose, onProjectUpdated, onOpen
   const [analyzing, setAnalyzing] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const captureOperation = useProjectOperationLifetime(project.id);
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
   const [showOutput, setShowOutput] = useState(false);
@@ -335,16 +339,34 @@ export function IntroStudio({ project, videos, onClose, onProjectUpdated, onOpen
         else if (selectedAsset.kind === "IMAGE") void window.sourceApp.cancelPreview(selected.assetId, "IMAGE_PREVIEW");
       }
     };
-  }, [selected?.id, selected?.assetId, selectedAsset?.kind, proxyFallbackSegmentId, previewRetry]);
+  }, [
+    selected?.id,
+    selected?.assetId,
+    selectedAsset?.kind,
+    selectedAsset?.previewCacheKey,
+    proxyFallbackSegmentId,
+    previewRetry,
+  ]);
 
-  const applyProject = (updated: ProjectManifest) => {
+  // A write may refresh the entire manifest. Only replace pristine inputs or the
+  // particular setting this operation has actually saved.
+  const applyProject = (updated: ProjectManifest, savedDuration?: "TARGET" | "MAXIMUM") => {
+    const previous = projectRef.current;
     projectRef.current = updated;
     onProjectUpdated(updated);
     setAssets(updated.sources);
     setSuggestions(updated.introSegments);
-    setTargetDurationText(formatMinuteSecondInput(updated.introTargetDurationMs ?? DEFAULT_INTRO_TARGET_DURATION_MS));
-    setSegmentMaxSecondsText(
-      String((updated.introSegmentMaxDurationMs ?? DEFAULT_INTRO_SEGMENT_MAX_DURATION_MS) / 1000),
+    setTargetDurationText((current) =>
+      savedDuration === "TARGET" ||
+      current === formatMinuteSecondInput(previous.introTargetDurationMs ?? DEFAULT_INTRO_TARGET_DURATION_MS)
+        ? formatMinuteSecondInput(updated.introTargetDurationMs ?? DEFAULT_INTRO_TARGET_DURATION_MS)
+        : current,
+    );
+    setSegmentMaxSecondsText((current) =>
+      savedDuration === "MAXIMUM" ||
+      current === String((previous.introSegmentMaxDurationMs ?? DEFAULT_INTRO_SEGMENT_MAX_DURATION_MS) / 1000)
+        ? String((updated.introSegmentMaxDurationMs ?? DEFAULT_INTRO_SEGMENT_MAX_DURATION_MS) / 1000)
+        : current,
     );
     setManualAssetId((current) =>
       updated.sources.some((asset) => asset.id === current) ? current : (updated.sources[0]?.id ?? ""),
@@ -354,19 +376,27 @@ export function IntroStudio({ project, videos, onClose, onProjectUpdated, onOpen
     );
   };
 
+  const beginOperation = () => {
+    if (busyRef.current) return undefined;
+    const isCurrent = captureOperation();
+    busyRef.current = true;
+    setBusy(true);
+    return {
+      isCurrent,
+      finish: () => {
+        if (!isCurrent()) return;
+        busyRef.current = false;
+        setBusy(false);
+      },
+    };
+  };
+
   const readTargetDuration = (): number | undefined => {
     const durationMs = parseMinuteSecondInput(targetDurationText);
     if (durationMs === undefined || durationMs < INTRO_MIN_SEGMENT_MS) {
       setError("片頭目標時間至少需要 0:03，例如 1:30 或 4:00。");
       return undefined;
     }
-    return durationMs;
-  };
-
-  const saveTargetDuration = async (): Promise<number | undefined> => {
-    const durationMs = readTargetDuration();
-    if (durationMs === undefined) return undefined;
-    applyProject(await window.sourceApp.setIntroTargetDuration(durationMs));
     return durationMs;
   };
 
@@ -379,31 +409,52 @@ export function IntroStudio({ project, videos, onClose, onProjectUpdated, onOpen
     return Math.round(seconds * 1000);
   };
 
-  const saveSegmentMaxDuration = async (): Promise<number | undefined> => {
-    const durationMs = readSegmentMaxDuration();
-    if (durationMs === undefined) return undefined;
-    const updated = await window.sourceApp.setIntroSegmentMaxDuration(durationMs);
-    applyProject(updated);
+  const readDurationPlan = () => {
+    const targetDurationMs = readTargetDuration();
+    if (targetDurationMs === undefined) return undefined;
+    const maxSegmentDurationMs = readSegmentMaxDuration();
+    if (maxSegmentDurationMs === undefined) return undefined;
+    return { targetDurationMs, maxSegmentDurationMs };
+  };
+
+  const saveDurationPlan = async (
+    plan: { targetDurationMs: number; maxSegmentDurationMs: number },
+    isCurrent: () => boolean,
+  ): Promise<boolean> => {
+    const target = await window.sourceApp.setIntroTargetDuration(plan.targetDurationMs);
+    if (!isCurrent()) return false;
+    applyProject(target, "TARGET");
+    const updated = await window.sourceApp.setIntroSegmentMaxDuration(plan.maxSegmentDurationMs);
+    if (!isCurrent()) return false;
+    applyProject(updated, "MAXIMUM");
     setNotice(
       updated.introSegments.length
-        ? `已將每段限制在 ${durationMs / 1000} 秒內，並依片頭總長盡量平均分配；較短來源與照片仍受可用長度限制。`
-        : `已保存每段最高 ${durationMs / 1000} 秒；下一次分析會依此平均分配。`,
+        ? `已將每段限制在 ${plan.maxSegmentDurationMs / 1000} 秒內，並依片頭總長盡量平均分配；較短來源與照片仍受可用長度限制。`
+        : `已保存每段最高 ${plan.maxSegmentDurationMs / 1000} 秒；下一次分析會依此平均分配。`,
     );
-    return durationMs;
+    return true;
   };
 
   const applyDurationPlan = async () => {
+    if (busyRef.current) return;
     setError(undefined);
     setNotice(undefined);
+    const plan = readDurationPlan();
+    if (!plan) return;
+    const operation = beginOperation();
+    if (!operation) return;
     try {
-      if ((await saveTargetDuration()) === undefined) return;
-      await saveSegmentMaxDuration();
+      await saveDurationPlan(plan, operation.isCurrent);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      if (operation.isCurrent()) setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      operation.finish();
     }
   };
 
   const saveIntroDirection = async () => {
+    const operation = beginOperation();
+    if (!operation) return;
     setError(undefined);
     setNotice(undefined);
     try {
@@ -412,18 +463,23 @@ export function IntroStudio({ project, videos, onClose, onProjectUpdated, onOpen
         introPrompt: introPrompt.trim(),
         introBaseAssetId: baseAssetId || undefined,
       });
+      if (!operation.isCurrent()) return;
       applyProject(updated);
       setNotice("片頭文字指示與基底素材已保存；重新分析時會優先依此判斷人物、事件與故事。");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      if (operation.isCurrent()) setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      operation.finish();
     }
   };
 
   const applyCompletedAnalysis = async (
     result: IntroAnalysisResult,
     targetDurationMs: number,
-  ): Promise<ProjectManifest> => {
+    isCurrent: () => boolean,
+  ): Promise<ProjectManifest | undefined> => {
     const refreshed = await window.sourceApp.getProject();
+    if (!isCurrent()) return;
     const activeAssetIds = new Set(videos.map((video) => video.id));
     const preserved = refreshed.introSegments.filter(
       (segment) => segment.origin === "MANUAL" || !activeAssetIds.has(segment.assetId),
@@ -443,6 +499,7 @@ export function IntroStudio({ project, videos, onClose, onProjectUpdated, onOpen
       usedMs += durationMs;
     }
     const updated = await window.sourceApp.setIntroSegments(next);
+    if (!isCurrent()) return;
     applyProject(updated);
     setAnalysis(result);
     setAnalysisAppliedAt(result.generatedAt);
@@ -455,6 +512,7 @@ export function IntroStudio({ project, videos, onClose, onProjectUpdated, onOpen
   };
 
   const runAnalysis = async () => {
+    if (busyRef.current) return;
     const analysisVideos = baseAssetId ? videos.filter((video) => video.id === baseAssetId) : videos;
     if (!analysisVideos.length) {
       setError(
@@ -466,37 +524,32 @@ export function IntroStudio({ project, videos, onClose, onProjectUpdated, onOpen
     }
     setError(undefined);
     setNotice(undefined);
-    let targetDurationMs: number;
-    let maxSegmentDurationMs: number;
+    const plan = readDurationPlan();
+    if (!plan) return;
+    const operation = beginOperation();
+    if (!operation) return;
     try {
-      applyProject(
-        await window.sourceApp.setAiStoryContext({
-          ...projectRef.current.aiStoryContext,
-          introPrompt: introPrompt.trim(),
-          introBaseAssetId: baseAssetId || undefined,
-        }),
-      );
-      const saved = await saveTargetDuration();
-      if (saved === undefined) return;
-      targetDurationMs = saved;
-      const savedMaximum = await saveSegmentMaxDuration();
-      if (savedMaximum === undefined) return;
-      maxSegmentDurationMs = savedMaximum;
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-      return;
-    }
-    setAnalyzing(true);
-    setCancelling(false);
-    setAnalysis(undefined);
-    setProgress({ phase: "PREPARING", processed: 0, total: analysisVideos.length });
-    try {
+      const updatedDirection = await window.sourceApp.setAiStoryContext({
+        ...projectRef.current.aiStoryContext,
+        introPrompt: introPrompt.trim(),
+        introBaseAssetId: baseAssetId || undefined,
+      });
+      if (!operation.isCurrent()) return;
+      applyProject(updatedDirection);
+      if (!(await saveDurationPlan(plan, operation.isCurrent))) return;
+      if (!operation.isCurrent()) return;
+      setAnalyzing(true);
+      setCancelling(false);
+      setAnalysis(undefined);
+      setProgress({ phase: "PREPARING", processed: 0, total: analysisVideos.length });
       const result = await window.sourceApp.analyzeIntro(
         analysisVideos.map((video) => video.id),
-        targetDurationMs,
-        maxSegmentDurationMs,
+        plan.targetDurationMs,
+        plan.maxSegmentDurationMs,
       );
-      const updated = await applyCompletedAnalysis(result, targetDurationMs);
+      if (!operation.isCurrent()) return;
+      const updated = await applyCompletedAnalysis(result, plan.targetDurationMs, operation.isCurrent);
+      if (!updated || !operation.isCurrent()) return;
       setNotice(
         result.analysisMode === "OPENAI_STORY_MATCH"
           ? `已完成 ${result.cloudAnalyzedCount ?? 0} 段 OpenAI 人物／事件／故事比對。`
@@ -504,51 +557,82 @@ export function IntroStudio({ project, videos, onClose, onProjectUpdated, onOpen
       );
       if (!updated.introSegments.length) setError("沒有產生可用建議；請確認影片 codec 與時長資訊，或手動加入素材。");
     } catch (reason) {
+      if (!operation.isCurrent()) return;
       const message = reason instanceof Error ? reason.message : String(reason);
       setError(message.includes("取消") ? "精彩片頭分析已取消。" : message);
     } finally {
-      setAnalyzing(false);
-      setCancelling(false);
-      setProgress(undefined);
+      if (operation.isCurrent()) {
+        setAnalyzing(false);
+        setCancelling(false);
+        setProgress(undefined);
+      }
+      operation.finish();
     }
   };
 
-  const persistSuggestions = async (next: IntroSuggestion[], focusId?: string) => {
+  const applyRecentAnalysis = async (result: IntroAnalysisResult) => {
+    const operation = beginOperation();
+    if (!operation) return;
+    setError(undefined);
+    setNotice(undefined);
+    try {
+      await applyCompletedAnalysis(result, effectiveTargetDurationMs, operation.isCurrent);
+    } catch (reason) {
+      if (operation.isCurrent()) setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      operation.finish();
+    }
+  };
+
+  const persistSuggestions = async (next: IntroSuggestion[], isCurrent: () => boolean, focusId?: string) => {
     const updated = await window.sourceApp.setIntroSegments(next);
+    if (!isCurrent()) return;
     applyProject(updated);
     if (focusId) setSelectedId(focusId);
   };
 
   const addExistingAsset = async (assetId = manualAssetId) => {
+    if (busyRef.current) return;
     setError(undefined);
     setNotice(undefined);
+    const plan = readDurationPlan();
+    if (!plan) return;
+    const operation = beginOperation();
+    if (!operation) return;
     try {
-      const targetDurationMs = readTargetDuration();
-      if (targetDurationMs === undefined) return;
-      const maxSegmentDurationMs = readSegmentMaxDuration();
-      if (maxSegmentDurationMs === undefined) return;
       if (!assetId) throw new Error("請先選擇要加入片頭的影片或照片。");
       const ready = await window.sourceApp.ensureMetadata(assetId);
-      const segment = manualSuggestion(ready, maxSegmentDurationMs);
-      if (suggestions.length >= INTRO_MAX_SEGMENTS) throw new Error(`片頭最多只能保留 ${INTRO_MAX_SEGMENTS} 段。`);
-      if (totalDurationMs + segment.outMs - segment.inMs > targetDurationMs)
+      if (!operation.isCurrent()) return;
+      const segment = manualSuggestion(ready, plan.maxSegmentDurationMs);
+      const current = projectRef.current.introSegments;
+      const usedMs = current.reduce((sum, item) => sum + item.outMs - item.inMs, 0);
+      if (current.length >= INTRO_MAX_SEGMENTS) throw new Error(`片頭最多只能保留 ${INTRO_MAX_SEGMENTS} 段。`);
+      if (usedMs + segment.outMs - segment.inMs > plan.targetDurationMs)
         throw new Error("加入後會超過目前片頭最長時間；請先增加上限或縮短其他片段。");
-      const updated = await window.sourceApp.setIntroSegments([...suggestions, segment]);
+      const updated = await window.sourceApp.setIntroSegments([...current, segment]);
+      if (!operation.isCurrent()) return;
       applyProject(updated);
       setSelectedId(segment.id);
       setNotice(`已把「${ready.fileName}」加入片頭；來源檔保持唯讀。`);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      if (operation.isCurrent()) setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      operation.finish();
     }
   };
 
   const chooseIntroFiles = async () => {
-    setImporting(true);
+    if (busyRef.current) return;
     setError(undefined);
     setNotice(undefined);
+    const plan = readDurationPlan();
+    if (!plan) return;
+    const operation = beginOperation();
+    if (!operation) return;
+    setImporting(true);
     try {
       const result = await window.sourceApp.chooseIntroFiles();
-      if (result.cancelled) return;
+      if (!operation.isCurrent() || result.cancelled) return;
       applyProject(result.project);
       if (!result.addedAssetIds.length) {
         setNotice(
@@ -558,54 +642,69 @@ export function IntroStudio({ project, videos, onClose, onProjectUpdated, onOpen
         );
         return;
       }
-      const targetDurationMs = readTargetDuration();
-      if (targetDurationMs === undefined) return;
-      const maxSegmentDurationMs = readSegmentMaxDuration();
-      if (maxSegmentDurationMs === undefined) return;
       const next = [...result.project.introSegments];
       let usedMs = next.reduce((sum, segment) => sum + segment.outMs - segment.inMs, 0);
       let lastAddedId: string | undefined;
       for (const assetId of result.addedAssetIds) {
         if (next.length >= INTRO_MAX_SEGMENTS) break;
         const ready = await window.sourceApp.ensureMetadata(assetId);
-        const segment = manualSuggestion(ready, maxSegmentDurationMs);
+        if (!operation.isCurrent()) return;
+        const segment = manualSuggestion(ready, plan.maxSegmentDurationMs);
         const durationMs = segment.outMs - segment.inMs;
-        if (usedMs + durationMs > targetDurationMs) break;
+        if (usedMs + durationMs > plan.targetDurationMs) break;
         next.push(segment);
         usedMs += durationMs;
         lastAddedId = segment.id;
       }
       if (!lastAddedId) throw new Error("新素材加入後會超過目前片頭最長時間，請先增加上限。");
       const updated = await window.sourceApp.setIntroSegments(next);
+      if (!operation.isCurrent()) return;
       applyProject(updated);
-      if (lastAddedId) setSelectedId(lastAddedId);
+      setSelectedId(lastAddedId);
       setNotice(
         `已加入 ${next.length - result.project.introSegments.length} 個手動片頭片段；既有片段範圍與片頭目標時間都沒有重算，新來源也保留在專案待決定區。`,
       );
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      if (operation.isCurrent()) setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
-      setImporting(false);
+      if (operation.isCurrent()) setImporting(false);
+      operation.finish();
     }
   };
 
   const updateSuggestion = (id: string, inMs: number, outMs: number, changed?: "IN" | "OUT") => {
+    if (busyRef.current) return;
     setSuggestions((current) => current.map((item) => (item.id === id ? { ...item, inMs, outMs } : item)));
     const player = videoRef.current;
     if (player && selected?.id === id && changed) player.pause();
   };
 
   const persistSuggestionRange = async (id: string, inMs: number, outMs: number) => {
+    const existing = projectRef.current.introSegments.find((item) => item.id === id);
+    if (!existing || (existing.inMs === inMs && existing.outMs === outMs)) return;
+    const operation = beginOperation();
+    if (!operation) return;
+    const { isCurrent } = operation;
     setError(undefined);
     try {
       await persistSuggestions(
         suggestions.map((item) => (item.id === id ? { ...item, inMs, outMs } : item)),
+        isCurrent,
         id,
       );
-      setPreviewRetry((value) => value + 1);
+      if (isCurrent()) setPreviewRetry((value) => value + 1);
     } catch (reason) {
+      if (!isCurrent()) return;
       setError(reason instanceof Error ? reason.message : String(reason));
-      applyProject(await window.sourceApp.getProject());
+      if (!isCurrent()) return;
+      try {
+        const refreshed = await window.sourceApp.getProject();
+        if (isCurrent()) applyProject(refreshed);
+      } catch {
+        // Keep the original mutation error visible if recovery also fails.
+      }
+    } finally {
+      operation.finish();
     }
   };
 
@@ -713,18 +812,27 @@ export function IntroStudio({ project, videos, onClose, onProjectUpdated, onOpen
   const moveSuggestion = async (index: number, offset: -1 | 1) => {
     const target = index + offset;
     if (target < 0 || target >= suggestions.length) return;
+    const operation = beginOperation();
+    if (!operation) return;
     const next = [...suggestions];
     [next[index], next[target]] = [next[target], next[index]];
     setError(undefined);
     try {
-      await persistSuggestions(next, next[target].id);
+      await persistSuggestions(next, operation.isCurrent, next[target].id);
+      if (!operation.isCurrent()) return;
       setNotice("片頭順序已保存；對應字幕已依疊化秒數同步移動。");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      if (operation.isCurrent()) setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      operation.finish();
     }
   };
 
   const beginSuggestionDrag = (event: React.DragEvent<HTMLButtonElement>, id: string) => {
+    if (busyRef.current) {
+      event.preventDefault();
+      return;
+    }
     introDraggedIdRef.current = id;
     introDragOrderRef.current = [...suggestions];
     setDraggingSuggestionId(id);
@@ -734,6 +842,7 @@ export function IntroStudio({ project, videos, onClose, onProjectUpdated, onOpen
   };
 
   const dragSuggestionOver = (event: React.DragEvent<HTMLElement>, targetId: string) => {
+    if (busyRef.current) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
     const draggedId = introDraggedIdRef.current;
@@ -760,33 +869,50 @@ export function IntroStudio({ project, videos, onClose, onProjectUpdated, onOpen
     if (!draggedId || !next) return;
     const previousIds = projectRef.current.introSegments.map((item) => item.id).join("|");
     if (next.map((item) => item.id).join("|") === previousIds) return;
+    const operation = beginOperation();
+    if (!operation) {
+      setSuggestions(projectRef.current.introSegments);
+      return;
+    }
+    const { isCurrent } = operation;
     setError(undefined);
     try {
-      await persistSuggestions(next, draggedId);
+      await persistSuggestions(next, isCurrent, draggedId);
+      if (!isCurrent()) return;
       setNotice(
         `已用滑鼠調整片頭順序；目前為第 ${next.findIndex((item) => item.id === draggedId) + 1} 段，對應字幕已依疊化秒數同步移動。`,
       );
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
-      applyProject(await window.sourceApp.getProject());
+      if (!isCurrent()) return;
+      try {
+        const refreshed = await window.sourceApp.getProject();
+        if (isCurrent()) applyProject(refreshed);
+      } catch {
+        // Keep the original mutation error visible if recovery also fails.
+      }
+    } finally {
+      operation.finish();
     }
   };
 
-  const removeSuggestion = async (id: string) => {
+  const mutateProject = async (write: () => Promise<ProjectManifest>, notice?: string) => {
+    const operation = beginOperation();
+    if (!operation) return;
+    setError(undefined);
     try {
-      applyProject(await window.sourceApp.removeIntroSegment(id));
+      const updated = await write();
+      if (!operation.isCurrent()) return;
+      applyProject(updated);
+      if (notice) setNotice(notice);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      if (operation.isCurrent()) setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      operation.finish();
     }
   };
-
-  const restoreSuggestion = async (id: string) => {
-    try {
-      applyProject(await window.sourceApp.restoreIntroSegment(id));
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-    }
-  };
+  const removeSuggestion = (id: string) => mutateProject(() => window.sourceApp.removeIntroSegment(id));
+  const restoreSuggestion = (id: string) => mutateProject(() => window.sourceApp.restoreIntroSegment(id));
 
   const reloadIntroThumbnail = (id: string) => {
     setIntroThumbnails((current) => {
@@ -805,15 +931,11 @@ export function IntroStudio({ project, videos, onClose, onProjectUpdated, onOpen
     setMoreMenuSegmentId(undefined);
   };
 
-  const saveColorSettings = async (introPresetId: ColorPresetId, applyToMain = project.colorSettings.applyToMain) => {
-    setError(undefined);
-    try {
-      applyProject(await window.sourceApp.setProjectColorSettings({ introPresetId, applyToMain }));
-      setNotice(applyToMain ? "色彩預設已套用到片頭與正片輸出。" : "色彩預設已套用到片頭預覽與片頭輸出。");
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-    }
-  };
+  const saveColorSettings = (introPresetId: ColorPresetId, applyToMain = project.colorSettings.applyToMain) =>
+    mutateProject(
+      () => window.sourceApp.setProjectColorSettings({ introPresetId, applyToMain }),
+      applyToMain ? "色彩預設已套用到片頭與正片輸出。" : "色彩預設已套用到片頭預覽與片頭輸出。",
+    );
 
   const buildBgmSynchronizedPreview = async (enabled = true) => {
     setIncludeBgmPreview(enabled);
@@ -907,7 +1029,7 @@ export function IntroStudio({ project, videos, onClose, onProjectUpdated, onOpen
                 aria-label="片頭最長時間（分鐘:秒數）"
                 value={targetDurationText}
                 placeholder="1:30"
-                disabled={analyzing}
+                disabled={busy}
                 onChange={(event) => setTargetDurationText(event.target.value)}
               />
             </label>
@@ -920,21 +1042,26 @@ export function IntroStudio({ project, videos, onClose, onProjectUpdated, onOpen
                 max="22"
                 step="0.5"
                 value={segmentMaxSecondsText}
-                disabled={analyzing}
+                disabled={busy}
                 onChange={(event) => setSegmentMaxSecondsText(event.target.value)}
               />
             </label>
             {!analyzing && (
-              <button className="secondary-button" type="button" onClick={() => void applyDurationPlan()}>
+              <button
+                className="secondary-button"
+                type="button"
+                disabled={busy}
+                onClick={() => void applyDurationPlan()}
+              >
                 套用上限並均衡
               </button>
             )}
             {!analyzing && (
-              <button className="secondary-button" type="button" onClick={() => void runAnalysis()}>
+              <button className="secondary-button" type="button" disabled={busy} onClick={() => void runAnalysis()}>
                 {suggestions.length ? "套用時間並重新分析" : "開始分析"}
               </button>
             )}
-            <button className="icon-button" type="button" disabled={analyzing} onClick={onClose} aria-label="關閉">
+            <button className="icon-button" type="button" disabled={busy} onClick={onClose} aria-label="關閉">
               ×
             </button>
           </div>
@@ -967,7 +1094,7 @@ export function IntroStudio({ project, videos, onClose, onProjectUpdated, onOpen
             <small>OpenAI 不可用時會保留本機候選並明確標示，不會假裝已完成語意判斷。</small>
           </div>
         ) : (
-          <div className="intro-studio-layout">
+          <div className="intro-studio-layout" inert={busy}>
             <aside className="intro-suggestions">
               <div className="intro-summary">
                 <div>
@@ -1008,7 +1135,7 @@ export function IntroStudio({ project, videos, onClose, onProjectUpdated, onOpen
                     </option>
                   ))}
                 </select>
-                <button type="button" onClick={() => void saveIntroDirection()}>
+                <button type="button" disabled={busy} onClick={() => void saveIntroDirection()}>
                   保存文字與基底設定
                 </button>
               </section>
@@ -1028,14 +1155,14 @@ export function IntroStudio({ project, videos, onClose, onProjectUpdated, onOpen
                       </option>
                     ))}
                   </select>
-                  <button type="button" disabled={!manualAssetId || importing} onClick={() => void addExistingAsset()}>
+                  <button type="button" disabled={!manualAssetId || busy} onClick={() => void addExistingAsset()}>
                     加入既有素材
                   </button>
                 </div>
                 <button
                   className="intro-import-button"
                   type="button"
-                  disabled={importing}
+                  disabled={busy}
                   onClick={() => void chooseIntroFiles()}
                 >
                   {importing ? "正在加入…" : "從其他資料夾選擇影片／照片…"}
@@ -1050,6 +1177,7 @@ export function IntroStudio({ project, videos, onClose, onProjectUpdated, onOpen
                       key={preset.id}
                       className={preset.id === project.colorSettings.introPresetId ? "is-selected" : ""}
                       type="button"
+                      disabled={busy}
                       onClick={() => void saveColorSettings(preset.id)}
                     >
                       <strong>{preset.label}</strong>
@@ -1063,6 +1191,7 @@ export function IntroStudio({ project, videos, onClose, onProjectUpdated, onOpen
                 <label>
                   <input
                     type="checkbox"
+                    disabled={busy}
                     checked={project.colorSettings.applyToMain}
                     onChange={(event) =>
                       void saveColorSettings(project.colorSettings.introPresetId, event.target.checked)
@@ -1088,9 +1217,8 @@ export function IntroStudio({ project, videos, onClose, onProjectUpdated, onOpen
                     ；關閉視窗期間的結果已保存，尚未自動覆蓋你目前的片頭順序。
                     <button
                       type="button"
-                      onClick={() =>
-                        void applyCompletedAnalysis(project.introAnalysisResult!, effectiveTargetDurationMs)
-                      }
+                      disabled={busy}
+                      onClick={() => void applyRecentAnalysis(project.introAnalysisResult!)}
                     >
                       套用最近分析結果
                     </button>
@@ -1196,7 +1324,8 @@ export function IntroStudio({ project, videos, onClose, onProjectUpdated, onOpen
                           <button
                             className="suggestion-select"
                             type="button"
-                            draggable
+                            draggable={!busy}
+                            disabled={busy}
                             title={`選擇／預覽片頭第 ${index + 1} 段`}
                             aria-label={`選擇並拖曳片頭第 ${index + 1} 段 ${item.fileName}`}
                             onClick={() => setSelectedId(item.id)}
@@ -1293,6 +1422,7 @@ export function IntroStudio({ project, videos, onClose, onProjectUpdated, onOpen
                             type="button"
                             data-tooltip="刪除片段｜只從片頭移除，不刪除來源檔"
                             aria-label={`從片頭移除 ${item.fileName} ${formatDuration(item.inMs)} 到 ${formatDuration(item.outMs)}；不刪除來源檔`}
+                            disabled={busy}
                             onClick={() => void removeSuggestion(item.id)}
                           >
                             <span aria-hidden="true">⌫</span>
@@ -1314,7 +1444,7 @@ export function IntroStudio({ project, videos, onClose, onProjectUpdated, onOpen
                                 <button
                                   role="menuitem"
                                   type="button"
-                                  disabled={index === 0}
+                                  disabled={busy || index === 0}
                                   onClick={() => {
                                     setMoreMenuSegmentId(undefined);
                                     void moveSuggestion(index, -1);
@@ -1325,7 +1455,7 @@ export function IntroStudio({ project, videos, onClose, onProjectUpdated, onOpen
                                 <button
                                   role="menuitem"
                                   type="button"
-                                  disabled={index === suggestions.length - 1}
+                                  disabled={busy || index === suggestions.length - 1}
                                   onClick={() => {
                                     setMoreMenuSegmentId(undefined);
                                     void moveSuggestion(index, 1);
@@ -1379,6 +1509,7 @@ export function IntroStudio({ project, videos, onClose, onProjectUpdated, onOpen
                                     : undefined
                                 }
                                 step="0.1"
+                                disabled={busy}
                                 value={((item.outMs - item.inMs) / 1000).toFixed(1)}
                                 onChange={(event) => changeSegmentSeconds(item, Number(event.target.value))}
                                 onBlur={() => void persistSuggestionRange(item.id, item.inMs, item.outMs)}
@@ -1396,6 +1527,10 @@ export function IntroStudio({ project, videos, onClose, onProjectUpdated, onOpen
                                 asset={asset}
                                 value={item.insertionAudio}
                                 onProjectUpdated={applyProject}
+                                disabled={busy}
+                                onSave={(next) =>
+                                  mutateProject(() => window.sourceApp.setInsertionAudio("INTRO", item.id, next))
+                                }
                                 compact
                               />
                             )}
@@ -1424,7 +1559,7 @@ export function IntroStudio({ project, videos, onClose, onProjectUpdated, onOpen
                           {formatDuration(record.segment.inMs)} → {formatDuration(record.segment.outMs)}
                         </small>
                       </span>
-                      <button type="button" onClick={() => void restoreSuggestion(record.segment.id)}>
+                      <button type="button" disabled={busy} onClick={() => void restoreSuggestion(record.segment.id)}>
                         恢復片頭區段
                       </button>
                     </div>
@@ -1753,7 +1888,7 @@ export function IntroStudio({ project, videos, onClose, onProjectUpdated, onOpen
                   <button
                     className="secondary-button"
                     type="button"
-                    disabled={suggestions.length === 0}
+                    disabled={busy || suggestions.length === 0}
                     onClick={() => setShowShorts(true)}
                   >
                     製作 Shorts
@@ -1761,7 +1896,7 @@ export function IntroStudio({ project, videos, onClose, onProjectUpdated, onOpen
                   <button
                     className="primary-button"
                     type="button"
-                    disabled={!suggestions.length || introLimitExceeded || parsedTargetDurationMs === undefined}
+                    disabled={busy || !suggestions.length || introLimitExceeded || parsedTargetDurationMs === undefined}
                     onClick={() => setShowOutput(true)}
                   >
                     產出 Intro 預覽

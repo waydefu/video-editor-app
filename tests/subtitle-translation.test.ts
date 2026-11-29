@@ -109,4 +109,81 @@ describe("subtitle translation orchestration", () => {
     expect((await service.translate(cues, ["ja"])).providers).toEqual(["GOOGLE_CLOUD"]);
     expect(google.translateTexts).toHaveBeenCalledTimes(1);
   });
+  it("batches a long subtitle timeline within both provider limits and preserves cue order", async () => {
+    const dataRoot = await root();
+    const { ai, translation } = await stores(dataRoot);
+    const openAi = {
+      translateTexts: vi.fn(async () => {
+        throw new Error("unavailable");
+      }),
+    };
+    const google = {
+      translateTexts: vi.fn(async (texts: string[]) => {
+        expect(texts.length).toBeLessThanOrEqual(100);
+        expect(texts.join("").length).toBeLessThanOrEqual(5_000);
+        return texts.map((text) => "translated:" + text);
+      }),
+    };
+    const service = new SubtitleTranslationService(
+      path.join(dataRoot, "cache"),
+      ai,
+      translation,
+      openAi as never,
+      google as never,
+    );
+    const cues = Array.from({ length: 510 }, (_, index) => ({
+      id: String(index),
+      startMs: index * 1000,
+      endMs: (index + 1) * 1000,
+      text: "字幕" + index,
+    }));
+    const result = await service.translate(cues, ["en"]);
+    expect(google.translateTexts.mock.calls.length).toBeGreaterThan(5);
+    expect(result.byLanguage.en).toEqual(cues.map((cue) => "translated:" + cue.text));
+  });
+
+  it("rejects an oversized uncached single cue without truncating or sending it to providers", async () => {
+    const dataRoot = await root();
+    const { ai, translation } = await stores(dataRoot);
+    const openAi = { translateTexts: vi.fn(async () => ["bad"]) };
+    const google = { translateTexts: vi.fn() };
+    const service = new SubtitleTranslationService(
+      path.join(dataRoot, "cache"),
+      ai,
+      translation,
+      openAi as never,
+      google as never,
+    );
+    const text = "長".repeat(5_001);
+    const cues = [{ id: "1", startMs: 0, endMs: 1000, text }];
+    await expect(service.translate(cues, ["en"])).rejects.toThrow(/5000|5,000/);
+    expect(openAi.translateTexts).not.toHaveBeenCalled();
+    expect(google.translateTexts).not.toHaveBeenCalled();
+    expect((await service.translate(cues, ["zh-TW"])).byLanguage["zh-TW"]).toEqual([text]);
+  });
+
+  it("rejects cancellation of the last provider response and never caches it", async () => {
+    const dataRoot = await root();
+    const { ai, translation } = await stores(dataRoot);
+    const controller = new AbortController();
+    const openAi = {
+      translateTexts: vi.fn(async () => {
+        controller.abort();
+        return ["cancelled"];
+      }),
+    };
+    const google = { translateTexts: vi.fn() };
+    const service = new SubtitleTranslationService(
+      path.join(dataRoot, "cache"),
+      ai,
+      translation,
+      openAi as never,
+      google as never,
+    );
+    const cues = [{ id: "1", startMs: 0, endMs: 1000, text: "你好" }];
+    await expect(service.translate(cues, ["en"], controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+    expect(google.translateTexts).not.toHaveBeenCalled();
+    openAi.translateTexts.mockResolvedValueOnce(["not cached"]);
+    expect((await service.translate(cues, ["en"])).byLanguage.en).toEqual(["not cached"]);
+  });
 });

@@ -175,6 +175,12 @@ export const REMOTE_JS = String.raw`(() => {
   }
 
   function render(s, live = true) {
+    // An HTTP command response can arrive after a newer SSE snapshot.
+    if (snapshot && s.revision < snapshot.revision) return;
+    if (snapshot && s.jobGeneration !== snapshot.jobGeneration) {
+      if (dialog.open) dialog.close();
+      cancelNonce = undefined;
+    }
     snapshot = s;
     lastUpdated = new Date().toLocaleTimeString("zh-TW");
     if (live) {
@@ -254,20 +260,20 @@ export const REMOTE_JS = String.raw`(() => {
   async function runCommand(name, data = {}) {
     if (!connected || pendingCommand) return;
     pendingCommand = true;
+    const expectedJobGeneration = snapshot.jobGeneration;
     showError("");
     message("actionStatus", "正在送出指令…");
     updateActions();
     try {
-      const result = await api("/api/command/" + name, { method: "POST", body: JSON.stringify(data) });
+      const result = await api("/api/command/" + name, { method: "POST", body: JSON.stringify({ ...data, expectedJobGeneration }) });
       if (name === "cancel-intent") {
-        if (connected) {
+        if (connected && snapshot.jobGeneration === expectedJobGeneration) {
           cancelNonce = result.cancelNonce;
           dialog.showModal();
         }
         message("actionStatus", "");
       } else {
-        const state = await api("/api/state");
-        render(state.render, connected);
+        render(result.render, connected);
         message("actionStatus", "指令已送出。");
       }
     } catch (error) {

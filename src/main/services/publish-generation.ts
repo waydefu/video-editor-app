@@ -1,10 +1,16 @@
 import type {
   AiPublishAssets,
   PublishChapterCue,
+  PublishRegenerationMode,
   PublishTitleCandidate,
   ThumbnailCandidate,
 } from "../../shared/domain";
-import { isValidYoutubeChapterSet, validateYoutubeTitle, youtubeTextLength } from "../../shared/publish-rules";
+import {
+  isValidYoutubeChapterSet,
+  validateYoutubeDescription,
+  validateYoutubeTitle,
+  youtubeTextLength,
+} from "../../shared/publish-rules";
 
 export interface PublishCandidateFrame {
   candidateId: string;
@@ -101,11 +107,11 @@ export function normalizePublishResponse(value: unknown, input: PublishGeneratio
     };
   });
   if (titles.some((item) => youtubeTextLength(item.text) > 100)) throw new Error("AI 標題超過 YouTube 100 字元限制。");
-  if (typeof raw.description !== "string" || raw.description.length > 5_000 || typeof raw.englishSummary !== "string")
+  if (typeof raw.description !== "string" || typeof raw.englishSummary !== "string")
     throw new Error("AI 說明欄位無效。");
   const hashtags = Array.isArray(raw.hashtags)
     ? raw.hashtags
-        .filter((item): item is string => typeof item === "string" && /^#[^\s#]+/.test(item.trim()))
+        .filter((item): item is string => typeof item === "string" && /^#[^\s#]+$/.test(item.trim()))
         .map((item) => item.trim())
         .slice(0, 12)
     : [];
@@ -165,8 +171,8 @@ export function normalizePublishResponse(value: unknown, input: PublishGeneratio
     : [];
   return {
     titles,
-    description: raw.description.trim(),
-    englishSummary: raw.englishSummary.trim(),
+    description: validateYoutubeDescription(raw.description.trim()),
+    englishSummary: validateYoutubeDescription(raw.englishSummary.trim()),
     hashtags,
     thumbnails,
     chapters,
@@ -187,22 +193,45 @@ export function applyGeneratedDraft(
     | "mainTimelineRevision"
     | "introTimelineRevision"
   >,
+  mode: PublishRegenerationMode = "PRESERVE_USER_EDITED",
 ): AiPublishAssets {
-  const protectedTitles = new Map(
-    (base?.titles ?? []).filter((item) => item.userEdited).map((item) => [item.id, item]),
+  const replace = mode === "REPLACE_AI_DRAFTS";
+  const fill = mode === "FILL_BLANKS";
+  const sameTimeline =
+    base?.mainTimelineRevision === metadata.mainTimelineRevision &&
+    base?.introTimelineRevision === metadata.introTimelineRevision;
+  const merge = <T extends { id: string }>(existing: T[], generated: T[], max: number): T[] => {
+    const result = [...existing];
+    for (const item of generated) if (!result.some((old) => old.id === item.id)) result.push(item);
+    return result.slice(0, max);
+  };
+  const titles = merge(replace ? [] : (base?.titles ?? []).filter((item) => fill || item.userEdited), draft.titles, 5);
+  const thumbnails = merge(
+    replace ? [] : (base?.thumbnails ?? []).filter((item) => (fill && sameTimeline) || item.userEdited),
+    draft.thumbnails,
+    3,
   );
-  const titles = draft.titles.map((item) => protectedTitles.get(item.id) ?? item).slice(0, 5);
-  return {
+  // Chapters are validated as a whole; preserving just one edited chapter could overlap regenerated timestamps.
+  const chapters =
+    !replace && base?.chapters.length && ((fill && sameTimeline) || base.chapters.some((item) => item.userEdited))
+      ? base.chapters
+      : draft.chapters;
+  const preserveText = !replace && (fill || base?.userEdited);
+  return structuredClone({
     schemaVersion: 1,
     topicSnapshot: metadata.topicSnapshot,
     titles,
-    description: base?.userEdited ? base.description : draft.description,
-    englishSummary: base?.userEdited ? base.englishSummary : draft.englishSummary,
-    hashtags: base?.userEdited ? base.hashtags : draft.hashtags,
-    thumbnails: draft.thumbnails,
-    chapters: draft.chapters,
-    selectedTitleId: titles[0]?.id,
-    selectedThumbnailId: draft.thumbnails[0]?.id,
+    description: preserveText && base?.description.trim() ? base.description : draft.description,
+    englishSummary: preserveText && base?.englishSummary.trim() ? base.englishSummary : draft.englishSummary,
+    hashtags: preserveText && base?.hashtags.length ? base.hashtags : draft.hashtags,
+    thumbnails,
+    chapters,
+    selectedTitleId:
+      !replace && titles.some((item) => item.id === base?.selectedTitleId) ? base?.selectedTitleId : titles[0]?.id,
+    selectedThumbnailId:
+      !replace && thumbnails.some((item) => item.id === base?.selectedThumbnailId)
+        ? base?.selectedThumbnailId
+        : thumbnails[0]?.id,
     provider: metadata.provider,
     model: metadata.model,
     analyzerVersion: metadata.analyzerVersion,
@@ -210,7 +239,7 @@ export function applyGeneratedDraft(
     mainTimelineRevision: metadata.mainTimelineRevision,
     introTimelineRevision: metadata.introTimelineRevision,
     stale: false,
-    userEdited: Boolean(base?.userEdited),
+    userEdited: !replace && Boolean(base?.userEdited),
     warnings: draft.warnings,
-  };
+  });
 }

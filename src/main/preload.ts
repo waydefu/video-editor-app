@@ -315,7 +315,8 @@ const api: AppApi & {
   generateMusicSuggestions: (request: MusicSuggestionRequest) => ipcRenderer.invoke("bgm:ai-suggest", request),
   cancelMusicSuggestions: () => ipcRenderer.invoke("bgm:ai-suggest-cancel"),
   openMusicSuggestion: (url: string) => ipcRenderer.invoke("bgm:open-suggestion", url),
-  setSubtitleCues: (cues: SubtitleCue[]) => ipcRenderer.invoke("subtitle:set-cues", cues),
+  setSubtitleCues: (cues: SubtitleCue[], expectedToken?: string) =>
+    ipcRenderer.invoke("subtitle:set-cues", cues, expectedToken),
   chooseSubtitleInput: () => ipcRenderer.invoke("subtitle:choose-input"),
   chooseSubtitleOutput: (suggestedName: string) => ipcRenderer.invoke("subtitle:choose-output", suggestedName),
   saveSubtitleAiDraft: (outputToken: string, scopes?: SubtitleTimelineScope[]) =>

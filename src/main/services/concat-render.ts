@@ -6,7 +6,6 @@ import path from "node:path";
 import type {
   AudioProtectionOptions,
   BgmScopeSelection,
-  BasicMediaInfo,
   ConcatRenderProgress,
   ConcatRenderRequest,
   ConcatRenderResult,
@@ -24,6 +23,8 @@ import type {
   RenderVideoCodec,
   RenderRuntimePolicy,
   InsertionAudioPlan,
+  IntroSuggestion,
+  RenderClipSelection,
   InsertionSfxEvent,
   ProjectManifest,
   ResumeCompatibilityReport,
@@ -53,6 +54,7 @@ import { ProjectStore } from "./project-store";
 import { SourceService } from "./source-service";
 import { MediaProbe } from "./media-probe";
 import { finalizePartialOutput } from "./atomic-output";
+import { fileVersion, sameFileVersion, type FileVersion } from "./file-version";
 import { assertOutputPathNotProtected, protectedProjectPaths } from "./protected-output-path";
 import { imageDurationMs, mainRenderSelections } from "../../shared/editing-rules";
 import { introSegmentsForOutput } from "../../shared/intro-duration";
@@ -76,7 +78,11 @@ import type { RenderHardwareService } from "./render-hardware";
 import { RenderElapsedTracker } from "./render-elapsed";
 import { sanitizeAudioProcessingOptions } from "./audio-processing";
 import { ORIENTATION_NORMALIZER_VERSION, orientationNormalizationFilter } from "../../shared/media-orientation";
-import { buildInsertionAudioPlan } from "../../shared/insertion-audio-plan";
+import {
+  buildInsertionAudioPlan,
+  resolveShortsIntroSelections,
+  resolveShortsMainSelections,
+} from "../../shared/insertion-audio-plan";
 import { buildInsertionAudioPostArguments } from "./insertion-audio-render";
 import {
   DiskSpacePauseError,
@@ -118,6 +124,8 @@ export interface ConcatInput {
   /** v0.79-v0.81 recovery evidence; never used for new v3 identity. */
   legacyCheckpointKey?: string;
   sourceStatMatchesManifest?: boolean;
+  /** Local filesystem continuity evidence; deliberately excluded from path-independent keys. */
+  observedSourceVersion?: FileVersion;
   assetId?: string;
   startMs?: number;
   durationMs: number;
@@ -441,7 +449,7 @@ export function buildWatermarkFilterChain(
     const x = item.position === "LOWER_LEFT" ? margin.toString() : `w-text_w-${margin}`;
     const fontSize = Math.max(10, Math.round(item.fontSize1080p * scale));
     const lineSpacing = item.layout === "STACKED_TWO_LINES" ? Math.round(-15 * scale) : 0;
-    return `drawtext=fontfile='${escapeFfmpegFilterPath(fontFilePath)}':textfile='${escapeFfmpegFilterPath(textFilePath)}':reload=0:fontcolor=white:fontsize=${fontSize}:line_spacing=${lineSpacing}:x=${x}:y=h-text_h-${margin}:box=1:boxcolor=black@${ffmpegNumber(normalized.boxOpacityPercent / 100)}:boxborderw=${boxBorder}:shadowcolor=black@${ffmpegNumber(shadowOpacity)}:shadowx=${shadow}:shadowy=${shadow}:alpha='${alpha}':enable='${enable}'`;
+    return `drawtext=fontfile='${escapeFfmpegFilterPath(fontFilePath)}':textfile='${escapeFfmpegFilterPath(textFilePath)}':expansion=none:reload=0:fontcolor=white:fontsize=${fontSize}:line_spacing=${lineSpacing}:x=${x}:y=h-text_h-${margin}:box=1:boxcolor=black@${ffmpegNumber(normalized.boxOpacityPercent / 100)}:boxborderw=${boxBorder}:shadowcolor=black@${ffmpegNumber(shadowOpacity)}:shadowx=${shadow}:shadowy=${shadow}:alpha='${alpha}':enable='${enable}'`;
   };
   return `${draw(normalized.chinese, resources.chineseTextFilePath, resources.chineseFontFilePath, 0.65)},${draw(normalized.english, resources.englishTextFilePath, resources.englishFontFilePath, 0.55)}`;
 }
@@ -608,7 +616,7 @@ export function buildConcatFilterGraph(
       const line1Path = escapeFfmpegFilterPath(card.line1TextFilePath);
       const line2Path = escapeFfmpegFilterPath(card.line2TextFilePath);
       filters.push(
-        `[${baseVideoLabel}]tpad=stop_mode=clone:stop_duration=7,trim=duration=${ffmpegNumber(input.durationMs / 1000)},drawbox=x=0:y=0:w=iw:h=ih:color=black@${ffmpegNumber(card.overlayOpacityPercent / 100)}:t=fill,drawtext=fontfile='${fontPath}':textfile='${line1Path}':fontcolor=white:fontsize=${line1Size}:x=(w-text_w)/2:y=(h-text_h)/2-${Math.round(lineGap / 2)}:shadowcolor=black@0.85:shadowx=${shadow}:shadowy=${shadow},drawtext=fontfile='${fontPath}':textfile='${line2Path}':fontcolor=white:fontsize=${line2Size}:x=(w-text_w)/2:y=(h-text_h)/2+${Math.round(lineGap / 2)}:shadowcolor=black@0.85:shadowx=${shadow}:shadowy=${shadow},setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v${index}]`,
+        `[${baseVideoLabel}]tpad=stop_mode=clone:stop_duration=7,trim=duration=${ffmpegNumber(input.durationMs / 1000)},drawbox=x=0:y=0:w=iw:h=ih:color=black@${ffmpegNumber(card.overlayOpacityPercent / 100)}:t=fill,drawtext=fontfile='${fontPath}':textfile='${line1Path}':expansion=none:fontcolor=white:fontsize=${line1Size}:x=(w-text_w)/2:y=(h-text_h)/2-${Math.round(lineGap / 2)}:shadowcolor=black@0.85:shadowx=${shadow}:shadowy=${shadow},drawtext=fontfile='${fontPath}':textfile='${line2Path}':expansion=none:fontcolor=white:fontsize=${line2Size}:x=(w-text_w)/2:y=(h-text_h)/2+${Math.round(lineGap / 2)}:shadowcolor=black@0.85:shadowx=${shadow}:shadowy=${shadow},setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v${index}]`,
       );
     }
     if (input.isImage && input.photoSoundEnabled && input.photoSoundInputIndex !== undefined) {
@@ -836,12 +844,36 @@ export function runFfmpegWithProgress(
     let latestSpeed: number | undefined;
     let smoothedSpeed: number | undefined;
     let resourceStopError: Error | undefined;
+    let processError: Error | undefined;
+    let processExited = false;
+    let stopRequested = false;
     const progressStartedAt = Date.now();
 
     if (child.pid) context?.onProcessStarted?.(child.pid);
 
+    const forceKill = () => {
+      if (processExited) return;
+      try {
+        child.kill();
+      } catch {
+        // A child may already have exited; its close event owns settlement.
+      }
+    };
+    const requestStop = () => {
+      if (processExited || stopRequested) return;
+      stopRequested = true;
+      cancellationRequested = true;
+      try {
+        child.stdin.write("q\n");
+        child.stdin.end();
+      } catch {
+        forceKill();
+      }
+      forceKillTimer = setTimeout(forceKill, 8_000);
+    };
+
     const sampleResources = async () => {
-      if (resourceSampleActive || !child.pid || !context) return;
+      if (processExited || resourceSampleActive || !child.pid || !context) return;
       resourceSampleActive = true;
       try {
         latestResources = await captureSystemResources(context.outputPath, {
@@ -856,16 +888,9 @@ export function runFfmpegWithProgress(
         });
         await context.onResourceSnapshot?.(latestResources);
       } catch (error) {
-        if (error instanceof DiskSpacePauseError && !resourceStopError) {
+        if (error instanceof DiskSpacePauseError && !resourceStopError && !processExited) {
           resourceStopError = error;
-          cancellationRequested = true;
-          try {
-            child.stdin.write("q\n");
-            child.stdin.end();
-          } catch {
-            child.kill();
-          }
-          forceKillTimer = setTimeout(() => child.kill(), 8_000);
+          requestStop();
         }
         // Ordinary telemetry failures are diagnostic only. A deliberate
         // DiskSpacePauseError requests a graceful FFmpeg stop before ENOSPC.
@@ -923,29 +948,23 @@ export function runFfmpegWithProgress(
       stderr = `${stderr}${chunk}`.slice(-24_000);
     });
 
-    const onAbort = () => {
-      cancellationRequested = true;
-      try {
-        child.stdin.write("q\n");
-        child.stdin.end();
-      } catch {
-        child.kill();
-      }
-      forceKillTimer = setTimeout(() => child.kill(), 8_000);
-    };
+    const onAbort = requestStop;
     signal?.addEventListener("abort", onAbort, { once: true });
-    child.once("error", async (error) => {
+    if (signal?.aborted) onAbort(); // covers synchronous abort during process-start callback
+    const stopMonitoring = () => {
+      processExited = true;
       if (forceKillTimer) clearTimeout(forceKillTimer);
       if (resourceTimer) clearInterval(resourceTimer);
       signal?.removeEventListener("abort", onAbort);
-      await resourceSamplePromise.catch(() => undefined);
-      if (child.pid) context?.onProcessFinished?.(child.pid);
-      reject(error);
+    };
+    child.once("error", (error) => {
+      processError = error;
     });
-    child.once("exit", async (code) => {
-      if (forceKillTimer) clearTimeout(forceKillTimer);
-      if (resourceTimer) clearInterval(resourceTimer);
-      signal?.removeEventListener("abort", onAbort);
+    child.once("exit", stopMonitoring);
+    // exit can precede the final stderr/progress bytes. close is emitted only
+    // after the child's stdio has closed (also after a failed spawn).
+    child.once("close", async (code) => {
+      stopMonitoring();
       // Do not publish/discard a completed checkpoint while a final telemetry
       // callback can still save a stale PENDING snapshot behind it.
       await resourceSamplePromise.catch(() => undefined);
@@ -954,6 +973,8 @@ export function runFfmpegWithProgress(
         reject(resourceStopError);
       } else if (cancellationRequested || signal?.aborted) {
         resolve({ cancelled: true, outTimeMs });
+      } else if (processError) {
+        reject(processError);
       } else if (code === 0) {
         resolve({ cancelled: false, outTimeMs: expectedDurationMs });
       } else {
@@ -1147,6 +1168,13 @@ function buildInputArguments(
   ];
 }
 
+/** A restored mtime/size alone does not prove a source predates the checkpoint.
+ * ctime and birthtime are conservative evidence of writes/replacement/moves. */
+export function sourceVersionPrecedesCheckpoint(version: FileVersion, createdAt: string): boolean {
+  const checkpointTime = Date.parse(createdAt);
+  return Number.isFinite(checkpointTime) && version.ctimeMs <= checkpointTime && version.birthtimeMs <= checkpointTime;
+}
+
 function checkpointKey(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 24);
 }
@@ -1157,6 +1185,7 @@ function legacyInputCheckpointKey(input: ConcatInput, index: number): string {
     checkpointKey: _newCheckpointKey,
     sourceRenderIdentity: _newSourceIdentity,
     sourceStatMatchesManifest: _sourceEvidence,
+    observedSourceVersion: _sourceVersion,
     legacyCheckpointKey: _legacyKey,
     ...legacyStableInput
   } = input;
@@ -1411,15 +1440,16 @@ function waitWithAbort(milliseconds: number, signal?: AbortSignal): Promise<void
       reject(new DOMException("轉檔已取消。", "AbortError"));
       return;
     }
-    const timer = setTimeout(resolve, milliseconds);
-    signal?.addEventListener(
-      "abort",
-      () => {
-        clearTimeout(timer);
-        reject(new DOMException("轉檔已取消。", "AbortError"));
-      },
-      { once: true },
-    );
+    const onAbort = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      reject(new DOMException("轉檔已取消。", "AbortError"));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, milliseconds);
+    signal?.addEventListener("abort", onAbort, { once: true });
   });
 }
 
@@ -1533,7 +1563,6 @@ export class ConcatRenderService {
       }
     }
     const currentPictureSignature = pictureBaseRenderSignature(project, checkpoint.request);
-    const pictureProvenSame = checkpoint.pictureBaseSignature === currentPictureSignature;
     const validity = await Promise.all(
       checkpoint.segments.map(
         async (segment) => segment.status === "COMPLETED" && (await this.checkpoints.validateSegment(segment)),
@@ -1554,11 +1583,14 @@ export class ConcatRenderService {
               Boolean(observed?.isFile()) &&
               observed!.size === asset.sizeBytes &&
               observed!.mtime.toISOString() === asset.fileModifiedAt &&
+              (!asset.sourceFileVersion || sameFileVersion(asset.sourceFileVersion, fileVersion(observed!))) &&
+              sourceVersionPrecedesCheckpoint(fileVersion(observed!), checkpoint.createdAt) &&
               Date.parse(asset.fileModifiedAt) <= Date.parse(checkpoint.createdAt)
             );
           }),
         )
       ).every(Boolean);
+    const pictureProvenSame = sourceContinuity && checkpoint.pictureBaseSignature === currentPictureSignature;
     const maximumInputs = checkpoint.request.runtimePolicy?.maxVisualInputsPerStage ?? 10;
     const expectedLegacyIds = legacyLevelOneIdsForProject(project, checkpoint.request, maximumInputs);
     const completedLevelOne = checkpoint.segments
@@ -1987,6 +2019,11 @@ export class ConcatRenderService {
     await this.checkpoints.save(checkpoint);
     // Resume from the deepest fully materialized level. Earlier levels may have
     // been dependency-collected after their validated replacements were saved.
+    const sourceContinuity = originalInputs.every(
+      (input) =>
+        !input.observedSourceVersion ||
+        sourceVersionPrecedesCheckpoint(input.observedSourceVersion, checkpoint.createdAt),
+    );
     const expectedByLevel: number[] = [];
     const expectedIdsByLevel: string[][] = [];
     const expectedLegacyIdsByLevel: string[][] = [];
@@ -2038,8 +2075,9 @@ export class ConcatRenderService {
       // this timeline. Match the deterministic per-level render keys before
       // accepting a whole completed level from a legacy checkpoint.
       const expectedIds = expectedIdsByLevel[candidateLevel - 1];
-      const v3KeysMatch = candidates.every((segment, index) => segment.id === expectedIds[index]);
+      const v3KeysMatch = sourceContinuity && candidates.every((segment, index) => segment.id === expectedIds[index]);
       const legacySourceEvidenceValid =
+        sourceContinuity &&
         (checkpoint.checkpointProducer !== "v0.82" || Boolean(checkpoint.recoveryMigration)) &&
         originalInputs.every(
           (input) =>
@@ -2113,7 +2151,7 @@ export class ConcatRenderService {
         });
         let preserveStagePartial = false;
         let segment = checkpoint.segments.find((item) => item.id === segmentId);
-        if (segment?.status === "COMPLETED" && (await this.checkpoints.validateSegment(segment))) {
+        if (sourceContinuity && segment?.status === "COMPLETED" && (await this.checkpoints.validateSegment(segment))) {
           next[groupIndex] = {
             // A v0.80 recovery checkpoint may reference a verified segment in
             // the read-only v0.79 work root. Reuse that exact path; deriving a
@@ -2678,7 +2716,7 @@ export class ConcatRenderService {
             ? "至少需要一個固定時間段才能輸出。"
             : "正片沒有可供輸出的保留片段。",
       );
-    const project = this.store.getProject();
+    const projectContext = this.store.getProjectContext();
     const audioProcessing = sanitizeAudioProcessingOptions(request.audioProcessing);
     const videoCodec = request.videoCodec ?? "H264";
     if (
@@ -2691,6 +2729,20 @@ export class ConcatRenderService {
     )
       throw new Error("影片編碼格式無效。只支援 NVIDIA NVENC、Intel QSV 或 CPU H.265／H.264。");
     await this.hardwareService?.assertCodecAvailable(videoCodec);
+    if (path.extname(outputPath).toLowerCase() !== ".mp4") throw new Error("串連預覽必須輸出為 MP4。");
+    onProgress({ phase: "PREPARING", percent: 0, outTimeMs: 0, expectedDurationMs: 0 });
+    for (const assetId of new Set(request.orderedAssetIds)) {
+      assertSafeHexId(assetId, "Asset ID");
+      await this.sources.ensureMetadata(assetId, signal, projectContext);
+    }
+    if (!this.store.isCurrentProjectContext(projectContext))
+      throw new Error("轉檔預檢期間專案已切換，請重新選擇片段。");
+    // Metadata refresh may update the timeline; validate against one fresh
+    // snapshot and use that same snapshot for video, audio, subtitles and cache keys.
+    // User edits during later awaits affect the next render, not this one.
+    const project = this.store.getProject();
+    let shortsIntroSegments: IntroSuggestion[] = [];
+    let shortsMainSelections: RenderClipSelection[] = [];
     const introTargetDurationMs = project.introTargetDurationMs ?? DEFAULT_INTRO_TARGET_DURATION_MS;
     const outputIntroSegments = introSegmentsForOutput(project.introSegments, project.introSegmentMaxDurationMs);
     if (purpose === "CONCAT") {
@@ -2758,22 +2810,29 @@ export class ConcatRenderService {
       if (!request.shortsPortrait) throw new Error("Shorts 必須使用 9:16 直式輸出。");
       if (request.shortsMaxDurationSec !== 60 && request.shortsMaxDurationSec !== 180)
         throw new Error("Shorts 長度上限只支援 60 或 180 秒。");
+      if (request.shortsSource !== undefined && request.shortsSource !== "INTRO" && request.shortsSource !== "MAIN")
+        throw new Error("Shorts 片段來源無效。");
       const requested = request.clipSelections;
-      const allowed = request.shortsSource === "INTRO" ? project.introSegments : mainRenderSelections(project);
-      if (!requested?.length) throw new Error("Shorts 至少需要一段已選片段。");
       if (
-        requested.some(
-          (clip) =>
-            !allowed.some(
-              (candidate) =>
-                candidate.assetId === clip.assetId && candidate.inMs === clip.inMs && candidate.outMs === clip.outMs,
-            ),
-        )
+        !requested?.length ||
+        request.orderedAssetIds.length !== requested.length ||
+        request.orderedAssetIds.some((id, index) => id !== requested[index].assetId)
       )
-        throw new Error("Shorts 包含不在目前片頭／正片清單內的片段。");
+        throw new Error("Shorts 至少需要一段已選片段，且來源順序應一致。");
+      if (request.shortsSource === "MAIN") shortsMainSelections = resolveShortsMainSelections(project, requested);
+      else shortsIntroSegments = resolveShortsIntroSelections(project, requested);
       if (request.prependIntro) throw new Error("Shorts 不會靜默串接 16:9 Intro；請在 Shorts 頁明確選擇片段。");
+      // Timeline subtitles refer to the persisted order; refuse edited subsets
+      // rather than silently burning subtitles onto the wrong clip.
+      if (request.subtitleBurnIn?.enabled) {
+        const sameTimeline =
+          request.shortsSource === "MAIN"
+            ? JSON.stringify(shortsMainSelections) === JSON.stringify(mainRenderSelections(project))
+            : shortsIntroSegments.length === outputIntroSegments.length &&
+              shortsIntroSegments.every((segment, index) => segment.id === outputIntroSegments[index].id);
+        if (!sameTimeline) throw new Error("刪減或重新排序的 Shorts 尚未支援對應字幕；請關閉字幕嵌入後輸出。");
+      }
     }
-    if (path.extname(outputPath).toLowerCase() !== ".mp4") throw new Error("串連預覽必須輸出為 MP4。");
     const mainStartCard =
       purpose === "CONCAT" && request.prependIntro
         ? validateMainStartCardOptions(request.mainStartCard ?? DEFAULT_MAIN_START_CARD_OPTIONS)
@@ -2795,27 +2854,32 @@ export class ConcatRenderService {
         }
       : undefined;
 
-    onProgress({ phase: "PREPARING", percent: 0, outTimeMs: 0, expectedDurationMs: 0 });
+    const snapshotAssets = new Map(project.sources.map((asset) => [asset.id, asset]));
     const assetsById = new Map<string, SourceAsset>();
     for (const assetId of new Set(request.orderedAssetIds)) {
-      assertSafeHexId(assetId, "Asset ID");
-      const asset = this.store.getAsset(assetId);
+      const asset = snapshotAssets.get(assetId);
       if (!asset) throw new Error("串連清單包含不存在或不適用的來源。");
-      assetsById.set(assetId, await this.sources.ensureMetadata(assetId, signal));
+      assetsById.set(assetId, asset);
     }
     const assets = request.orderedAssetIds.map((assetId) => assetsById.get(assetId)!);
     const sourceStatMatchesManifest = new Map<string, boolean>();
+    const observedSourceVersions = new Map<string, FileVersion>();
     await Promise.all(
       [...assetsById.values()].map(async (asset) => {
         const observed = await stat(asset.sourcePath);
+        const observedVersion = fileVersion(observed);
+        observedSourceVersions.set(asset.id, observedVersion);
         sourceStatMatchesManifest.set(
           asset.id,
           observed.isFile() &&
             observed.size === asset.sizeBytes &&
-            observed.mtime.toISOString() === asset.fileModifiedAt,
+            observed.mtime.toISOString() === asset.fileModifiedAt &&
+            (!asset.sourceFileVersion || sameFileVersion(asset.sourceFileVersion, observedVersion)),
         );
       }),
     );
+    if ([...sourceStatMatchesManifest.values()].some((matches) => !matches))
+      throw new Error("轉檔預檢期間來源檔案已變更，請重新整理素材後再試。");
     if (
       assets.some(
         (asset) => asset.metadataState !== "READY" || (asset.kind === "VIDEO" && !asset.mediaInfo?.durationMs),
@@ -2846,7 +2910,8 @@ export class ConcatRenderService {
     const inputs: ConcatInput[] = assets.map((asset, index) => {
       const isIntroClip =
         purpose === "INTRO" ||
-        (purpose === "CONCAT" && Boolean(request.prependIntro) && index < project.introSegments.length);
+        (purpose === "SHORTS" && request.shortsSource !== "MAIN") ||
+        (purpose === "CONCAT" && Boolean(request.prependIntro) && index < outputIntroSegments.length);
       const selectedColorPreset = colorPreset(project.colorSettings.introPresetId);
       const applyColor =
         isIntroClip || ((purpose === "CONCAT" || purpose === "CLIP") && project.colorSettings.applyToMain);
@@ -2856,8 +2921,13 @@ export class ConcatRenderService {
             ? MAX_IMAGE_DURATION_MS
             : imageDurationMs(asset)
           : asset.mediaInfo!.durationMs!;
-      const introRange = request.clipSelections?.[index];
-      const requestedRange = request.clipSelections?.[index] ?? asset.previewRange;
+      const introRange =
+        purpose === "SHORTS"
+          ? request.shortsSource === "MAIN"
+            ? shortsMainSelections[index]
+            : shortsIntroSegments[index]
+          : request.clipSelections?.[index];
+      const requestedRange = introRange ?? asset.previewRange;
       if (introRange?.assetId !== asset.id) {
         throw new Error("片段範圍與來源影片不一致。");
       }
@@ -2889,6 +2959,7 @@ export class ConcatRenderService {
           audioChannelLayout: asset.mediaInfo?.audioChannelLayout,
         },
         sourceStatMatchesManifest: sourceStatMatchesManifest.get(asset.id) === true,
+        observedSourceVersion: observedSourceVersions.get(asset.id),
         assetId: asset.id,
         startMs,
         durationMs: outMs - startMs,
@@ -2899,7 +2970,10 @@ export class ConcatRenderService {
         // All photo SFX is now represented by the canonical post-audio plan.
         photoSoundEnabled: false,
         ...(isIntroClip
-          ? { insertionAudioInstanceId: outputIntroSegments[index]?.id, insertionAudioScope: "INTRO" as const }
+          ? {
+              insertionAudioInstanceId: (purpose === "SHORTS" ? shortsIntroSegments : outputIntroSegments)[index]?.id,
+              insertionAudioScope: "INTRO" as const,
+            }
           : introRange?.mediaInsertionId
             ? { insertionAudioInstanceId: introRange.mediaInsertionId, insertionAudioScope: "MAIN" as const }
             : {}),
@@ -2936,13 +3010,14 @@ export class ConcatRenderService {
         },
       });
     }
-    const currentProject = this.store.getProject();
+    const currentProject = project;
     const insertionAudioPlan = buildInsertionAudioPlan(currentProject, {
       purpose,
       transitionSeconds: request.transitionSeconds,
       prependIntro: request.prependIntro,
       mainStartCard,
       shortsSource: request.shortsSource,
+      clipSelections: request.clipSelections,
       includeBgm: request.includeBgm,
     });
     const timedSfxInputs = insertionAudioPlan.sfxEvents;
@@ -2961,6 +3036,7 @@ export class ConcatRenderService {
         assetId: _pathDerivedAssetId,
         legacyCheckpointKey: _legacyCheckpointKey,
         sourceStatMatchesManifest: _sourceStatEvidence,
+        observedSourceVersion: _sourceVersion,
         ...stableInput
       } = input;
       input.checkpointKey = checkpointKey({
@@ -3185,7 +3261,13 @@ export class ConcatRenderService {
           request.renderTemporaryFolder,
         );
       } else {
-        checkpoint = existing;
+        // An implicit resume of a matching job must also go through the
+        // copy-on-write migration path. Never write changes into legacy state.
+        checkpoint =
+          existing.checkpointProducer === "v0.82"
+            ? existing
+            : await this.checkpoints.importResumeRecoveryCopy(currentProject.id, existing.checkpointId);
+        if (!checkpoint) throw new Error("無法建立舊版續轉副本，原始 checkpoint 保持不變。");
         if (existing.pictureBaseSignature) {
           pictureBaseSignature = existing.pictureBaseSignature;
           finalAudioSignature = finalInsertionAudioSignature(
@@ -3454,7 +3536,11 @@ export class ConcatRenderService {
         throw new Error("字幕翻譯與嵌入服務尚未初始化，已阻擋輸出。");
       const subtitleOptions = validateSubtitleBurnInOptions(request.subtitleBurnIn);
       const subtitleOutputScope =
-        purpose === "INTRO" ? "INTRO" : purpose === "CONCAT" && request.prependIntro ? "MAIN_WITH_INTRO" : "MAIN";
+        purpose === "INTRO" || (purpose === "SHORTS" && request.shortsSource !== "MAIN")
+          ? "INTRO"
+          : purpose === "CONCAT" && request.prependIntro
+            ? "MAIN_WITH_INTRO"
+            : "MAIN";
       const confirmedCues = project.subtitleCues.filter(
         (cue) =>
           (cue.reviewStatus ?? "CONFIRMED") === "CONFIRMED" &&
@@ -3476,7 +3562,7 @@ export class ConcatRenderService {
         signal,
       );
       const introClipCount =
-        purpose === "INTRO"
+        subtitleOutputScope === "INTRO"
           ? (request.clipSelections?.length ?? 0)
           : request.prependIntro
             ? outputIntroSegments.length
@@ -3503,7 +3589,6 @@ export class ConcatRenderService {
     }
     let lowMemoryStageCount = 1;
     let resumedSegmentCount = 0;
-    let renderSucceeded = false;
     let preserveBasePartial = false;
     let preserveAudioPartial = false;
     const activeFfmpegPids = new Set<number>();
@@ -3764,7 +3849,7 @@ export class ConcatRenderService {
       if (cancelled)
         completedDurationMs = (await new MediaProbe().probe(baseMasterPath!)).durationMs ?? completedDurationMs;
       let audioRemuxedWithoutVideoEncode = true;
-      let finalAudioInfo: BasicMediaInfo;
+      let expectedFinalAudioChannels: number | undefined;
       diskMonitor.releaseTempJob("base-master");
       const estimatedAudioStageBytes =
         recoveryDiskEstimate?.finalVideoBytes ??
@@ -3866,11 +3951,7 @@ export class ConcatRenderService {
             },
           },
         );
-        finalAudioInfo = await new MediaProbe().probe(audioPartialPath);
-        if (finalAudioInfo.audioChannels !== preserveNativeAsset.mediaInfo?.audioChannels)
-          throw new Error("保持原始多聲道驗證失敗：輸出聲道數與來源不一致。");
-        if (Math.abs((finalAudioInfo.durationMs ?? 0) - completedDurationMs) > 750)
-          throw new Error("保持原始多聲道後 A/V 時長差異超過安全範圍，未覆蓋成品。");
+        expectedFinalAudioChannels = preserveNativeAsset.mediaInfo?.audioChannels;
       } else {
         const baseInfo = await new MediaProbe().probe(baseMasterPath!);
         const post = buildInsertionAudioPostArguments({
@@ -3937,12 +4018,17 @@ export class ConcatRenderService {
             },
           },
         );
-        finalAudioInfo = await new MediaProbe().probe(audioPartialPath);
-        if (finalAudioInfo.audioChannels !== post.channels)
-          throw new Error(
-            `音訊輸出驗證失敗：預期 ${post.channels} 聲道，實際 ${finalAudioInfo.audioChannels ?? "未知"} 聲道。`,
-          );
+        expectedFinalAudioChannels = post.channels;
       }
+      // Capture the version BEFORE probing; the identity handed to publication
+      // must be the file whose media metadata we actually validated.
+      const finishedPartial = await stat(audioPartialPath);
+      if (!finishedPartial.isFile() || finishedPartial.size <= 0) throw new Error("成品暫存檔案驗證失敗。");
+      const finalAudioInfo = await new MediaProbe().probe(audioPartialPath);
+      if (finalAudioInfo.audioChannels !== expectedFinalAudioChannels)
+        throw new Error(
+          `音訊輸出驗證失敗：預期 ${expectedFinalAudioChannels} 聲道，實際 ${finalAudioInfo.audioChannels ?? "未知"} 聲道。`,
+        );
       if (Math.abs((finalAudioInfo.durationMs ?? 0) - completedDurationMs) > 750)
         throw new Error("音訊後處理 A/V 時長差異超過安全範圍，已停止且不會覆蓋成品。");
       emitProgress({
@@ -3951,24 +4037,49 @@ export class ConcatRenderService {
         outTimeMs: completedDurationMs,
         expectedDurationMs: basePlan.expectedDurationMs,
       });
-      // Re-check file identity at commit time, after FFmpeg, so a source linked or
-      // created during rendering is never replaced even by a confirmed overwrite.
-      await assertOutputPathNotProtected(outputPath, protectedProjectPaths(this.store.getProject()));
+      let outputFileVersion: ConcatRenderResult["outputFileVersion"];
       try {
-        await finalizePartialOutput(audioPartialPath, outputPath, { allowOverwrite });
+        // A source replaced/written after preflight cannot be attributed to
+        // the snapshot used for rendering, even if its size and mtime match.
+        const stableSources = await Promise.all(
+          [...assetsById.values()].map(async (asset) => {
+            const observed = await stat(asset.sourcePath).catch(() => undefined);
+            const expected = observedSourceVersions.get(asset.id);
+            return Boolean(observed?.isFile() && expected && sameFileVersion(expected, fileVersion(observed)));
+          }),
+        );
+        if (!stableSources.every(Boolean)) throw new Error("轉檔期間來源素材已變更，請重新整理素材後再試。");
+        // Re-check file identity at commit time, after FFmpeg, so a source linked
+        // or created during rendering is not replaced by a confirmed overwrite.
+        // Refusing this check must preserve the validated partial as well.
+        await assertOutputPathNotProtected(outputPath, [
+          ...protectedProjectPaths(project),
+          ...protectedProjectPaths(this.store.getProject()),
+        ]);
+        outputFileVersion =
+          (await finalizePartialOutput(audioPartialPath, outputPath, {
+            allowOverwrite,
+            captureVersion: fileVersion(finishedPartial),
+          })) ?? null;
       } catch (error) {
         // A refused commit keeps the finished partial so the user can recover it.
         preserveAudioPartial = true;
         throw error;
       }
+      // The finalizer owns removal after publication. A source path could
+      // already have been repopulated by another process; never unlink it again.
+      preserveAudioPartial = true;
       diskMonitor.releaseTempJob("audio-temp");
       const outputStat = await stat(outputPath);
       if (!outputStat.isFile() || outputStat.size <= 0) throw new Error("輸出檔案驗證失敗。");
+      if (outputFileVersion && !sameFileVersion(outputStat, outputFileVersion)) outputFileVersion = null;
       const terminalTiming = await elapsedTracker.finish(cancelled ? "CANCELLED" : "COMPLETED");
       const result: ConcatRenderResult = {
         jobId: randomUUID(),
         outputPath,
-        sizeBytes: outputStat.size,
+        // Never attribute a concurrently replaced output's bytes to this render.
+        sizeBytes: finishedPartial.size,
+        outputFileVersion,
         expectedDurationMs: completedDurationMs,
         transitionSeconds: request.transitionSeconds,
         resolution: request.resolution,
@@ -4012,8 +4123,13 @@ export class ConcatRenderService {
         pictureBaseSignature,
         finalAudioSignature,
       };
-      renderSucceeded = true;
-      if (checkpoint) await this.checkpoints.complete(currentProject.id, checkpoint.checkpointId);
+      // The final output is already committed and validated. An inaccessible
+      // state/TEMP volume must not turn it into a failed render or rewrite an
+      // already completed checkpoint as FAILED.
+      if (checkpoint)
+        await this.checkpoints.complete(currentProject.id, checkpoint.checkpointId).catch((error: unknown) => {
+          console.warn("影片已完成，但無法清理續轉資料。", error);
+        });
       emitProgress({
         phase: "FINALIZING",
         percent: 100,
@@ -4133,22 +4249,20 @@ export class ConcatRenderService {
         checkpoint?.segments.filter((segment) => segment.status === "COMPLETED").length ?? 0,
       );
     } finally {
-      if (!preserveBasePartial) await rm(partialPath, { force: true });
-      await rm(filterScriptPath, { force: true });
-      if (!preserveAudioPartial) await rm(audioPartialPath, { force: true });
-      await rm(audioFilterScriptPath, { force: true });
-      if (checkpoint && renderSucceeded) await rm(checkpoint.workRoot, { recursive: true, force: true });
-      if (mainStartTextPaths)
-        await Promise.all([
-          rm(mainStartTextPaths.line1, { force: true }),
-          rm(mainStartTextPaths.line2, { force: true }),
-        ]);
+      const cleanup = async (filePath: string) => {
+        if (filePath)
+          await rm(filePath, { force: true }).catch((error: unknown) => {
+            console.warn("無法清理本次轉檔暫存檔案。", error);
+          });
+      };
+      if (!preserveBasePartial) await cleanup(partialPath);
+      await cleanup(filterScriptPath);
+      if (!preserveAudioPartial) await cleanup(audioPartialPath);
+      await cleanup(audioFilterScriptPath);
+      if (mainStartTextPaths) await Promise.all([cleanup(mainStartTextPaths.line1), cleanup(mainStartTextPaths.line2)]);
       if (watermarkTextPaths)
-        await Promise.all([
-          rm(watermarkTextPaths.chinese, { force: true }),
-          rm(watermarkTextPaths.english, { force: true }),
-        ]);
-      await subtitleCleanup?.();
+        await Promise.all([cleanup(watermarkTextPaths.chinese), cleanup(watermarkTextPaths.english)]);
+      await subtitleCleanup?.().catch((error: unknown) => console.warn("無法清理本次字幕暫存檔案。", error));
     }
   }
 }

@@ -14,7 +14,10 @@ import type {
   ResumeArtifactRecoveryResult,
 } from "../../shared/domain";
 import { MediaProbe } from "./media-probe";
+import { finalizePartialOutput } from "./atomic-output";
 import { hardSafetyLimitBytes, sameVolume } from "./render-disk-space";
+import { outputDimensions } from "../../shared/render-profile";
+import { fileVersion, sameFileVersion, type FileVersion } from "./file-version";
 
 export interface RenderCheckpointSegment {
   id: string;
@@ -189,14 +192,6 @@ function rationalNumber(value?: string): number | undefined {
   const denominator = Number(parts[1] ?? "1");
   if (!Number.isFinite(numerator) || !Number.isFinite(denominator) || denominator === 0) return undefined;
   return numerator / denominator;
-}
-
-function expectedDimensions(resolution: PreviewResolution): [number, number] {
-  if (resolution === "4K") return [3840, 2160];
-  if (resolution === "1080P") return [1920, 1080];
-  if (resolution === "720P") return [1280, 720];
-  if (resolution === "480P") return [854, 480];
-  return [640, 360];
 }
 
 function migrateRecord(value: RenderCheckpointRecord | LegacyRenderCheckpointRecord): RenderCheckpointRecord {
@@ -432,10 +427,7 @@ export class RenderCheckpointStore {
           // persist one last stale PENDING snapshot. The completion marker is
           // authoritative for both that v0.80 record and its immutable legacy
           // recovery source.
-          if (
-            marker.completedCheckpointId === record.checkpointId ||
-            (candidate === this.legacyRecordPath(projectId) && marker.sourceCheckpointId === record.checkpointId)
-          )
+          if (marker.completedCheckpointId === record.checkpointId || marker.sourceCheckpointId === record.checkpointId)
             return undefined;
         } catch {
           // No completion marker means the checkpoint may still be offered.
@@ -621,16 +613,15 @@ export class RenderCheckpointStore {
       .catch(() => undefined)
       .then(async () => {
         await mkdir(this.root, { recursive: true });
-        const target = this.recordPathFor(record);
+        const target = this.recordPathFor(snapshot);
         const temporary = `${target}.${randomUUID()}.partial`;
-        await writeFile(temporary, `${JSON.stringify(snapshot, null, 2)}\n`, { encoding: "utf8", flag: "wx" });
         try {
-          // copyFile replaces an existing target on Windows, unlike rename(), which
-          // can fail after the first checkpoint update. The complete JSON is first
-          // written to a unique file so a partial write never becomes the record.
-          await copyFile(temporary, target);
+          await writeFile(temporary, `${JSON.stringify(snapshot, null, 2)}\n`, { encoding: "utf8", flag: "wx" });
+          // Same-directory atomic replacement keeps the last valid checkpoint if
+          // the write or publish fails. Retry transient Windows file locks.
+          await finalizePartialOutput(temporary, target);
         } finally {
-          await rm(temporary, { force: true });
+          await rm(temporary, { force: true }).catch(() => undefined);
         }
       });
     this.writeQueues.set(key, pending);
@@ -819,9 +810,15 @@ export class RenderCheckpointStore {
       const item = await stat(segment.outputPath);
       if (!item.isFile() || item.size <= 0 || (segment.sizeBytes && item.size !== segment.sizeBytes)) return false;
       const cacheKey = JSON.stringify({
-        path: path.resolve(segment.outputPath).toLowerCase(),
+        path:
+          process.platform === "win32"
+            ? path.resolve(segment.outputPath).toLowerCase()
+            : path.resolve(segment.outputPath),
         size: item.size,
         mtimeMs: item.mtimeMs,
+        ctimeMs: item.ctimeMs,
+        dev: item.dev,
+        ino: item.ino,
         durationMs: segment.durationMs,
         codec: segment.codec,
         resolution: segment.resolution,
@@ -846,7 +843,7 @@ export class RenderCheckpointStore {
         if (expectedCodec && info.videoCodec.toLowerCase() !== expectedCodec) return false;
       }
       if (segment.resolution) {
-        const [expectedWidth, expectedHeight] = expectedDimensions(segment.resolution);
+        const { width: expectedWidth, height: expectedHeight } = outputDimensions(segment.resolution);
         const dimensionsMatch =
           (info.width === expectedWidth && info.height === expectedHeight) ||
           (info.width === expectedHeight && info.height === expectedWidth);
@@ -1167,16 +1164,21 @@ export class RenderCheckpointStore {
       destination: string;
       partial: string;
       bytes: number;
+      sourceVersion: FileVersion;
+      destinationVersion: FileVersion;
     }> = [];
     const transientPaths: string[] = [];
     let checkpointSaved = false;
     try {
       for (const segment of candidates) {
         const source = path.resolve(segment.outputPath);
-        if (segment.status !== "COMPLETED" || !(await this.validateSegment(segment)))
+        const sourceStat = await stat(source).catch(() => undefined);
+        if (!sourceStat?.isFile() || segment.status !== "COMPLETED" || !(await this.validateSegment(segment)))
           throw new Error(`Artifact 尚未完成或驗證失敗：${segment.id}`);
         if (!segment.sha256) throw new Error(`Artifact 缺少內容指紋，不能安全搬移：${segment.id}`);
-        const sourceStat = await stat(source);
+        const sourceVersion = fileVersion(sourceStat);
+        if (!sameFileVersion(sourceVersion, fileVersion(await stat(source))))
+          throw new Error(`Artifact 來源在驗證時已變更：${segment.id}`);
         const destinationWorkRoot = path.join(destinationRoot, path.basename(record.workRoot));
         const parsedName = path.parse(source);
         const safeArtifactName =
@@ -1208,12 +1210,42 @@ export class RenderCheckpointStore {
           throw new Error(`Artifact 目的地 SHA-256 不一致：${segment.id}`);
         // A same-directory hard link publishes the already verified bytes and
         // fails with EEXIST instead of replacing a concurrently created file.
+        const partialVersion = fileVersion(partialStat);
+        if (!sameFileVersion(partialVersion, fileVersion(await stat(partial))))
+          throw new Error(`Artifact 搬移目的地驗證期間已變更：${segment.id}`);
         await link(partial, destination);
         await rm(partial, { force: true });
         transientPaths.splice(transientPaths.indexOf(partial), 1);
-        prepared.push({ segment, source, destination, partial, bytes: sourceStat.size });
+        const destinationVersion = fileVersion(await stat(destination));
+        // Linking/unlinking can update ctime, but the verified inode and data
+        // metadata must be the same before its path is committed.
+        if (
+          destinationVersion.ino !== partialVersion.ino ||
+          destinationVersion.dev !== partialVersion.dev ||
+          destinationVersion.size !== partialVersion.size ||
+          destinationVersion.mtimeMs !== partialVersion.mtimeMs ||
+          destinationVersion.birthtimeMs !== partialVersion.birthtimeMs
+        )
+          throw new Error(`Artifact 搬移目的地已變更：${segment.id}`);
+        prepared.push({
+          segment,
+          source,
+          destination,
+          partial,
+          bytes: sourceStat.size,
+          sourceVersion,
+          destinationVersion,
+        });
       }
 
+      // Earlier prepared destinations can be replaced while a later large
+      // artifact is being copied. Recheck every destination before committing
+      // any path; cleanup below only removes the identities we published.
+      for (const item of prepared) {
+        const current = await stat(item.destination).catch(() => undefined);
+        if (!current || !sameFileVersion(item.destinationVersion, fileVersion(current)))
+          throw new Error(`Artifact 搬移目的地已變更：${item.segment.id}`);
+      }
       for (const item of prepared) {
         item.segment.outputPath = item.destination;
         item.segment.volume = path.parse(item.destination).root.toUpperCase();
@@ -1245,6 +1277,16 @@ export class RenderCheckpointStore {
       const sourcePreservedArtifactIds: string[] = [];
       for (const item of prepared) {
         try {
+          // A long copy and registry write leave ample time for external
+          // replacement. Never delete a different old path, or the only
+          // verified copy if the destination was changed in the meantime.
+          if (
+            !sameFileVersion(item.sourceVersion, fileVersion(await stat(item.source))) ||
+            !sameFileVersion(item.destinationVersion, fileVersion(await stat(item.destination)))
+          ) {
+            sourcePreservedArtifactIds.push(item.segment.id);
+            continue;
+          }
           await rm(item.source);
           deletedSourceBytes += item.bytes;
         } catch {
@@ -1262,7 +1304,11 @@ export class RenderCheckpointStore {
       // removal here is destination-only and cannot damage Resume.
       for (const transient of transientPaths) await rm(transient, { force: true }).catch(() => undefined);
       if (!checkpointSaved)
-        for (const item of prepared) await rm(item.destination, { force: true }).catch(() => undefined);
+        for (const item of prepared) {
+          const current = await stat(item.destination).catch(() => undefined);
+          if (current && sameFileVersion(item.destinationVersion, fileVersion(current)))
+            await rm(item.destination, { force: true }).catch(() => undefined);
+        }
       throw error;
     }
   }
@@ -1384,6 +1430,11 @@ export class RenderCheckpointStore {
         "偵測到 v0.79–v0.81 復原資料；v0.82 建立 copy-on-write migration copy 之前，不能捨棄或清理原始 checkpoint。",
       );
     }
+    await this.discardRecord(record);
+  }
+
+  /** Clean using the already validated record; a completed job is hidden by load(). */
+  private async discardRecord(record: RenderCheckpointRecord): Promise<void> {
     const ownedRoots = this.validatedOwnedWorkRoots(record);
     await Promise.all(ownedRoots.map((root) => rm(root, { recursive: true, force: true })));
     // A tampered record must not make us delete files outside the checkpoint root.
@@ -1414,8 +1465,15 @@ export class RenderCheckpointStore {
       )}\n`,
       { encoding: "utf8", flag: "wx" },
     );
-    await copyFile(temporary, markerPath);
-    await rm(temporary, { force: true });
-    await this.discard(projectId, checkpointId);
+    try {
+      await finalizePartialOutput(temporary, markerPath);
+    } finally {
+      await rm(temporary, { force: true }).catch(() => undefined);
+    }
+    // The marker must be committed first to prevent a stale save from
+    // resurrecting this job. Do not call discard(), which uses load() and
+    // would now see no checkpoint; clean all app-owned TEMP volumes directly.
+    // Older recovery records are immutable and deliberately left on disk.
+    if (record.checkpointProducer === "v0.82") await this.discardRecord(record);
   }
 }

@@ -231,4 +231,95 @@ describe("subtitle timeline synchronization", () => {
     const [cue] = syncSubtitlesToTimeline(previous, next, ["INTRO"]).cues;
     expect(cue).toMatchObject({ id: "intro-cue", startMs: 3_100, endMs: 4_100, sourceAssetId: "b", sourceInMs: 400 });
   });
+  it("does not confirm an Intro cue whose original source timestamp was trimmed away", () => {
+    const segment = { id: "intro-a", assetId: "a", fileName: "a.jpg", inMs: 0, outMs: 5_000, score: 80, reasons: [] };
+    const previous = project(
+      [],
+      [
+        {
+          id: "cue",
+          startMs: 500,
+          endMs: 1_500,
+          text: "原來的畫面",
+          timelineScope: "INTRO",
+          reviewStatus: "CONFIRMED",
+          sourceAssetId: "a",
+          sourceInMs: 500,
+        },
+      ],
+      [segment],
+    );
+    const next = { ...structuredClone(previous), introSegments: [{ ...segment, inMs: 2_000 }] };
+    const result = syncSubtitlesToTimeline(previous, next, ["INTRO"]);
+    expect(result.fullyMapped.INTRO).toBe(false);
+    expect(result.cues[0]).toMatchObject({ reviewStatus: "DRAFT", startMs: 500, sourceInMs: 500 });
+  });
+
+  it("never remaps a stale explicit source anchor onto unrelated footage", () => {
+    const previous = project(
+      ["a", "b"],
+      [
+        {
+          id: "cue",
+          startMs: 500,
+          endMs: 1_000,
+          text: "removed footage",
+          timelineScope: "MAIN",
+          reviewStatus: "CONFIRMED",
+          sourceAssetId: "missing",
+          sourceInMs: 500,
+        },
+      ],
+    );
+    const next = { ...structuredClone(previous), timelineOrder: ["b", "a"] };
+    const result = syncSubtitlesToTimeline(previous, next, ["MAIN"]);
+    expect(result.fullyMapped.MAIN).toBe(false);
+    expect(result.cues[0]).toMatchObject({ reviewStatus: "DRAFT", sourceAssetId: "missing", startMs: 500 });
+  });
+
+  it("normalizes confirmed overlaps even if a draft separates two confirmed cues", () => {
+    const previous = project(
+      ["a", "b"],
+      [
+        {
+          id: "first",
+          startMs: 4_300,
+          endMs: 4_900,
+          text: "a",
+          sourceAssetId: "a",
+          sourceInMs: 4_300,
+          reviewStatus: "CONFIRMED",
+        },
+        {
+          id: "draft",
+          startMs: 4_500,
+          endMs: 4_600,
+          text: "draft",
+          sourceAssetId: "a",
+          sourceInMs: 4_500,
+          reviewStatus: "DRAFT",
+        },
+        {
+          id: "last",
+          startMs: 5_000,
+          endMs: 5_500,
+          text: "b",
+          sourceAssetId: "b",
+          sourceInMs: 300,
+          reviewStatus: "CONFIRMED",
+        },
+      ],
+    );
+    const next = { ...structuredClone(previous), timelineTransitionSeconds: 0.7 as const };
+    const result = syncSubtitlesToTimeline(previous, next, ["MAIN"], 0.3, 0.7);
+    const first = result.cues.find((cue) => cue.id === "first")!;
+    const last = result.cues.find((cue) => cue.id === "last")!;
+    expect(first.endMs).toBe(last.startMs);
+    expect(first.sourceOutMs).toBe(first.sourceInMs! + first.endMs - first.startMs);
+  });
+  it("deduplicates repeated requested scopes rather than writing duplicate cue IDs", () => {
+    const old = project(["a"], [{ id: "once", startMs: 100, endMs: 200, text: "字幕" }]);
+    const result = syncSubtitlesToTimeline(old, old, ["MAIN", "MAIN"]);
+    expect(result.cues.map((cue) => cue.id)).toEqual(["once"]);
+  });
 });

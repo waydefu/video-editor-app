@@ -10,9 +10,13 @@ describe("Electron IPC contract surface", () => {
       readFile(path.join(root, "src/main/main.ts"), "utf8"),
       readFile(path.join(root, "src/main/preload.ts"), "utf8"),
     ]);
-    const mainHandlers = new Set(
-      [...(ipc + boot).matchAll(/ipcMain\.(?:handle|on)\(\s*["']([^"']+)["']/g)].map((match) => match[1]),
-    );
+    // handleProject delegates to electronIpcMain.handle with project-generation admission.
+    // Count that exact registration wrapper, not arbitrary ipcMain methods.
+    const registeredChannels = [
+      ...(ipc + boot).matchAll(/ipcMain\.(?:handleProject|handle|on)\(\s*["']([^"']+)["']/g),
+    ].map((match) => match[1]);
+    const mainHandlers = new Set(registeredChannels);
+    expect(registeredChannels).toHaveLength(mainHandlers.size);
     const exposedChannels = new Set(
       [...preload.matchAll(/ipcRenderer\.(?:invoke|send)\(\s*["']([^"']+)["']/g)].map((match) => match[1]),
     );

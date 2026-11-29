@@ -819,6 +819,89 @@ describe("App source workflow", () => {
     expect(screen.getByRole("button", { name: /選擇多個檔案/ })).toBeEnabled();
   });
 
+  it("ignores an old project-file result after A→B→A while the native operation is pending", async () => {
+    const api = mockApi();
+    let finish!: (result: Awaited<ReturnType<AppApi["saveProjectAs"]>>) => void;
+    vi.mocked(api.saveProjectAs).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    let changed: ((change: ProjectChangedEvent) => void) | undefined;
+    api.onProjectChanged = vi.fn((callback) => {
+      changed = callback;
+    });
+    api.clearProjectChangedListeners = vi.fn();
+    Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "檔案 ▾" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "另存專案…" }));
+    await waitFor(() => expect(finish).toBeDefined());
+    const reopened = { ...structuredClone(project), name: "重新開啟的 A 專案" };
+    act(() => {
+      changed?.({
+        projectId: "project-b",
+        generation: 2,
+        revision: 1,
+        updatedAt: project.updatedAt,
+        changedSections: [],
+        project: { ...project, id: "project-b", name: "B" },
+      });
+      changed?.({
+        projectId: reopened.id,
+        generation: 3,
+        revision: 1,
+        updatedAt: reopened.updatedAt,
+        changedSections: [],
+        project: reopened,
+        filePath: "C:\\Project\\reopened.swproj",
+      });
+    });
+    await act(async () => finish({ project, filePath: "C:\\Project\\old.swproj" }));
+    expect(screen.getByText(/專案：重新開啟的 A 專案/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "檔案 ▾" }));
+    expect(screen.getByText("C:\\Project\\reopened.swproj")).toBeInTheDocument();
+    expect(screen.queryByText("C:\\Project\\old.swproj")).not.toBeInTheDocument();
+  });
+
+  it("accepts the exact project replacement event before the save-as invoke resolves", async () => {
+    const api = mockApi();
+    let finish!: (result: Awaited<ReturnType<AppApi["saveProjectAs"]>>) => void;
+    vi.mocked(api.saveProjectAs).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    let changed: ((change: ProjectChangedEvent) => void) | undefined;
+    api.onProjectChanged = vi.fn((callback) => {
+      changed = callback;
+    });
+    api.clearProjectChangedListeners = vi.fn();
+    Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "檔案 ▾" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "另存專案…" }));
+    await waitFor(() => expect(finish).toBeDefined());
+    const saved = { ...project, id: "saved-project", name: "另存後專案" };
+    const filePath = "C:\\Project\\saved.swproj";
+    act(() =>
+      changed?.({
+        projectId: saved.id,
+        generation: 2,
+        revision: 1,
+        updatedAt: saved.updatedAt,
+        changedSections: ["SETTINGS"],
+        project: saved,
+        filePath,
+      }),
+    );
+    await act(async () => finish({ project: saved, filePath }));
+    expect(await screen.findByText(/專案「另存後專案」已安全儲存/)).toBeInTheDocument();
+    expect(screen.getByText(/專案：另存後專案/)).toBeInTheDocument();
+  });
+
   it("closes project-scoped AI Publish dialogs when another project becomes active", async () => {
     const api = mockApi();
     let onProjectChanged: ((change: ProjectChangedEvent) => void) | undefined;
@@ -3244,13 +3327,52 @@ describe("App source workflow", () => {
     await waitFor(() => expect(api.ensureClipPreview).toHaveBeenCalledWith(video.id, 0, 12_000));
     fireEvent.click(within(dialog).getByRole("button", { name: "確認並保存第 1 筆字幕" }));
     await waitFor(() =>
-      expect(api.setSubtitleCues).toHaveBeenCalledWith([
-        expect.objectContaining({ id: "ai-draft", reviewStatus: "CONFIRMED" }),
-      ]),
+      expect(api.setSubtitleCues).toHaveBeenCalledWith(
+        [expect.objectContaining({ id: "ai-draft", reviewStatus: "CONFIRMED" })],
+        expect.any(String),
+      ),
     );
     expect(within(dialog).getByRole("button", { name: /匯出 1 筆已確認 SRT/ })).toBeEnabled();
     fireEvent.click(within(dialog).getByRole("button", { name: /匯出 1 筆已確認 SRT/ }));
     await waitFor(() => expect(api.exportSubtitles).toHaveBeenCalledWith("srt-token", ["MAIN"]));
+  });
+
+  it("separates Intro and Main SRT export time axes and permits deselecting either scope", async () => {
+    const cueProject = {
+      ...structuredClone(project),
+      introSegments: [
+        { id: "intro-1", assetId: video.id, fileName: video.fileName, inMs: 0, outMs: 3000, score: 95, reasons: [] },
+      ],
+      subtitleCues: [
+        {
+          id: "intro-cue",
+          startMs: 0,
+          endMs: 1000,
+          text: "片頭字幕",
+          timelineScope: "INTRO" as const,
+          reviewStatus: "CONFIRMED" as const,
+        },
+        {
+          id: "main-cue",
+          startMs: 0,
+          endMs: 1000,
+          text: "正片字幕",
+          timelineScope: "MAIN" as const,
+          reviewStatus: "CONFIRMED" as const,
+        },
+      ],
+    };
+    const api = mockApi(cueProject);
+    Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: /CC 字幕/ }));
+    const dialog = await screen.findByRole("dialog", { name: "AI 字幕審核與 SRT" });
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "片頭字幕" }));
+    expect(within(dialog).getByRole("button", { name: "匯出 2 筆已確認 SRT" })).toBeDisabled();
+    expect(within(dialog).getByText(/SRT 只有單一時間軸；請只選片頭或正片/)).toBeInTheDocument();
+    expect(api.chooseSubtitleOutput).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "正片字幕" }));
+    expect(within(dialog).getByRole("button", { name: "匯出 1 筆已確認 SRT" })).toBeEnabled();
   });
 
   it("forces the visible subtitle scope back to per-cue picture and time review", async () => {
@@ -3477,7 +3599,7 @@ describe("App source workflow", () => {
     const dialog = await screen.findByRole("dialog", { name: "AI 字幕審核與 SRT" });
     expect(within(dialog).getByLabelText("直接編輯第 1 筆字幕")).toHaveValue("可刪除字幕");
     fireEvent.keyDown(window, { key: "Delete" });
-    await waitFor(() => expect(api.setSubtitleCues).toHaveBeenCalledWith([]));
+    await waitFor(() => expect(api.setSubtitleCues).toHaveBeenCalledWith([], expect.any(String)));
     expect(await within(dialog).findByText(/已刪除該筆字幕並保存/)).toBeInTheDocument();
   });
 
@@ -3531,6 +3653,7 @@ describe("App source workflow", () => {
           expect.objectContaining({ id: "range-2", reviewStatus: "DRAFT" }),
           expect.objectContaining({ id: "range-3", reviewStatus: "DRAFT" }),
         ]),
+        expect.any(String),
       ),
     );
     expect(within(allActions).getByRole("button", { name: "全部確認並保存" })).toBeEnabled();
@@ -3542,6 +3665,7 @@ describe("App source workflow", () => {
           expect.objectContaining({ id: "range-2", reviewStatus: "CONFIRMED" }),
           expect.objectContaining({ id: "range-3", reviewStatus: "CONFIRMED" }),
         ]),
+        expect.any(String),
       ),
     );
     const first = within(dialog).getByRole("button", { name: /第一筆/ });
@@ -3557,10 +3681,11 @@ describe("App source workflow", () => {
           expect.objectContaining({ id: "range-2", reviewStatus: "DRAFT" }),
           expect.objectContaining({ id: "range-3", reviewStatus: "DRAFT" }),
         ]),
+        expect.any(String),
       ),
     );
     fireEvent.click(within(dialog).getByRole("button", { name: "刪除選取" }));
-    await waitFor(() => expect(api.setSubtitleCues).toHaveBeenCalledWith([]));
+    await waitFor(() => expect(api.setSubtitleCues).toHaveBeenCalledWith([], expect.any(String)));
   });
 
   it("offers a visible per-cue delete action", async () => {
@@ -3598,7 +3723,10 @@ describe("App source workflow", () => {
     expect(rowDeleteButtons).toHaveLength(2);
     fireEvent.click(rowDeleteButtons[1]);
     await waitFor(() =>
-      expect(api.setSubtitleCues).toHaveBeenCalledWith([expect.objectContaining({ id: "row-delete-1" })]),
+      expect(api.setSubtitleCues).toHaveBeenCalledWith(
+        [expect.objectContaining({ id: "row-delete-1" })],
+        expect.any(String),
+      ),
     );
     expect(await within(dialog).findByText(/已刪除該筆字幕並保存/)).toBeInTheDocument();
   });
@@ -3651,6 +3779,7 @@ describe("App source workflow", () => {
         expect.arrayContaining([
           expect.objectContaining({ id: "row-action-1", text: "第一段字幕已修改", reviewStatus: "CONFIRMED" }),
         ]),
+        expect.any(String),
       ),
     );
     expect(await within(dialog).findByText("這筆字幕的文字、時間與確認狀態已立即保存。")).toBeInTheDocument();
@@ -3667,6 +3796,7 @@ describe("App source workflow", () => {
           }),
           expect.objectContaining({ id: "row-action-2", startMs: 0, endMs: 500, sourceInMs: 0, reviewStatus: "DRAFT" }),
         ]),
+        expect.any(String),
       ),
     );
   });
@@ -3708,9 +3838,10 @@ describe("App source workflow", () => {
     fireEvent.change(input, { target: { value: "60" } });
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() =>
-      expect(api.setSubtitleCues).toHaveBeenCalledWith([
-        expect.objectContaining({ id: "line-width-cue", lineWidthChars: 60 }),
-      ]),
+      expect(api.setSubtitleCues).toHaveBeenCalledWith(
+        [expect.objectContaining({ id: "line-width-cue", lineWidthChars: 60 })],
+        expect.any(String),
+      ),
     );
     expect(await within(studio).findByText(/每行 60 字（單筆）/)).toBeInTheDocument();
   });
@@ -3746,16 +3877,18 @@ describe("App source workflow", () => {
     expect(within(positionDialog).getByText(/X 50%.*Y 82%/)).toBeInTheDocument();
     fireEvent.keyDown(positionDialog, { key: "ArrowRight" });
     await waitFor(() =>
-      expect(api.setSubtitleCues).toHaveBeenLastCalledWith([
-        expect.objectContaining({ id: "position-cue", position: { xPercent: 51, yPercent: 82 } }),
-      ]),
+      expect(api.setSubtitleCues).toHaveBeenLastCalledWith(
+        [expect.objectContaining({ id: "position-cue", position: { xPercent: 51, yPercent: 82 } })],
+        expect.any(String),
+      ),
     );
     await waitFor(() => expect(within(positionDialog).getByText(/X 51%.*Y 82%/)).toBeInTheDocument());
     fireEvent.keyDown(positionDialog, { key: "ArrowUp", shiftKey: true });
     await waitFor(() =>
-      expect(api.setSubtitleCues).toHaveBeenLastCalledWith([
-        expect.objectContaining({ id: "position-cue", position: { xPercent: 51, yPercent: 77 } }),
-      ]),
+      expect(api.setSubtitleCues).toHaveBeenLastCalledWith(
+        [expect.objectContaining({ id: "position-cue", position: { xPercent: 51, yPercent: 77 } })],
+        expect.any(String),
+      ),
     );
     const callsAfterNudge = vi.mocked(api.setSubtitleCues).mock.calls.length;
     const textEditor = within(studio).getByLabelText("直接編輯第 1 筆字幕");
@@ -3763,9 +3896,10 @@ describe("App source workflow", () => {
     expect(api.setSubtitleCues).toHaveBeenCalledTimes(callsAfterNudge);
     fireEvent.click(within(positionDialog).getByRole("button", { name: "恢復中央／全域高低位置" }));
     await waitFor(() =>
-      expect(api.setSubtitleCues).toHaveBeenLastCalledWith([
-        expect.objectContaining({ id: "position-cue", position: undefined }),
-      ]),
+      expect(api.setSubtitleCues).toHaveBeenLastCalledWith(
+        [expect.objectContaining({ id: "position-cue", position: undefined })],
+        expect.any(String),
+      ),
     );
   });
 
@@ -3882,9 +4016,10 @@ describe("App source workflow", () => {
     expect(within(dialog).getByRole("button", { name: /匯出 0 筆已確認 SRT/ })).toBeDisabled();
     fireEvent.click(within(dialog).getByRole("button", { name: /確認並立即保存/ }));
     await waitFor(() =>
-      expect(api.setSubtitleCues).toHaveBeenCalledWith([
-        expect.objectContaining({ id: "old", reviewStatus: "CONFIRMED" }),
-      ]),
+      expect(api.setSubtitleCues).toHaveBeenCalledWith(
+        [expect.objectContaining({ id: "old", reviewStatus: "CONFIRMED" })],
+        expect.any(String),
+      ),
     );
     expect(within(dialog).getByRole("button", { name: /匯出 1 筆已確認 SRT/ })).toBeEnabled();
   });

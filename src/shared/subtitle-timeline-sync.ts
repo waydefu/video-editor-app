@@ -32,6 +32,9 @@ function anchorCue(cue: SubtitleCue, clips: TimelinePlanClip[]): CueAnchor | und
     cue.sourceAssetId && cue.sourceInMs !== undefined
       ? clips.filter((clip) => clip.assetId === cue.sourceAssetId && containsSource(clip, cue.sourceInMs!))
       : [];
+  // A persisted source anchor is evidence of the content reviewed by the user.
+  // Never substitute a different source merely because its output time matches.
+  if (cue.sourceAssetId && cue.sourceInMs !== undefined && !sourceCandidates.length) return undefined;
   const clip =
     sourceCandidates.find((candidate) => outputCandidates.includes(candidate)) ??
     sourceCandidates[0] ??
@@ -45,10 +48,15 @@ function anchorCue(cue: SubtitleCue, clips: TimelinePlanClip[]): CueAnchor | und
 }
 
 function sameLogicalClip(anchor: CueAnchor, clip: TimelinePlanClip): boolean {
-  if (anchor.clip.scope !== clip.scope) return false;
+  if (
+    anchor.clip.scope !== clip.scope ||
+    anchor.clip.assetId !== clip.assetId ||
+    !containsSource(clip, anchor.sourceStartMs)
+  )
+    return false;
   if (anchor.clip.segmentId) return anchor.clip.segmentId === clip.segmentId;
   if (anchor.clip.mediaInsertionId) return anchor.clip.mediaInsertionId === clip.mediaInsertionId;
-  return anchor.clip.assetId === clip.assetId && containsSource(clip, anchor.sourceStartMs);
+  return !clip.mediaInsertionId;
 }
 
 function normalizeConfirmedOverlaps(
@@ -59,26 +67,28 @@ function normalizeConfirmedOverlaps(
     .map((cue) => ({ ...cue }))
     .sort((left, right) => left.startMs - right.startMs || left.endMs - right.endMs);
   let safe = true;
-  for (let index = 1; index < sorted.length; index += 1) {
-    const previous = sorted[index - 1];
-    const current = sorted[index];
-    if (
-      (previous.reviewStatus ?? "CONFIRMED") !== "CONFIRMED" ||
-      (current.reviewStatus ?? "CONFIRMED") !== "CONFIRMED" ||
-      previous.endMs <= current.startMs
-    )
-      continue;
-    if (current.startMs - previous.startMs >= 100) previous.endMs = current.startMs;
-    else {
-      current.reviewStatus = "DRAFT";
-      current.aiWarnings = [
-        ...new Set([
-          ...(current.aiWarnings ?? []),
-          `${scope === "INTRO" ? "片頭" : "正片"}順序調整後字幕時間重疊，請人工調整。`,
-        ]),
-      ];
-      safe = false;
+  let previous: SubtitleCue | undefined;
+  for (const current of sorted) {
+    if ((current.reviewStatus ?? "CONFIRMED") !== "CONFIRMED") continue;
+    if (previous && previous.endMs > current.startMs) {
+      if (current.startMs - previous.startMs >= 100) {
+        previous.endMs = current.startMs;
+        if (previous.sourceInMs !== undefined)
+          previous.sourceOutMs = previous.sourceInMs + previous.endMs - previous.startMs;
+      } else {
+        current.reviewStatus = "DRAFT";
+        current.aiWarnings = [
+          ...new Set([
+            ...(current.aiWarnings ?? []),
+            `${scope === "INTRO" ? "片頭" : "正片"}順序調整後字幕時間重疊，請人工調整。`,
+          ]),
+        ];
+        safe = false;
+        // Keep the previous confirmed cue: a draft cannot hide another overlap.
+        continue;
+      }
     }
+    previous = current;
   }
   return { cues: sorted, safe };
 }
@@ -102,7 +112,7 @@ export function syncSubtitlesToTimeline(
   const fullyMapped: Record<SubtitleTimelineScope, boolean> = { MAIN: true, INTRO: true };
   let movedCueCount = 0;
 
-  for (const scope of scopes) {
+  for (const scope of scopeSet) {
     const oldClips = scopePlan(previous, scope, previousTransitionSeconds).clips;
     const newClips = scopePlan(next, scope, nextTransitionSeconds).clips;
     const scopedCues = previous.subtitleCues.filter((cue) => (cue.timelineScope ?? "MAIN") === scope);

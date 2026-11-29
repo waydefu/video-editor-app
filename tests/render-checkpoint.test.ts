@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -267,6 +267,112 @@ describe("persistent render checkpoint", () => {
     );
     await store.complete(checkpoint.projectId, checkpoint.checkpointId);
     expect(await store.load(checkpoint.projectId)).toBeUndefined();
+    expect(await store.offer(checkpoint.projectId)).toBeUndefined();
+  });
+
+  it("accepts both 1440p landscape and portrait intermediate dimensions", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "checkpoint-2k-"));
+    roots.push(root);
+    const store = new RenderCheckpointStore(path.join(root, "state"));
+    const probe = vi.spyOn(MediaProbe.prototype, "probe");
+    try {
+      for (const [width, height] of [
+        [2560, 1440],
+        [1440, 2560],
+      ]) {
+        const outputPath = path.join(root, `${width}.mkv`);
+        await writeFile(outputPath, "verified by probe");
+        probe.mockResolvedValue({ videoCodec: "h264", durationMs: 1_000, width, height });
+        expect(
+          await store.validateSegment({
+            id: String(width),
+            level: 1,
+            index: 0,
+            status: "COMPLETED",
+            outputPath,
+            durationMs: 1_000,
+            codec: "H264",
+            resolution: "1440P",
+          }),
+        ).toBe(true);
+      }
+    } finally {
+      probe.mockRestore();
+    }
+  });
+
+  it("does not reuse a cached segment validation after same-size same-mtime replacement", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "checkpoint-replaced-"));
+    roots.push(root);
+    const store = new RenderCheckpointStore(path.join(root, "state"));
+    const outputPath = path.join(root, "segment.mkv");
+    const stamp = new Date("2026-11-01T00:00:00Z");
+    await writeFile(outputPath, "good");
+    await utimes(outputPath, stamp, stamp);
+    const segment = {
+      id: "same",
+      level: 1,
+      index: 0,
+      status: "COMPLETED" as const,
+      outputPath,
+      durationMs: 1_000,
+      sizeBytes: 4,
+      sha256: createHash("sha256").update("good").digest("hex").toUpperCase(),
+    };
+    const probe = vi.spyOn(MediaProbe.prototype, "probe").mockResolvedValue({ videoCodec: "h264", durationMs: 1_000 });
+    try {
+      expect(await store.validateSegment(segment)).toBe(true);
+      // Write to a different inode first, then move it over the old name.
+      const replacement = path.join(root, "other.mkv");
+      await writeFile(replacement, "evil");
+      await utimes(replacement, stamp, stamp);
+      await rename(replacement, outputPath);
+      expect(await store.validateSegment(segment)).toBe(false);
+    } finally {
+      probe.mockRestore();
+    }
+  });
+
+  it("completion cleans all owned TEMP work roots and state while suppressing stale offers", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "render-complete-cleanup-"));
+    roots.push(root);
+    const firstTemp = path.join(root, "primary");
+    const secondTemp = path.join(root, "fallback");
+    const stateRoot = path.join(root, "state");
+    const store = new RenderCheckpointStore(stateRoot);
+    const checkpoint = await store.create(
+      "d1234567-abcd-4def-8123-0123456789ab",
+      "2026-09-27T00:00:00.000Z",
+      "signature",
+      "NORMAL",
+      path.join(root, "out.mp4"),
+      {
+        ...request(),
+        tempLocations: [
+          { id: "first", path: firstTemp, role: "PRIMARY", enabled: true, allowFallback: true },
+          { id: "second", path: secondTemp, role: "FALLBACK", enabled: true, allowFallback: true },
+        ],
+      },
+      firstTemp,
+    );
+    const firstWorkRoot = checkpoint.workRoot;
+    await writeFile(path.join(firstWorkRoot, "old-segment.mkv"), "temporary segment");
+    await store.switchWorkRootForFutureJobs(checkpoint, secondTemp);
+    const secondWorkRoot = checkpoint.workRoot;
+    await writeFile(path.join(secondWorkRoot, "new-segment.mkv"), "temporary segment");
+    await store.appendDiagnostic(checkpoint, { event: "TEST_COMPLETE" });
+    await store.complete(checkpoint.projectId, checkpoint.checkpointId);
+    expect(await store.offer(checkpoint.projectId)).toBeUndefined();
+    for (const obsolete of [
+      firstWorkRoot,
+      secondWorkRoot,
+      checkpoint.diagnosticLogPath,
+      path.join(stateRoot, `${checkpoint.projectId}.v082.render-state.json`),
+    ]) {
+      await expect(stat(obsolete)).rejects.toMatchObject({ code: "ENOENT" });
+    }
+    // A stale callback must not resurrect a project's completed job.
+    await store.save(checkpoint);
     expect(await store.offer(checkpoint.projectId)).toBeUndefined();
   });
 
@@ -695,6 +801,79 @@ describe("persistent render checkpoint", () => {
     expect((await store.load(checkpoint.projectId))!.segments[0]!.outputPath).toBe(source);
   });
 
+  it("preserves an externally replaced old path after relocation registry publication", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "render-checkpoint-migrate-artifact-"));
+    roots.push(root);
+    const sourceRoot = path.join(root, "E-temp");
+    const destinationRoot = path.join(root, "C-temp");
+    let source = "";
+    const store = new RenderCheckpointStore(path.join(root, "state"), async (from, to) => {
+      await rename(from, to);
+      await rm(source);
+      await writeFile(source, "unrelated external replacement");
+    });
+    const checkpoint = await store.create(
+      "be234567-abcd-4def-8123-0123456789ab",
+      "2026-09-29T00:00:00.000Z",
+      "signature",
+      "NORMAL",
+      path.join(root, "out.mp4"),
+      { ...request(), tempLocations: [{ id: "primary", path: sourceRoot, role: "PRIMARY", enabled: true }] },
+      sourceRoot,
+    );
+    source = path.join(root, "legacy-external", "owned.mkv");
+    await mkdir(path.dirname(source), { recursive: true });
+    await runProcess("ffmpeg", [
+      "-hide_banner",
+      "-loglevel",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "color=c=navy:s=160x90:r=30:d=1",
+      "-c:v",
+      "libx264",
+      "-pix_fmt",
+      "yuv420p",
+      "-an",
+      "-y",
+      source,
+    ]);
+    const segment = {
+      id: "owned",
+      level: 1,
+      index: 1,
+      status: "PENDING" as const,
+      outputPath: source,
+      durationMs: 1_000,
+    };
+    checkpoint.segments = [segment];
+    await store.completeSegment(checkpoint, segment);
+    const collisionPath = path.join(destinationRoot, path.basename(checkpoint.workRoot), "owned-owned.mkv");
+    await mkdir(path.dirname(collisionPath), { recursive: true });
+    await writeFile(collisionPath, "must not overwrite");
+    await store.authorizeRecoveryTempLocation(checkpoint.projectId, checkpoint.checkpointId, {
+      id: "fallback",
+      path: destinationRoot,
+      role: "FALLBACK",
+      enabled: true,
+    });
+    const result = await store.migrateCompletedArtifacts(
+      checkpoint.projectId,
+      checkpoint.checkpointId,
+      [segment.id],
+      destinationRoot,
+    );
+    const restored = await store.load(checkpoint.projectId);
+
+    expect(result).toMatchObject({ migratedArtifactIds: ["owned"], sourcePreservedArtifactIds: ["owned"] });
+    await expect(readFile(source, "utf8")).resolves.toBe("unrelated external replacement");
+    await expect(readFile(collisionPath, "utf8")).resolves.toBe("must not overwrite");
+    await expect(stat(restored!.segments[0]!.outputPath)).resolves.toMatchObject({ size: segment.sizeBytes });
+    expect(restored!.segments[0]!.outputPath).not.toBe(collisionPath);
+    expect(restored!.segments[0]!.tempLocationId).toBe("fallback");
+  }, 30_000);
+
   it("preserves the source when atomic relocation-registry publication fails", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "render-checkpoint-registry-failure-"));
     roots.push(root);
@@ -987,4 +1166,63 @@ describe("persistent render checkpoint", () => {
     expect(timingHistory).toContain('"attemptElapsedMs":43210');
     if (status === "CANCELLED") expect(await store.offer(checkpoint.projectId)).toBeUndefined();
   });
+});
+
+it("does not checkpoint a prepared destination replaced while another artifact is being copied", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "render-migration-external-swap-"));
+  roots.push(root);
+  const sourceRoot = path.join(root, "old-temp");
+  const destinationRoot = path.join(root, "new-temp");
+  const store = new RenderCheckpointStore(path.join(root, "state"));
+  const checkpoint = await store.create(
+    "bf234567-abcd-4def-8123-0123456789ac",
+    "2026-09-29T00:00:00.000Z",
+    "signature",
+    "NORMAL",
+    path.join(root, "out.mp4"),
+    {
+      ...request(),
+      tempLocations: [
+        { id: "primary", path: sourceRoot, role: "PRIMARY", enabled: true },
+        { id: "fallback", path: destinationRoot, role: "FALLBACK", enabled: true },
+      ],
+    },
+    sourceRoot,
+  );
+  const sources = ["one", "two"].map((name) => path.join(checkpoint.workRoot, `${name}.mkv`));
+  const bytes = ["verified segment one", "verified segment two"];
+  await Promise.all(sources.map((file, index) => writeFile(file, bytes[index]!)));
+  checkpoint.segments = sources.map((outputPath, index) => ({
+    id: `segment-${index}`,
+    level: 1,
+    index,
+    status: "COMPLETED",
+    outputPath,
+    durationMs: 1_000,
+    sizeBytes: Buffer.byteLength(bytes[index]!),
+    sha256: createHash("sha256").update(bytes[index]!).digest("hex").toUpperCase(),
+  }));
+  await store.save(checkpoint);
+  const firstDestination = path.join(destinationRoot, path.basename(checkpoint.workRoot), "segment-0-one.mkv");
+  let swapped = false;
+  vi.spyOn(store, "validateSegment").mockImplementation(async (segment) => {
+    if (segment.outputPath.startsWith(destinationRoot) && segment.outputPath.includes("segment-1") && !swapped) {
+      swapped = true;
+      await rm(firstDestination);
+      await writeFile(firstDestination, "external file; must not delete");
+    }
+    return true;
+  });
+  await expect(
+    store.migrateCompletedArtifacts(
+      checkpoint.projectId,
+      checkpoint.checkpointId,
+      ["segment-0", "segment-1"],
+      destinationRoot,
+    ),
+  ).rejects.toThrow(/目的地.*變更/);
+  const restored = await store.load(checkpoint.projectId);
+  expect(restored!.segments.map((segment) => segment.outputPath)).toEqual(sources);
+  await Promise.all(sources.map((file, index) => expect(readFile(file, "utf8")).resolves.toBe(bytes[index])));
+  await expect(readFile(firstDestination, "utf8")).resolves.toBe("external file; must not delete");
 });

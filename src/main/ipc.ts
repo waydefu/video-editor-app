@@ -108,7 +108,7 @@ import {
 import { DiskSubtitleVisionCache } from "./services/subtitle-vision-cache";
 import { mergeSubtitleVisionDrafts } from "./services/subtitle-draft-merge";
 import { buildTimelinePlan } from "../shared/timeline-plan";
-import { UserPreferencesStore } from "./services/user-preferences";
+import { sanitizePostSuccessPowerPreference, UserPreferencesStore } from "./services/user-preferences";
 import { TranslationSettingsStore } from "./services/translation-settings";
 import { SubtitleTranslationService } from "./services/subtitle-translation";
 import { SubtitlePreviewService } from "./services/subtitle-preview";
@@ -184,6 +184,12 @@ export function registerIpc(
   const ipcMain = {
     handle: (channel: string, listener: Parameters<typeof electronIpcMain.handle>[1]) =>
       electronIpcMain.handle(channel, (event, ...args) => activity.run(() => listener(event, ...args))),
+    // Direct project edits must claim the same admission as longer-running import jobs:
+    // a queued mutation during new/open might otherwise be applied to the replacement project.
+    handleProject: (channel: string, listener: Parameters<typeof electronIpcMain.handle>[1]) =>
+      electronIpcMain.handle(channel, (event, ...args) =>
+        activity.run(() => runProjectScopedJob(store.getProjectContext(), async () => listener(event, ...args))),
+      ),
   };
   let importController: AbortController | undefined;
   let concatController: AbortController | undefined;
@@ -194,6 +200,7 @@ export function registerIpc(
   let materialAnalysisController: AbortController | undefined;
   let subtitlePreviewController: AbortController | undefined;
   let subtitleVisualController: AbortController | undefined;
+  let subtitleVisualRunPromise: Promise<unknown> | undefined;
   let subtitleAiCheckController: AbortController | undefined;
   let subtitleAiCheckRunPromise: Promise<SubtitleAiCheckJobSnapshot> | undefined;
   let subtitleAiCheckPaused = false;
@@ -290,12 +297,16 @@ export function registerIpc(
   let aiPublishController: AbortController | undefined;
   let youtubeAuthController: AbortController | undefined;
   let youtubeUploadController: AbortController | undefined;
+  let youtubeConfigBusy = false;
   const previewControllers = new Map<string, AbortController>();
   const outputTokens = new Map<
     string,
-    { outputPath: string; createdAt: number; allowOverwrite: boolean; projectId: string }
+    { outputPath: string; createdAt: number; allowOverwrite: boolean; context: ProjectContext }
   >();
-  const thumbnailTokens = new Map<string, { outputPath: string; createdAt: number; format: "jpg" | "png" }>();
+  const thumbnailTokens = new Map<
+    string,
+    { outputPath: string; createdAt: number; format: "jpg" | "png"; context: ProjectContext }
+  >();
   const subtitleOutputTokens = new Map<
     string,
     {
@@ -494,11 +505,13 @@ export function registerIpc(
       outputVolumeCanRender,
     };
   };
-  let lastActiveProjectId = store.getProject().id;
+  let lastActiveProjectContext = store.getProjectContext();
   store.subscribe((change) => {
-    if (change.projectId !== lastActiveProjectId) {
-      lastActiveProjectId = change.projectId;
+    if (!store.isCurrentProjectContext(lastActiveProjectContext)) {
+      lastActiveProjectContext = store.getProjectContext();
       outputTokens.clear();
+      subtitleOutputTokens.clear();
+      thumbnailTokens.clear();
       renderCommands.resetProject(change.project.name);
       lastManualSubtitleVideoPath = undefined;
       explicitSubtitleVideoPath = undefined;
@@ -566,6 +579,15 @@ export function registerIpc(
       activeSubtitleOperations -= 1;
     }
   };
+  let schedulingPower = false;
+  const notifyPowerSuccess = (...args: Parameters<PostSuccessPowerScheduler["notifySuccess"]>) => {
+    schedulingPower = true;
+    try {
+      postSuccessPower.notifySuccess(...args);
+    } finally {
+      schedulingPower = false;
+    }
+  };
   const withRenderAdmission = <T>(operation: () => Promise<T>, startsRender = false): Promise<T> =>
     renderAdmission.run(async () => {
       if (activity.isSealed) throw new Error("正在安全切換版本，暫時不能開始轉檔。");
@@ -579,7 +601,7 @@ export function registerIpc(
     if (renderAdmission.busy) throw new Error("轉檔或資源作業正在進行，請完成後再切換專案。");
     if (projectSwitchInProgress) throw new Error("已有專案開啟或另存作業正在執行，請在完成後重試。");
     if (activeProjectScopedJobs > 0)
-      throw new Error("匯入、配樂或素材中繼資料作業正在進行，請完成或取消後再切換專案。");
+      throw new Error("目前專案的編輯、匯入或其他作業正在進行，請完成或取消後再切換專案。");
     if (
       activeSubtitleOperations > 0 ||
       subtitleVisualController ||
@@ -679,30 +701,49 @@ export function registerIpc(
     return [...backgroundJobs.values()].sort((left, right) => right.startedAt.localeCompare(left.startedAt));
   });
   ipcMain.handle("preferences:update", async (_event, update: UserPreferencesUpdate) => {
-    if (update?.renderDefaults?.transitionSeconds !== undefined)
-      await store.setTimelineTransitionSeconds(update.renderDefaults.transitionSeconds);
-    return userPreferences.update(update);
+    const requestedPower = update?.renderDefaults?.postSuccessPower;
+    if (requestedPower !== undefined) {
+      const scheduled = postSuccessPower.status();
+      const preference = sanitizePostSuccessPowerPreference(requestedPower);
+      // Cancelling a pending action is a safety decision, not a disk-write commit.
+      // A full/slow settings disk must never leave an unwanted countdown armed.
+      if (
+        scheduled.state === "SCHEDULED" &&
+        (!preference.enabled || preference.action !== scheduled.action || preference.trigger !== scheduled.trigger)
+      )
+        postSuccessPower.cancel("電源動作設定已變更；已安全取消先前排定的電源動作。");
+    }
+    const persist = () => userPreferences.update(update);
+    if (update?.renderDefaults?.transitionSeconds !== undefined) {
+      const transition = update.renderDefaults.transitionSeconds;
+      return runProjectScopedJob(store.getProjectContext(), async () => {
+        await store.setTimelineTransitionSeconds(transition);
+        return persist();
+      });
+    }
+    return persist();
   });
-  ipcMain.handle("render-temp:choose", async (event) => {
-    if (concatController || renderAdmission.busy) throw new Error("轉檔進行中，暫時不能切換 Render Temporary Folder。");
-    const window = BrowserWindow.fromWebContents(event.sender) ?? undefined;
-    const current = userPreferences.snapshot().renderDefaults.renderTemporaryFolder ?? app.getPath("temp");
-    const options: Electron.OpenDialogOptions = {
-      title: "選擇 Render Temporary Folder",
-      defaultPath: current,
-      properties: ["openDirectory", "createDirectory"],
-    };
-    const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
-    if (result.canceled || !result.filePaths[0]) return null;
-    const validated = await validateRenderTemporaryFolder(result.filePaths[0]);
-    const currentLocations = userPreferences.snapshot().renderDefaults.tempLocations ?? [];
-    const nextLocations = currentLocations.length
-      ? currentLocations.map((item) => (item.role === "PRIMARY" ? { ...item, path: validated.path } : item))
-      : [{ id: "primary", path: validated.path, role: "PRIMARY" as const, enabled: true, allowFallback: true }];
-    await userPreferences.setRenderTempLocations(nextLocations);
-    await userPreferences.update({ renderDefaults: { renderTemporaryFolder: validated.path } });
-    return validated;
-  });
+  ipcMain.handle("render-temp:choose", (event) =>
+    withRenderAdmission(async () => {
+      const window = BrowserWindow.fromWebContents(event.sender) ?? undefined;
+      const current = userPreferences.snapshot().renderDefaults.renderTemporaryFolder ?? app.getPath("temp");
+      const options: Electron.OpenDialogOptions = {
+        title: "選擇 Render Temporary Folder",
+        defaultPath: current,
+        properties: ["openDirectory", "createDirectory"],
+      };
+      const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
+      if (result.canceled || !result.filePaths[0]) return null;
+      const validated = await validateRenderTemporaryFolder(result.filePaths[0]);
+      const currentLocations = userPreferences.snapshot().renderDefaults.tempLocations ?? [];
+      const nextLocations = currentLocations.length
+        ? currentLocations.map((item) => (item.role === "PRIMARY" ? { ...item, path: validated.path } : item))
+        : [{ id: "primary", path: validated.path, role: "PRIMARY" as const, enabled: true, allowFallback: true }];
+      await userPreferences.setRenderTempLocations(nextLocations);
+      await userPreferences.update({ renderDefaults: { renderTemporaryFolder: validated.path } });
+      return validated;
+    }),
+  );
   ipcMain.handle("render-temp:validate", async (_event, targetPath: string) => {
     if (concatController || renderAdmission.busy) throw new Error("轉檔進行中，暫時不能切換 Render Temporary Folder。");
     return validateRenderTemporaryFolder(targetPath);
@@ -732,14 +773,15 @@ export function registerIpc(
     if (result.canceled || !result.filePaths[0]) return null;
     return validateRenderTemporaryFolder(result.filePaths[0]);
   });
-  ipcMain.handle("render-temp:set-locations", async (_event, locations: RenderTempLocationConfig[]) => {
-    if (concatController || renderAdmission.busy) throw new Error("轉檔進行中，暫時不能切換 Render TEMP。");
-    for (const item of locations) await validateRenderTemporaryFolder(item.path);
-    await userPreferences.setRenderTempLocations(locations);
-    const primary = locations.find((item) => item.role === "PRIMARY");
-    if (primary) await userPreferences.update({ renderDefaults: { renderTemporaryFolder: primary.path } });
-    return userPreferences.snapshot().renderDefaults.tempLocations;
-  });
+  ipcMain.handle("render-temp:set-locations", (_event, locations: RenderTempLocationConfig[]) =>
+    withRenderAdmission(async () => {
+      for (const item of locations) await validateRenderTemporaryFolder(item.path);
+      await userPreferences.setRenderTempLocations(locations);
+      const primary = locations.find((item) => item.role === "PRIMARY");
+      if (primary) await userPreferences.update({ renderDefaults: { renderTemporaryFolder: primary.path } });
+      return userPreferences.snapshot().renderDefaults.tempLocations;
+    }),
+  );
   ipcMain.handle("render-temp:reveal", () => {
     const target = userPreferences.snapshot().renderDefaults.renderTemporaryFolder ?? app.getPath("temp");
     electronShell.openPath(target);
@@ -763,12 +805,13 @@ export function registerIpc(
   });
   ipcMain.handle("project:get", () => store.getProject());
   ipcMain.handle("project:history-state", () => store.getHistoryState());
-  ipcMain.handle("project:undo", () => store.undo());
-  ipcMain.handle("project:redo", () => store.redo());
+  ipcMain.handleProject("project:undo", () => store.undo());
+  ipcMain.handleProject("project:redo", () => store.redo());
   ipcMain.handle("project:get-file-state", () => store.getProjectFileState());
-  ipcMain.handle("project:save", () => store.saveProject());
+  ipcMain.handleProject("project:save", () => store.saveProject());
   ipcMain.handle("project:save-as", async (event) => {
     assertNoRunningProjectJobs();
+    const context = store.getProjectContext();
     const window = BrowserWindow.fromWebContents(event.sender) ?? undefined;
     const safeName =
       store
@@ -789,6 +832,7 @@ export function registerIpc(
     const filePath =
       path.extname(result.filePath).toLowerCase() === ".swproj" ? result.filePath : `${result.filePath}.swproj`;
     assertNoRunningProjectJobs();
+    if (!store.isCurrentProjectContext(context)) throw new Error("專案已切換，請重新選擇另存位置。");
     projectSwitchInProgress = true;
     try {
       await userPreferences.rememberDirectory("PROJECT", filePath);
@@ -809,6 +853,7 @@ export function registerIpc(
   });
   ipcMain.handle("project:open", async (event) => {
     assertNoRunningProjectJobs();
+    const context = store.getProjectContext();
     const window = BrowserWindow.fromWebContents(event.sender) ?? undefined;
     const options: Electron.OpenDialogOptions = {
       title: "開啟 SceneryWalker 專案",
@@ -822,6 +867,7 @@ export function registerIpc(
     const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
     if (result.canceled || !result.filePaths[0]) return null;
     assertNoRunningProjectJobs(); // Dialogs may remain open while new work starts.
+    if (!store.isCurrentProjectContext(context)) throw new Error("專案已切換，請重新選擇開啟的專案。");
     projectSwitchInProgress = true;
     try {
       await userPreferences.rememberDirectory("PROJECT", result.filePaths[0]);
@@ -834,38 +880,44 @@ export function registerIpc(
   ipcMain.handle("source:choose-folder", (event) => runImport(event, "FOLDER"));
   ipcMain.handle("intro:choose-files", (event) => runImport(event, "INTRO_FILES"));
   ipcMain.handle("source:cancel-import", () => importController?.abort());
-  ipcMain.handle("main:remove-asset", (_event, assetId: string) => store.removeMainAsset(assetId));
-  ipcMain.handle("main:restore-asset", (_event, assetId: string) => store.restoreMainAsset(assetId));
-  ipcMain.handle("intro:set-segments", (_event, segments: IntroSuggestion[]) => store.setIntroSegments(segments));
-  ipcMain.handle("intro:set-target-duration", (_event, durationMs: number) => store.setIntroTargetDuration(durationMs));
-  ipcMain.handle("intro:set-segment-max-duration", (_event, durationMs: number) =>
+  ipcMain.handleProject("main:remove-asset", (_event, assetId: string) => store.removeMainAsset(assetId));
+  ipcMain.handleProject("main:restore-asset", (_event, assetId: string) => store.restoreMainAsset(assetId));
+  ipcMain.handleProject("intro:set-segments", (_event, segments: IntroSuggestion[]) =>
+    store.setIntroSegments(segments),
+  );
+  ipcMain.handleProject("intro:set-target-duration", (_event, durationMs: number) =>
+    store.setIntroTargetDuration(durationMs),
+  );
+  ipcMain.handleProject("intro:set-segment-max-duration", (_event, durationMs: number) =>
     store.setIntroSegmentMaxDuration(durationMs),
   );
-  ipcMain.handle("project:set-color-settings", (_event, settings: ProjectColorSettings) =>
+  ipcMain.handleProject("project:set-color-settings", (_event, settings: ProjectColorSettings) =>
     store.setProjectColorSettings(settings),
   );
-  ipcMain.handle("project:set-watermark-settings", (_event, settings: WatermarkSettings) =>
+  ipcMain.handleProject("project:set-watermark-settings", (_event, settings: WatermarkSettings) =>
     store.setWatermarkSettings(settings),
   );
-  ipcMain.handle("intro:remove-segment", (_event, segmentId: string) => store.removeIntroSegment(segmentId));
-  ipcMain.handle("intro:restore-segment", (_event, segmentId: string) => store.restoreIntroSegment(segmentId));
-  ipcMain.handle("source:set-preview-range", (_event, assetId: string, inMs: number, outMs: number) =>
+  ipcMain.handleProject("intro:remove-segment", (_event, segmentId: string) => store.removeIntroSegment(segmentId));
+  ipcMain.handleProject("intro:restore-segment", (_event, segmentId: string) => store.restoreIntroSegment(segmentId));
+  ipcMain.handleProject("source:set-preview-range", (_event, assetId: string, inMs: number, outMs: number) =>
     store.setPreviewRange(assetId, inMs, outMs),
   );
-  ipcMain.handle("source:set-image-duration", (_event, assetId: string, durationMs: number) =>
+  ipcMain.handleProject("source:set-image-duration", (_event, assetId: string, durationMs: number) =>
     store.setImageDuration(assetId, durationMs),
   );
-  ipcMain.handle("source:set-photo-sound", (_event, assetId: string, enabled: boolean) =>
+  ipcMain.handleProject("source:set-photo-sound", (_event, assetId: string, enabled: boolean) =>
     store.setPhotoSoundEnabled(assetId, enabled),
   );
-  ipcMain.handle("source:set-dub-with-bgm", (_event, assetId: string, enabled: boolean) =>
+  ipcMain.handleProject("source:set-dub-with-bgm", (_event, assetId: string, enabled: boolean) =>
     store.setDubWithBgm(assetId, enabled),
   );
-  ipcMain.handle("main:set-audio-gates", (_event, assetId: string, gates: AudioTrackGates) =>
+  ipcMain.handleProject("main:set-audio-gates", (_event, assetId: string, gates: AudioTrackGates) =>
     store.setMainAudioGates(assetId, gates),
   );
-  ipcMain.handle("main:set-start-cue", (_event, settings: MainStartCueSettings) => store.setMainStartCue(settings));
-  ipcMain.handle(
+  ipcMain.handleProject("main:set-start-cue", (_event, settings: MainStartCueSettings) =>
+    store.setMainStartCue(settings),
+  );
+  ipcMain.handleProject(
     "main:add-media-insertion",
     (
       _event,
@@ -875,52 +927,52 @@ export function registerIpc(
       sourceRange?: { inMs: number; outMs: number },
     ) => store.addMediaInsertion(anchorVideoAssetId, insertedAssetId, atMs, sourceRange),
   );
-  ipcMain.handle(
+  ipcMain.handleProject(
     "main:update-media-insertion",
     (_event, insertionId: string, atMs: number, sourceRange: { inMs: number; outMs: number }) =>
       store.updateMediaInsertion(insertionId, atMs, sourceRange),
   );
-  ipcMain.handle(
+  ipcMain.handleProject(
     "insertion-audio:set",
     (_event, scope: InsertionAudioScope, instanceId: string, settings: InsertionAudioSettings) =>
       store.setInsertionAudio(scope, instanceId, settings),
   );
-  ipcMain.handle("main:remove-media-insertion", (_event, insertionId: string) =>
+  ipcMain.handleProject("main:remove-media-insertion", (_event, insertionId: string) =>
     store.removeMediaInsertion(insertionId),
   );
-  ipcMain.handle("main:move-media-insertion", (_event, insertionId: string, toIndex: number) =>
+  ipcMain.handleProject("main:move-media-insertion", (_event, insertionId: string, toIndex: number) =>
     store.moveMediaInsertion(insertionId, toIndex),
   );
-  ipcMain.handle("source:set-volume-segments", (_event, assetId: string, segments: VolumeSegment[]) =>
+  ipcMain.handleProject("source:set-volume-segments", (_event, assetId: string, segments: VolumeSegment[]) =>
     store.setVolumeSegments(assetId, segments),
   );
-  ipcMain.handle("main:set-exclusion-ranges", (_event, assetId: string, ranges: MainExclusionRange[]) =>
+  ipcMain.handleProject("main:set-exclusion-ranges", (_event, assetId: string, ranges: MainExclusionRange[]) =>
     store.setMainExclusionRanges(assetId, ranges),
   );
-  ipcMain.handle("main:set-zoom-segments", (_event, assetId: string, segments: ZoomSegment[]) =>
+  ipcMain.handleProject("main:set-zoom-segments", (_event, assetId: string, segments: ZoomSegment[]) =>
     store.setZoomSegments(assetId, segments),
   );
-  ipcMain.handle("project:place-asset", (_event, assetId: string, placement: PlacementRequest) =>
+  ipcMain.handleProject("project:place-asset", (_event, assetId: string, placement: PlacementRequest) =>
     store.placeAsset(assetId, placement),
   );
-  ipcMain.handle("project:move-asset", (_event, assetId: string, toIndex: number) =>
+  ipcMain.handleProject("project:move-asset", (_event, assetId: string, toIndex: number) =>
     store.moveTimelineAsset(assetId, toIndex),
   );
-  ipcMain.handle("project:set-timeline-transition", (_event, seconds: TransitionDurationSec) =>
+  ipcMain.handleProject("project:set-timeline-transition", (_event, seconds: TransitionDurationSec) =>
     store.setTimelineTransitionSeconds(seconds),
   );
-  ipcMain.handle("subtitle:force-re-review", (_event, scopes: SubtitleTimelineScope[]) =>
+  ipcMain.handleProject("subtitle:force-re-review", (_event, scopes: SubtitleTimelineScope[]) =>
     store.forceSubtitleReReview(scopes),
   );
   ipcMain.handle("source:metadata", (_event, assetId: string) => {
     const context = store.getProjectContext();
     return runProjectScopedJob(context, () => sources.ensureMetadata(assetId, undefined, context));
   });
-  ipcMain.handle("project:set-sort", (_event, sortMode: SortMode) => {
+  ipcMain.handleProject("project:set-sort", (_event, sortMode: SortMode) => {
     if (!SORT_MODES.has(sortMode)) throw new Error("排序模式無效。");
     return store.setSortMode(sortMode);
   });
-  ipcMain.handle("preview:ensure", async (_event, assetId: string, variant: PreviewVariant) => {
+  ipcMain.handleProject("preview:ensure", async (_event, assetId: string, variant: PreviewVariant) => {
     if (!PREVIEW_VARIANTS.has(variant)) throw new Error("預覽類型無效。");
     const key = `${assetId}:${variant}`;
     previewControllers.get(key)?.abort();
@@ -935,7 +987,7 @@ export function registerIpc(
   ipcMain.handle("preview:cancel", (_event, assetId: string, variant: PreviewVariant) => {
     previewControllers.get(`${assetId}:${variant}`)?.abort();
   });
-  ipcMain.handle("preview:ensure-clip", async (_event, assetId: string, inMs: number, outMs: number) => {
+  ipcMain.handleProject("preview:ensure-clip", async (_event, assetId: string, inMs: number, outMs: number) => {
     const key = `${assetId}:VIDEO_CLIP_PROXY:${Math.round(inMs)}:${Math.round(outMs)}`;
     previewControllers.get(key)?.abort();
     const controller = new AbortController();
@@ -949,18 +1001,21 @@ export function registerIpc(
   ipcMain.handle("preview:cancel-clip", (_event, assetId: string, inMs: number, outMs: number) => {
     previewControllers.get(`${assetId}:VIDEO_CLIP_PROXY:${Math.round(inMs)}:${Math.round(outMs)}`)?.abort();
   });
-  ipcMain.handle("preview:ensure-intro-thumbnail", async (_event, assetId: string, inMs: number, outMs: number) => {
-    const key = `${assetId}:INTRO_THUMBNAIL:${Math.round(inMs)}:${Math.round(outMs)}`;
-    previewControllers.get(key)?.abort();
-    const controller = new AbortController();
-    previewControllers.set(key, controller);
-    try {
-      return await previews.ensureIntroThumbnail(assetId, inMs, outMs, controller.signal);
-    } finally {
-      if (previewControllers.get(key) === controller) previewControllers.delete(key);
-    }
-  });
-  ipcMain.handle("audio-preview:create", async (_event, request: AudioPreviewRequest) => {
+  ipcMain.handleProject(
+    "preview:ensure-intro-thumbnail",
+    async (_event, assetId: string, inMs: number, outMs: number) => {
+      const key = `${assetId}:INTRO_THUMBNAIL:${Math.round(inMs)}:${Math.round(outMs)}`;
+      previewControllers.get(key)?.abort();
+      const controller = new AbortController();
+      previewControllers.set(key, controller);
+      try {
+        return await previews.ensureIntroThumbnail(assetId, inMs, outMs, controller.signal);
+      } finally {
+        if (previewControllers.get(key) === controller) previewControllers.delete(key);
+      }
+    },
+  );
+  ipcMain.handleProject("audio-preview:create", async (_event, request: AudioPreviewRequest) => {
     audioPreviewController?.abort();
     const controller = new AbortController();
     audioPreviewController = controller;
@@ -973,7 +1028,7 @@ export function registerIpc(
   ipcMain.handle("audio-preview:cancel", () => audioPreviewController?.abort());
   ipcMain.handle("concat:choose-output", async (event, suggestedName: string) => {
     if (projectSwitchInProgress) throw new Error("專案正在切換，請稍後再試。");
-    const projectId = store.getProject().id;
+    const context = store.getProjectContext();
     for (const [token, item] of outputTokens) {
       if (Date.now() - item.createdAt > 30 * 60 * 1000) outputTokens.delete(token);
     }
@@ -991,14 +1046,14 @@ export function registerIpc(
       path.extname(result.filePath).toLowerCase() === ".mp4" ? result.filePath : `${result.filePath}.mp4`;
     await userPreferences.rememberDirectory("PREVIEW_OUTPUT", outputPath);
     const token = randomUUID();
-    if (projectSwitchInProgress || store.getProject().id !== projectId)
+    if (projectSwitchInProgress || !store.isCurrentProjectContext(context))
       throw new Error("選擇輸出位置期間已切換專案，請重新選擇。");
-    outputTokens.set(token, { outputPath, createdAt: Date.now(), allowOverwrite: true, projectId });
+    outputTokens.set(token, { outputPath, createdAt: Date.now(), allowOverwrite: true, context });
     return { token, displayPath: outputPath };
   });
   ipcMain.handle("concat:prepare-output", async (_event, suggestedName: string) => {
     if (projectSwitchInProgress) throw new Error("專案正在切換，請稍後再試。");
-    const projectId = store.getProject().id;
+    const context = store.getProjectContext();
     for (const [token, item] of outputTokens)
       if (Date.now() - item.createdAt > 30 * 60 * 1000) outputTokens.delete(token);
     const fallbackDirectory = app.getPath("videos");
@@ -1008,17 +1063,17 @@ export function registerIpc(
     await mkdir(directory, { recursive: true });
     const outputPath = await nextAvailableOutputPath(directory, safePreviewFileName(suggestedName));
     const token = randomUUID();
-    if (projectSwitchInProgress || store.getProject().id !== projectId)
+    if (projectSwitchInProgress || !store.isCurrentProjectContext(context))
       throw new Error("選擇輸出位置期間已切換專案，請重新選擇。");
-    outputTokens.set(token, { outputPath, createdAt: Date.now(), allowOverwrite: false, projectId });
+    outputTokens.set(token, { outputPath, createdAt: Date.now(), allowOverwrite: false, context });
     return { token, displayPath: outputPath, automatic: true };
   });
-  ipcMain.handle("concat:estimate", async (_event, request: ConcatRenderEstimateRequest) => {
+  ipcMain.handleProject("concat:estimate", async (_event, request: ConcatRenderEstimateRequest) => {
     if (!request || typeof request.outputToken !== "string") throw new Error("轉檔預估要求格式無效。");
     const selectedOutput = outputTokens.get(request.outputToken);
     if (
       !selectedOutput ||
-      selectedOutput.projectId !== store.getProject().id ||
+      !store.isCurrentProjectContext(selectedOutput.context) ||
       Date.now() - selectedOutput.createdAt > 30 * 60 * 1000
     )
       throw new Error("輸出位置授權已失效，請重新選擇儲存位置。");
@@ -1048,13 +1103,24 @@ export function registerIpc(
       if (!window.isDestroyed()) window.webContents.send("concat:progress", progress);
   };
 
-  const executeConcatStartUnlocked = async (request: ConcatRenderRequest) => {
-    if (concatController) throw new Error("已有一個串連預覽正在產出，請先等待或取消。");
+  const withConcatController = async <T>(operation: (controller: AbortController) => Promise<T>) => {
+    const controller = new AbortController();
+    concatController = controller;
+    try {
+      return await operation(controller);
+    } finally {
+      if (concatController === controller) concatController = undefined;
+    }
+  };
+  const assertRenderNotCancelled = (controller: AbortController) => {
+    if (controller.signal.aborted) throw new DOMException("轉檔準備已取消。", "AbortError");
+  };
+  const executeConcatStartUnlocked = async (request: ConcatRenderRequest, controller: AbortController) => {
     if (!request || typeof request.outputToken !== "string") throw new Error("串連預覽要求格式無效。");
     const selectedOutput = outputTokens.get(request.outputToken);
     if (
       !selectedOutput ||
-      selectedOutput.projectId !== store.getProject().id ||
+      !store.isCurrentProjectContext(selectedOutput.context) ||
       Date.now() - selectedOutput.createdAt > 30 * 60 * 1000
     ) {
       throw new Error("輸出位置授權已失效，請重新選擇儲存位置。");
@@ -1099,6 +1165,7 @@ export function registerIpc(
       transitionSeconds: request.transitionSeconds,
       generatedInputCount: request.mainStartCard ? 1 : 0,
     });
+    assertRenderNotCancelled(controller);
     if (!preflight.canRender) throw new Error(preflight.warning ?? "輸出磁碟空間不足 1 GB，本次不會開始轉檔。");
     // Checkpoint metadata is small, but its initial work root must still be
     // reachable. An offline/full primary must not prevent a new C: fallback
@@ -1123,8 +1190,6 @@ export function registerIpc(
     request.estimatedFinalOutputBytes = selectedMode.estimatedOutputBytes;
     postSuccessPower.cancel("偵測到新的轉檔工作；已取消先前排定的電源動作。");
     const releasePowerGuard = renderPowerGuard.acquire();
-    const controller = new AbortController();
-    concatController = controller;
     const backgroundJobId = beginBackgroundJob("CONCAT_RENDER", "片頭／正片預覽產出");
     let successfulResult: import("../shared/domain").ConcatRenderResult | undefined;
     try {
@@ -1163,7 +1228,7 @@ export function registerIpc(
       if (concatController === controller) concatController = undefined;
       releasePowerGuard();
       if (successfulResult)
-        postSuccessPower.notifySuccess(
+        notifyPowerSuccess(
           "RENDER_SUCCESS",
           userPreferences.snapshot().renderDefaults.postSuccessPower ?? {
             enabled: false,
@@ -1174,7 +1239,10 @@ export function registerIpc(
     }
   };
   const executeConcatStart = (request: ConcatRenderRequest) =>
-    withRenderAdmission(() => executeConcatStartUnlocked(request), true);
+    withRenderAdmission(
+      () => withConcatController((controller) => executeConcatStartUnlocked(request, controller)),
+      true,
+    );
   ipcMain.handle("concat:start", (_event, request: ConcatRenderRequest) => executeConcatStart(request));
   ipcMain.handle("remote-control:prepare-render", async (_event, request: ConcatRenderRequest) => {
     if (renderAdmission.busy || projectSwitchInProgress) throw new Error("目前不能準備遠端轉檔。");
@@ -1182,7 +1250,7 @@ export function registerIpc(
     const selectedOutput = outputTokens.get(request.outputToken);
     if (
       !selectedOutput ||
-      selectedOutput.projectId !== store.getProject().id ||
+      !store.isCurrentProjectContext(selectedOutput.context) ||
       Date.now() - selectedOutput.createdAt > 30 * 60 * 1000
     )
       throw new Error("請先在 Windows 端選擇仍有效的輸出位置。");
@@ -1190,8 +1258,8 @@ export function registerIpc(
     return renderCommands.prepare(request, selectedOutput.outputPath);
   });
   ipcMain.handle("remote-control:clear-prepared-render", () => renderCommands.clearPrepared());
-  ipcMain.handle("concat:resume-offer", () => concatRenderer.getResumeOffer());
-  ipcMain.handle("concat:analyze-resume", async (_event, checkpointId: string) => {
+  ipcMain.handleProject("concat:resume-offer", () => concatRenderer.getResumeOffer());
+  ipcMain.handleProject("concat:analyze-resume", async (_event, checkpointId: string) => {
     if (typeof checkpointId !== "string" || !/^[a-f0-9-]{8,80}$/i.test(checkpointId))
       throw new Error("續轉識別碼無效。");
     return concatRenderer.analyzeResumeCompatibility(
@@ -1199,7 +1267,7 @@ export function registerIpc(
       userPreferences.snapshot().renderDefaults.tempLocations ?? [],
     );
   });
-  ipcMain.handle("concat:analyze-resume-storage", async (_event, checkpointId: string) => {
+  ipcMain.handleProject("concat:analyze-resume-storage", async (_event, checkpointId: string) => {
     if (typeof checkpointId !== "string" || !/^[a-f0-9-]{8,80}$/i.test(checkpointId))
       throw new Error("續轉識別碼無效。");
     return concatRenderer.analyzeResumeStorage(
@@ -1207,32 +1275,34 @@ export function registerIpc(
       userPreferences.snapshot().renderDefaults.tempLocations ?? [],
     );
   });
-  ipcMain.handle("concat:execute-resume-storage-plan", async (_event, request: ExecuteResumeStoragePlanRequest) => {
-    if (concatController || renderAdmission.busy) throw new Error("轉檔進行中，不能搬移 Resume Artifact。");
-    if (
-      !request ||
-      typeof request.checkpointId !== "string" ||
-      typeof request.planId !== "string" ||
-      !Array.isArray(request.artifactIds)
-    )
-      throw new Error("空間最佳化要求格式無效。");
-    return concatRenderer.executeResumeStoragePlan(
-      request.checkpointId,
-      request.planId,
-      request.artifactIds,
-      userPreferences.snapshot().renderDefaults.tempLocations ?? [],
-    );
-  });
-  ipcMain.handle("concat:scan-remap-artifacts", async (_event, checkpointId: string) => {
-    if (concatController || renderAdmission.busy) throw new Error("轉檔進行中，不能重新對應 Resume Artifact。");
-    if (typeof checkpointId !== "string" || !/^[a-f0-9-]{8,80}$/i.test(checkpointId))
-      throw new Error("續轉識別碼無效。");
-    return concatRenderer.scanAndRemapManuallyMovedArtifacts(
-      checkpointId,
-      userPreferences.snapshot().renderDefaults.tempLocations ?? [],
-    );
-  });
-  ipcMain.handle("render-temp:analyze-artifacts", async () => {
+  ipcMain.handle("concat:execute-resume-storage-plan", (_event, request: ExecuteResumeStoragePlanRequest) =>
+    withRenderAdmission(async () => {
+      if (
+        !request ||
+        typeof request.checkpointId !== "string" ||
+        typeof request.planId !== "string" ||
+        !Array.isArray(request.artifactIds)
+      )
+        throw new Error("空間最佳化要求格式無效。");
+      return concatRenderer.executeResumeStoragePlan(
+        request.checkpointId,
+        request.planId,
+        request.artifactIds,
+        userPreferences.snapshot().renderDefaults.tempLocations ?? [],
+      );
+    }),
+  );
+  ipcMain.handle("concat:scan-remap-artifacts", (_event, checkpointId: string) =>
+    withRenderAdmission(async () => {
+      if (typeof checkpointId !== "string" || !/^[a-f0-9-]{8,80}$/i.test(checkpointId))
+        throw new Error("續轉識別碼無效。");
+      return concatRenderer.scanAndRemapManuallyMovedArtifacts(
+        checkpointId,
+        userPreferences.snapshot().renderDefaults.tempLocations ?? [],
+      );
+    }),
+  );
+  ipcMain.handleProject("render-temp:analyze-artifacts", async () => {
     const offer = await concatRenderer.getResumeOffer();
     const roots = (userPreferences.snapshot().renderDefaults.tempLocations ?? []).map((item) => item.path);
     const known = !offer
@@ -1275,26 +1345,27 @@ export function registerIpc(
       await concatRenderer.discardResume(checkpointId);
     }),
   );
-  ipcMain.handle("concat:remap-resume", async (_event, request: RenderCheckpointRemapRequest) => {
-    if (concatController || renderAdmission.busy) throw new Error("轉檔進行中，不能重新對應 checkpoint。");
-    if (!request || typeof request.checkpointId !== "string") throw new Error("重新對應要求格式無效。");
-    const target = await validateRenderTemporaryFolder(request.toRoot);
-    const remappedSegmentCount = await concatRenderer.remapResumeSegments(
-      request.checkpointId,
-      request.fromRoot,
-      target.path,
-    );
-    return { ...request, toRoot: target.path, remappedSegmentCount };
-  });
+  ipcMain.handle("concat:remap-resume", (_event, request: RenderCheckpointRemapRequest) =>
+    withRenderAdmission(async () => {
+      if (!request || typeof request.checkpointId !== "string") throw new Error("重新對應要求格式無效。");
+      const target = await validateRenderTemporaryFolder(request.toRoot);
+      const remappedSegmentCount = await concatRenderer.remapResumeSegments(
+        request.checkpointId,
+        request.fromRoot,
+        target.path,
+      );
+      return { ...request, toRoot: target.path, remappedSegmentCount };
+    }),
+  );
   ipcMain.handle("concat:discard-video-master", () =>
     withRenderAdmission(() => concatRenderer.discardReusableVideoMaster()),
   );
-  const executeConcatResumeUnlocked = async (checkpointId: string) => {
-    if (concatController) throw new Error("已有一個串連預覽正在產出，請先等待或取消。");
+  const executeConcatResumeUnlocked = async (checkpointId: string, controller: AbortController) => {
     if (typeof checkpointId !== "string" || !/^[a-f0-9-]{8,80}$/i.test(checkpointId))
       throw new Error("續轉識別碼無效。");
     const resumeDefaults = userPreferences.snapshot().renderDefaults;
     const storage = await concatRenderer.analyzeResumeStorage(checkpointId, resumeDefaults.tempLocations ?? []);
+    assertRenderNotCancelled(controller);
     if (!storage.canResumeWithoutCleanup) {
       const shortfall = (storage.plan.shortfallBytes / 1024 ** 3).toFixed(1);
       throw new Error(
@@ -1304,10 +1375,9 @@ export function registerIpc(
       );
     }
     const offer = await concatRenderer.getResumeOffer();
+    assertRenderNotCancelled(controller);
     postSuccessPower.cancel("偵測到新的續轉工作；已取消先前排定的電源動作。");
     const releasePowerGuard = renderPowerGuard.acquire();
-    const controller = new AbortController();
-    concatController = controller;
     const backgroundJobId = beginBackgroundJob("CONCAT_RENDER", "從 checkpoint 續轉片頭／正片預覽");
     let successfulResult: import("../shared/domain").ConcatRenderResult | undefined;
     try {
@@ -1346,7 +1416,7 @@ export function registerIpc(
       if (concatController === controller) concatController = undefined;
       releasePowerGuard();
       if (successfulResult)
-        postSuccessPower.notifySuccess(
+        notifyPowerSuccess(
           "RENDER_SUCCESS",
           userPreferences.snapshot().renderDefaults.postSuccessPower ?? {
             enabled: false,
@@ -1357,11 +1427,16 @@ export function registerIpc(
     }
   };
   const executeConcatResume = (checkpointId?: string) =>
-    withRenderAdmission(async () => {
-      const id = checkpointId ?? (await concatRenderer.getResumeOffer())?.checkpointId;
-      if (!id) throw new Error("目前沒有可續轉的 checkpoint。");
-      return executeConcatResumeUnlocked(id);
-    }, true);
+    withRenderAdmission(
+      () =>
+        withConcatController(async (controller) => {
+          const id = checkpointId ?? (await concatRenderer.getResumeOffer())?.checkpointId;
+          assertRenderNotCancelled(controller);
+          if (!id) throw new Error("目前沒有可續轉的 checkpoint。");
+          return executeConcatResumeUnlocked(id, controller);
+        }),
+      true,
+    );
   ipcMain.handle("concat:resume", (_event, checkpointId: string) => executeConcatResume(checkpointId));
   renderCommands.setHandlers({
     startPrepared: executeConcatStart,
@@ -1400,7 +1475,7 @@ export function registerIpc(
   });
   ipcMain.handle("output-history:remove-record", (_event, jobId: string) => outputHistory.removeRecord(jobId));
   ipcMain.handle("output-history:confirm-identity", (_event, jobId: string) => outputHistory.confirmIdentity(jobId));
-  ipcMain.handle(
+  ipcMain.handleProject(
     "intro:analyze",
     async (event, assetIds: string[], maxDurationMs: number, maxSegmentDurationMs: number) => {
       if (introController) throw new Error("精彩片頭分析已在進行中。");
@@ -1472,7 +1547,7 @@ export function registerIpc(
     await subtitleTranslation.testGoogle();
     return { ok: true, message: "Google Cloud Translation 實際翻譯測試成功；OpenAI 不可用時可安全切換為後援。" };
   });
-  ipcMain.handle("ai:transcribe-voice-input", async (event, request: VoiceInputRequest) => {
+  ipcMain.handleProject("ai:transcribe-voice-input", async (event, request: VoiceInputRequest) => {
     voiceInputController?.abort();
     const controller = new AbortController();
     voiceInputController = controller;
@@ -1485,12 +1560,14 @@ export function registerIpc(
       if (voiceInputController === controller) voiceInputController = undefined;
     }
   });
-  ipcMain.handle("project:set-ai-story-context", (_event, context: AiStoryContext) => store.setAiStoryContext(context));
+  ipcMain.handleProject("project:set-ai-story-context", (_event, context: AiStoryContext) =>
+    store.setAiStoryContext(context),
+  );
   ipcMain.handle("publish:get-assets", () => store.getProject().aiPublishAssets ?? null);
-  ipcMain.handle("publish:set-assets", (_event, assets: import("../shared/domain").AiPublishAssets) =>
+  ipcMain.handleProject("publish:set-assets", (_event, assets: import("../shared/domain").AiPublishAssets) =>
     store.setAiPublishAssets(assets),
   );
-  ipcMain.handle("publish:generate", async (event, options: AiPublishGenerationOptions) => {
+  ipcMain.handleProject("publish:generate", async (event, options: AiPublishGenerationOptions) => {
     if (aiPublishController) throw new Error("AI 發布素材分析已在進行中。");
     const controller = new AbortController();
     aiPublishController = controller;
@@ -1516,6 +1593,10 @@ export function registerIpc(
   ipcMain.handle("publish:cancel", () => aiPublishController?.abort());
   ipcMain.handle("publish:thumbnail:choose-output", async (event, format: "jpg" | "png" = "jpg") => {
     if (format !== "jpg" && format !== "png") throw new Error("縮圖格式只支援 JPG 或 PNG。");
+    if (projectSwitchInProgress) throw new Error("專案正在切換，請稍後再試。");
+    const context = store.getProjectContext();
+    for (const [token, item] of thumbnailTokens)
+      if (Date.now() - item.createdAt > 30 * 60_000) thumbnailTokens.delete(token);
     const window = BrowserWindow.fromWebContents(event.sender) ?? undefined;
     const result = window
       ? await dialog.showSaveDialog(window, {
@@ -1537,8 +1618,10 @@ export function registerIpc(
     const outputPath =
       path.extname(result.filePath).toLowerCase() === `.${format}` ? result.filePath : `${result.filePath}.${format}`;
     const token = randomUUID();
-    thumbnailTokens.set(token, { outputPath, createdAt: Date.now(), format });
     await userPreferences.rememberDirectory("PREVIEW_OUTPUT", outputPath);
+    if (projectSwitchInProgress || !store.isCurrentProjectContext(context))
+      throw new Error("專案已切換，請重新選擇縮圖輸出位置。");
+    thumbnailTokens.set(token, { outputPath, createdAt: Date.now(), format, context });
     return { token, displayPath: outputPath, format };
   });
   ipcMain.handle("publish:thumbnail:choose-import", async (event) => {
@@ -1557,7 +1640,7 @@ export function registerIpc(
     if (file.size > 2 * 1024 * 1024) throw new Error("縮圖超過 YouTube 2 MB 上限。");
     return { path: result.filePaths[0], format: extension === ".png" ? ("png" as const) : ("jpg" as const) };
   });
-  ipcMain.handle("publish:thumbnail:render", async (_event, request: ThumbnailRenderRequest) => {
+  ipcMain.handleProject("publish:thumbnail:render", async (_event, request: ThumbnailRenderRequest) => {
     if (
       !request ||
       typeof request.outputToken !== "string" ||
@@ -1567,7 +1650,12 @@ export function registerIpc(
       throw new Error("縮圖產出要求格式無效。");
     const token = thumbnailTokens.get(request.outputToken);
     thumbnailTokens.delete(request.outputToken);
-    if (!token || token.format !== request.format || Date.now() - token.createdAt > 30 * 60_000)
+    if (
+      !token ||
+      token.format !== request.format ||
+      Date.now() - token.createdAt > 30 * 60_000 ||
+      !store.isCurrentProjectContext(token.context)
+    )
       throw new Error("縮圖輸出位置授權已失效，請重新選擇儲存位置。");
     const project = store.getProject();
     const candidate = project.aiPublishAssets?.thumbnails.find((item) => item.id === request.candidateId);
@@ -1576,6 +1664,7 @@ export function registerIpc(
     if (!asset) throw new Error("縮圖候選的來源素材不存在；來源檔沒有被修改。");
     const result = await renderThumbnail(asset, candidate, token.outputPath, request.format, undefined, {
       protectedPaths: protectedProjectPaths(project),
+      getProtectedPaths: () => protectedProjectPaths(store.getProject()),
     });
     return { candidateId: candidate.id, outputPath: token.outputPath, ...result, format: request.format };
   });
@@ -1638,13 +1727,13 @@ export function registerIpc(
       bgm.resolveReference(trackId, result.filePaths[0], rightsConfirmed, undefined, context),
     );
   });
-  ipcMain.handle("bgm:sequence", () => store.sequenceBgmTracks());
-  ipcMain.handle("project:set-source-audio-volume", (_event, volumePercent: number) =>
+  ipcMain.handleProject("bgm:sequence", () => store.sequenceBgmTracks());
+  ipcMain.handleProject("project:set-source-audio-volume", (_event, volumePercent: number) =>
     store.setSourceAudioVolume(volumePercent),
   );
-  ipcMain.handle("bgm:update", (_event, track: BgmTrack) => store.updateBgmTrack(track));
-  ipcMain.handle("bgm:remove", (_event, trackId: string) => store.removeBgmTrack(trackId));
-  ipcMain.handle("bgm:move", (_event, trackId: string, toIndex: number) => store.moveBgmTrack(trackId, toIndex));
+  ipcMain.handleProject("bgm:update", (_event, track: BgmTrack) => store.updateBgmTrack(track));
+  ipcMain.handleProject("bgm:remove", (_event, trackId: string) => store.removeBgmTrack(trackId));
+  ipcMain.handleProject("bgm:move", (_event, trackId: string, toIndex: number) => store.moveBgmTrack(trackId, toIndex));
   const getReadyBgmTrack = async (trackId: string) => {
     if (typeof trackId !== "string" || !trackId) throw new Error("配樂 ID 無效。");
     const track = store.getProject().bgmTracks.find((item) => item.id === trackId);
@@ -1672,7 +1761,7 @@ export function registerIpc(
   ipcMain.handle("bgm:open-youtube-audio-library", async () => {
     await electronShell.openExternal("https://www.youtube.com/audiolibrary");
   });
-  ipcMain.handle("bgm:ai-suggest", async (event, request: MusicSuggestionRequest) => {
+  ipcMain.handleProject("bgm:ai-suggest", async (event, request: MusicSuggestionRequest) => {
     if (musicSuggestionController) throw new Error("AI 配樂建議正在產生中。");
     const controller = new AbortController();
     musicSuggestionController = controller;
@@ -1698,7 +1787,9 @@ export function registerIpc(
   });
   ipcMain.handle("bgm:ai-suggest-cancel", () => musicSuggestionController?.abort());
   ipcMain.handle("bgm:open-suggestion", (_event, url: string) => musicSuggestions.open(url));
-  ipcMain.handle("subtitle:set-cues", (_event, cues: SubtitleCue[]) => store.setSubtitleCues(cues));
+  ipcMain.handleProject("subtitle:set-cues", (_event, cues: SubtitleCue[], expectedToken?: string) =>
+    store.setSubtitleCues(cues, expectedToken),
+  );
   const describeSubtitleVideo = async (selection: ReturnType<typeof selectSubtitleVideoSource>) => {
     if (!selection.path) return { reason: "NONE" as const };
     const media = await subtitleVideoProbe.probe(selection.path);
@@ -1767,6 +1858,8 @@ export function registerIpc(
       if (!file.isFile() || file.size < 1) throw new Error("選取的分析影片不存在或是空檔案。");
       if (store.getProject().id !== selectedProjectId) throw new Error("選取影片期間已切換專案；請重新選擇。");
       lastManualSubtitleVideoPath = selectedPath;
+      if (subtitleVisualController || subtitleAiCheckRunPromise)
+        throw new Error("字幕分析正在進行，請先停止後再切換分析影片。");
       explicitSubtitleVideoPath = selectedPath;
       resumedSubtitleSelectionReason = undefined;
       await mkdir(path.dirname(subtitleSourcePreferencePath()), { recursive: true });
@@ -1782,9 +1875,13 @@ export function registerIpc(
   ) => {
     if (!event.sender.isDestroyed()) event.sender.send("subtitle:visual-job:progress", progress);
   };
-  const subtitlePreflight = async (options: SubtitleVisualAnalysisOptions): Promise<SubtitleVisualPreflight> => {
-    const project = store.getProject();
-    const selected = await currentSubtitleVideoSelection();
+  const subtitlePreflight = async (
+    options: SubtitleVisualAnalysisOptions,
+    selection?: Awaited<ReturnType<typeof currentSubtitleVideoSelection>>,
+    projectSnapshot?: ProjectManifest,
+  ): Promise<SubtitleVisualPreflight> => {
+    const project = projectSnapshot ?? store.getProject();
+    const selected = selection ?? (await currentSubtitleVideoSelection());
     if (!selected.path) throw new Error("請先選擇分析影片。");
     const media = await subtitleVideoProbe.probe(selected.path);
     const videoDurationMs = media.durationMs ?? 0;
@@ -1935,13 +2032,14 @@ export function registerIpc(
   );
   ipcMain.handle("subtitle:workspace:export", (_event, id: string, token: string) =>
     withSubtitleWorkspaceWrite(async () => {
-      const selected = subtitleOutputTokens.get(token);
-      if (!selected || Date.now() - selected.createdAt > 30 * 60 * 1000) throw new Error("請重新選擇字幕儲存位置。");
-      const workspace = await ownedSubtitleWorkspace(id);
-      subtitleOutputTokens.delete(token);
-      const backupPath = await backupExistingSubtitleOutput(selected.outputPath);
-      const result = await exportSrt(workspace.cues, selected.outputPath);
-      return { ...result, backupPath };
+      const selected = getSubtitleOutput(token);
+      return runSubtitleOutput(selected.context, async (signal) => {
+        const workspace = await ownedSubtitleWorkspace(id);
+        subtitleOutputTokens.delete(token);
+        const backupPath = await backupExistingSubtitleOutput(selected.outputPath);
+        const result = await exportSrt(workspace.cues, selected.outputPath, signal);
+        return { ...result, backupPath };
+      });
     }),
   );
   const evidenceFrameCache = new Map<string, string>();
@@ -1994,10 +2092,10 @@ export function registerIpc(
   const runSubtitleAiCheck = async (
     event: Electron.IpcMainInvokeEvent,
     request: SubtitleAiCheckRequest,
+    controller: AbortController,
     resumeOnly = false,
   ): Promise<SubtitleAiCheckJobSnapshot> => {
     if (!request.enabled) throw new Error("逐筆 AI 檢查預設關閉；請先明確勾選啟用。");
-    if (subtitleAiCheckController) throw new Error("逐筆 AI 字幕檢查正在執行中。");
     const workspace = await ownedSubtitleWorkspace(request.workspaceId);
     const options = {
       enabled: true,
@@ -2019,8 +2117,10 @@ export function registerIpc(
     let runtime: Awaited<ReturnType<typeof subtitleProvider>>;
     try {
       await standaloneSubtitles.validateSource(workspace);
+      if (controller.signal.aborted) throw new DOMException("AI 字幕檢查已停止。", "AbortError");
       runtime = await subtitleProvider(request.provider);
     } catch (error) {
+      if (controller.signal.aborted) throw new DOMException("AI 字幕檢查已停止。", "AbortError");
       const categorized = classifySubtitleAiCheckError(error);
       snapshot.progress = {
         ...snapshot.progress,
@@ -2033,6 +2133,7 @@ export function registerIpc(
       publishSubtitleAiCheckProgress(event, snapshot.progress);
       throw categorized;
     }
+    if (controller.signal.aborted) throw new DOMException("AI 字幕檢查已停止。", "AbortError");
     const provider =
       runtime.provider.kind === "GEMINI"
         ? new GeminiSubtitleAiCheckProvider(runtime.model, runtime.apiKey)
@@ -2071,9 +2172,6 @@ export function registerIpc(
       snapshot.proposals.some((proposal) => proposal.status === "PENDING" || proposal.status === "EDITING")
     )
       throw new Error("請先處理目前 AI 建議，再繼續下一筆。");
-    const controller = new AbortController();
-    subtitleAiCheckController = controller;
-    subtitleAiCheckPaused = false;
     const startedAt = Date.now();
     const previousElapsed = snapshot.progress.elapsedMs;
     snapshot.progress = {
@@ -2152,6 +2250,7 @@ export function registerIpc(
         );
         const evidence = [];
         for (let evidenceIndex = 0; evidenceIndex < times.length; evidenceIndex += 1) {
+          if (controller.signal.aborted) throw new DOMException("AI 字幕檢查已停止。", "AbortError");
           try {
             const frame = await subtitleEvidenceFrame(workspace.id, times[evidenceIndex]);
             if (frame.url)
@@ -2163,6 +2262,7 @@ export function registerIpc(
             );
           }
         }
+        if (controller.signal.aborted) throw new DOMException("AI 字幕檢查已停止。", "AbortError");
         const result = await provider.checkCue(
           {
             cue,
@@ -2178,6 +2278,7 @@ export function registerIpc(
           },
           controller.signal,
         );
+        if (controller.signal.aborted) throw new DOMException("AI 字幕檢查已停止。", "AbortError");
         snapshot.proposals.push(
           buildSubtitleAiCheckProposal(cue, latestCueIndex, times, provider, result, contextRevision),
         );
@@ -2219,13 +2320,14 @@ export function registerIpc(
       if (subtitleAiCheckController === controller) subtitleAiCheckController = undefined;
     }
   };
-  const launchSubtitleAiCheck = (
-    event: Electron.IpcMainInvokeEvent,
-    request: SubtitleAiCheckRequest,
-    resumeOnly = false,
-  ) => {
+  const launchSubtitleAiCheck = (run: (controller: AbortController) => Promise<SubtitleAiCheckJobSnapshot>) => {
     if (subtitleAiCheckRunPromise) throw new Error("逐筆 AI 字幕檢查正在執行中。");
-    const task = runSubtitleAiCheck(event, request, resumeOnly);
+    const controller = new AbortController();
+    subtitleAiCheckController = controller;
+    subtitleAiCheckPaused = false;
+    const task = run(controller).finally(() => {
+      if (subtitleAiCheckController === controller) subtitleAiCheckController = undefined;
+    });
     subtitleAiCheckRunPromise = task;
     void task.then(
       () => {
@@ -2239,7 +2341,7 @@ export function registerIpc(
   };
   ipcMain.handle("subtitle:ai-check:get", () => withProjectOperation(() => subtitleAiCheckJobs.load()));
   ipcMain.handle("subtitle:ai-check:start", (event, request: SubtitleAiCheckRequest) =>
-    withProjectOperation(() => launchSubtitleAiCheck(event, request)),
+    withProjectOperation(() => launchSubtitleAiCheck((controller) => runSubtitleAiCheck(event, request, controller))),
   );
   ipcMain.handle("subtitle:ai-check:pause", async () => {
     subtitleAiCheckPaused = true;
@@ -2247,7 +2349,7 @@ export function registerIpc(
     subtitleAiCheckController?.abort();
     if (running) await running.catch(() => undefined);
   });
-  ipcMain.handle("subtitle:ai-check:stop", async () => {
+  ipcMain.handleProject("subtitle:ai-check:stop", async () => {
     subtitleAiCheckPaused = false;
     const running = subtitleAiCheckRunPromise;
     if (subtitleAiCheckController) subtitleAiCheckController.abort();
@@ -2260,11 +2362,14 @@ export function registerIpc(
     return snapshot;
   });
   ipcMain.handle("subtitle:ai-check:resume", (event) =>
-    withProjectOperation(async () => {
-      const saved = await subtitleAiCheckJobs.load();
-      if (!saved) throw new Error("找不到可繼續的逐筆 AI 字幕檢查工作。");
-      return launchSubtitleAiCheck(event, { workspaceId: saved.workspaceId, ...saved.options }, true);
-    }),
+    withProjectOperation(() =>
+      launchSubtitleAiCheck(async (controller) => {
+        const saved = await subtitleAiCheckJobs.load();
+        if (controller.signal.aborted) throw new DOMException("AI 字幕檢查已停止。", "AbortError");
+        if (!saved) throw new Error("找不到可繼續的逐筆 AI 字幕檢查工作。");
+        return runSubtitleAiCheck(event, { workspaceId: saved.workspaceId, ...saved.options }, controller, true);
+      }),
+    ),
   );
   ipcMain.handle("subtitle:ai-check:action", (_event, action: SubtitleAiCheckAction) =>
     withSubtitleWorkspaceWrite(async () => {
@@ -2369,8 +2474,11 @@ export function registerIpc(
     );
     await rename(partial, subtitleVisualCheckpointPath());
   };
-  const runSubtitleVisualJob = async (event: Electron.IpcMainInvokeEvent, options: SubtitleVisualAnalysisOptions) => {
-    if (subtitleVisualController) throw new Error("AI 畫面字幕分析已在進行中。");
+  const runSubtitleVisualJob = async (
+    event: Electron.IpcMainInvokeEvent,
+    options: SubtitleVisualAnalysisOptions,
+    controller: AbortController,
+  ) => {
     const project = store.getProject();
     const selected = await currentSubtitleVideoSelection();
     if (!selected.path) throw new Error("找不到可分析的成功 Final Output，請先選擇影片。");
@@ -2378,7 +2486,8 @@ export function registerIpc(
     const durationMs = media.durationMs ?? 0;
     if (durationMs <= 0) throw new Error("分析影片沒有有效時長。");
     const combined = buildTimelinePlan(project, { includeIntro: project.introSegments.length > 0 });
-    const preflight = await subtitlePreflight(options);
+    const preflight = await subtitlePreflight(options, selected, project);
+    if (controller.signal.aborted) throw new DOMException("AI 畫面字幕分析已取消。", "AbortError");
     if (options.srtPolicy === "CANCEL") return;
     const mode = options.analysisMode === "VIDEO_FIRST" ? "VIDEO_FIRST" : preflight.recommendedMode;
     subtitleLog("AI", {
@@ -2407,9 +2516,6 @@ export function registerIpc(
               endMs: clip.outputEndMs,
             }));
     if (!segments.length) throw new Error("所選字幕範圍沒有可分析片段。");
-    const controller = new AbortController();
-    subtitleVisualController = controller;
-    subtitleVisualPaused = false;
     subtitleVisualLastOptions = structuredClone(options);
     const startedAt = Date.now();
     let lastProgress: SubtitleVisualAnalysisProgress = {
@@ -2671,39 +2777,59 @@ export function registerIpc(
       if (subtitleVisualController === controller) subtitleVisualController = undefined;
     }
   };
+  const launchSubtitleVisualJob = (run: (controller: AbortController) => Promise<unknown>) => {
+    if (subtitleVisualRunPromise || subtitleVisualController) throw new Error("AI 畫面字幕分析已在進行中。");
+    const controller = new AbortController();
+    subtitleVisualController = controller;
+    subtitleVisualPaused = false;
+    const task = run(controller).finally(() => {
+      if (subtitleVisualController === controller) subtitleVisualController = undefined;
+      if (subtitleVisualRunPromise === task) subtitleVisualRunPromise = undefined;
+    });
+    subtitleVisualRunPromise = task;
+    return task;
+  };
   ipcMain.handle("subtitle:visual-job:start", (event, options: SubtitleVisualAnalysisOptions) =>
-    withProjectOperation(() => runSubtitleVisualJob(event, options)),
+    withProjectOperation(() =>
+      launchSubtitleVisualJob((controller) => runSubtitleVisualJob(event, options, controller)),
+    ),
   );
   ipcMain.handle("subtitle:visual-job:pause", async () => {
     subtitleVisualPaused = true;
     subtitleVisualController?.abort();
+    await subtitleVisualRunPromise?.catch(() => undefined);
   });
-  ipcMain.handle("subtitle:visual-job:cancel", async () => {
+  ipcMain.handleProject("subtitle:visual-job:cancel", async () => {
     subtitleVisualPaused = false;
+    const running = subtitleVisualRunPromise;
     subtitleVisualController?.abort();
-    if (subtitleVisualLastOptions) await saveSubtitleVisualCheckpoint(subtitleVisualLastOptions, "CANCELLED");
+    if (running) await running.catch(() => undefined);
+    else if (subtitleVisualLastOptions) await saveSubtitleVisualCheckpoint(subtitleVisualLastOptions, "CANCELLED");
   });
   ipcMain.handle("subtitle:visual-job:resume", (event) =>
-    withProjectOperation(async () => {
-      const saved = JSON.parse(await readFile(subtitleVisualCheckpointPath(), "utf8")) as {
-        projectId: string;
-        options: SubtitleVisualAnalysisOptions;
-        videoPath?: string;
-        selectionReason?: string;
-      };
-      if (saved.projectId !== store.getProject().id) throw new Error("暫停工作不屬於目前專案。");
-      if (saved.videoPath && path.isAbsolute(saved.videoPath)) {
-        explicitSubtitleVideoPath = saved.videoPath;
-        resumedSubtitleSelectionReason =
-          saved.selectionReason === "PROJECT_CONCAT" || saved.selectionReason === "LATEST_CONCAT"
-            ? saved.selectionReason
-            : "MANUAL_PATH";
-      }
-      if (!subtitleVisualLastOptions) {
-        subtitleVisualLastOptions = saved.options;
-      }
-      return runSubtitleVisualJob(event, subtitleVisualLastOptions);
-    }),
+    withProjectOperation(() =>
+      launchSubtitleVisualJob(async (controller) => {
+        const saved = JSON.parse(await readFile(subtitleVisualCheckpointPath(), "utf8")) as {
+          projectId: string;
+          options: SubtitleVisualAnalysisOptions;
+          videoPath?: string;
+          selectionReason?: string;
+        };
+        if (saved.projectId !== store.getProject().id) throw new Error("暫停工作不屬於目前專案。");
+        if (controller.signal.aborted) throw new DOMException("AI 畫面字幕分析已取消。", "AbortError");
+        if (saved.videoPath && path.isAbsolute(saved.videoPath)) {
+          explicitSubtitleVideoPath = saved.videoPath;
+          resumedSubtitleSelectionReason =
+            saved.selectionReason === "PROJECT_CONCAT" || saved.selectionReason === "LATEST_CONCAT"
+              ? saved.selectionReason
+              : "MANUAL_PATH";
+        }
+        if (!subtitleVisualLastOptions) {
+          subtitleVisualLastOptions = saved.options;
+        }
+        return runSubtitleVisualJob(event, subtitleVisualLastOptions, controller);
+      }),
+    ),
   );
   ipcMain.handle("subtitle:visual-cue:regenerate", (_event, request: SubtitleVisualCueRegenerateRequest) =>
     withProjectOperation(async () => {
@@ -2789,7 +2915,7 @@ export function registerIpc(
       };
     }),
   );
-  ipcMain.handle("subtitle:ai-generate", async (event, options: AiSubtitleGenerationOptions) => {
+  ipcMain.handleProject("subtitle:ai-generate", async (event, options: AiSubtitleGenerationOptions) => {
     if (aiSubtitleController) throw new Error("AI 字幕分析已在進行中。");
     const controller = new AbortController();
     aiSubtitleController = controller;
@@ -2819,7 +2945,7 @@ export function registerIpc(
     }
   });
   ipcMain.handle("subtitle:ai-cancel", () => aiSubtitleController?.abort());
-  ipcMain.handle("subtitle:material-analyze", async (event, request: MaterialSubtitleAnalysisRequest) => {
+  ipcMain.handleProject("subtitle:material-analyze", async (event, request: MaterialSubtitleAnalysisRequest) => {
     if (materialAnalysisController) throw new Error("素材影像分析已在進行中。");
     const controller = new AbortController();
     materialAnalysisController = controller;
@@ -2849,7 +2975,7 @@ export function registerIpc(
     }
   });
   ipcMain.handle("subtitle:material-cancel", () => materialAnalysisController?.abort());
-  ipcMain.handle("subtitle:build-intro-preview", async (event, includeBgm: boolean = false) => {
+  ipcMain.handleProject("subtitle:build-intro-preview", async (event, includeBgm: boolean = false) => {
     if (subtitlePreviewController) throw new Error("480P 片頭字幕預覽正在建立中。");
     if (typeof includeBgm !== "boolean") throw new Error("片頭配樂預覽設定無效。");
     const controller = new AbortController();
@@ -2892,7 +3018,7 @@ export function registerIpc(
     }
   });
   ipcMain.handle("subtitle:cancel-intro-preview", () => subtitlePreviewController?.abort());
-  ipcMain.handle("subtitle:choose-input", async (event) => {
+  ipcMain.handleProject("subtitle:choose-input", async (event) => {
     const window = BrowserWindow.fromWebContents(event.sender) ?? undefined;
     const options: Electron.OpenDialogOptions = {
       title: "匯入 UTF-8 SRT 字幕",
@@ -2906,6 +3032,7 @@ export function registerIpc(
     return importSrtFile(result.filePaths[0]);
   });
   ipcMain.handle("subtitle:choose-output", async (event, suggestedName: string) => {
+    if (projectSwitchInProgress) throw new Error("專案正在切換，請稍後再試。");
     const context = store.getProjectContext();
     for (const [token, item] of subtitleOutputTokens)
       if (Date.now() - item.createdAt > 30 * 60 * 1000) subtitleOutputTokens.delete(token);
@@ -2947,12 +3074,23 @@ export function registerIpc(
     }
     return selected;
   };
-  const subtitleScopes = (scopes?: SubtitleTimelineScope[]) =>
-    new Set(
-      (Array.isArray(scopes) && scopes.length ? scopes : ["MAIN"]).filter(
-        (scope): scope is SubtitleTimelineScope => scope === "INTRO" || scope === "MAIN",
-      ),
-    );
+  const subtitleScopes = (scopes?: SubtitleTimelineScope[]) => {
+    const selected: SubtitleTimelineScope[] = scopes === undefined ? ["MAIN"] : scopes;
+    if (!Array.isArray(selected) || selected.length !== 1 || !["INTRO", "MAIN"].includes(selected[0]))
+      throw new Error("SRT 使用單一時間軸，請分別匯出片頭與正片字幕。");
+    return new Set<SubtitleTimelineScope>(selected);
+  };
+  const assertSubtitleScopeReviewed = (project: ProjectManifest, scope: SubtitleTimelineScope) => {
+    const timelineRevision =
+      scope === "INTRO"
+        ? (project.introTimelineRevision ?? project.timelineRevision)
+        : (project.mainTimelineRevision ?? project.timelineRevision);
+    const reviewRevision =
+      scope === "INTRO"
+        ? (project.introSubtitleReviewRevision ?? project.subtitleTimelineRevision)
+        : (project.mainSubtitleReviewRevision ?? project.subtitleTimelineRevision);
+    if (timelineRevision !== reviewRevision) throw new Error("字幕時間線已變更，請重新逐筆確認後再匯出正式 SRT。");
+  };
   const runSubtitleOutput = <T>(context: ProjectContext, operation: (signal: AbortSignal) => Promise<T>) =>
     runProjectScopedJob(context, async () => {
       if (subtitleExportController) throw new Error("已有字幕輸出作業正在進行。");
@@ -2968,14 +3106,22 @@ export function registerIpc(
     const selected = getSubtitleOutput(token);
     return runSubtitleOutput(selected.context, async (signal) => {
       const selectedScopes = subtitleScopes(scopes);
-      const confirmed = store
-        .getProject()
-        .subtitleCues.filter(
+      const confirmedCues = () => {
+        const project = store.getProject();
+        const confirmed = project.subtitleCues.filter(
           (cue) => (cue.reviewStatus ?? "CONFIRMED") === "CONFIRMED" && selectedScopes.has(cue.timelineScope ?? "MAIN"),
         );
-      if (!confirmed.length) throw new Error("沒有已確認的字幕可匯出；AI 草稿必須逐項確認。");
+        if (!confirmed.length) throw new Error("沒有已確認的字幕可匯出；AI 草稿必須逐項確認。");
+        for (const scope of selectedScopes) assertSubtitleScopeReviewed(project, scope);
+        return confirmed;
+      };
+      const confirmed = confirmedCues();
+      const approved = serializeSrt(confirmed);
+      const result = await exportSrt(confirmed, selected.outputPath, signal, () => {
+        if (serializeSrt(confirmedCues()) !== approved) throw new Error("字幕審核內容已變更，請重新確認後再輸出。");
+      });
       subtitleOutputTokens.delete(token);
-      return exportSrt(confirmed, selected.outputPath, signal);
+      return result;
     });
   });
   ipcMain.handle("subtitle:save-ai-draft", async (_event, token: string, scopes?: SubtitleTimelineScope[]) => {
@@ -3008,7 +3154,11 @@ export function registerIpc(
       return runSubtitleOutput(selected.context, async (signal) => {
         const reviewedCues = () => {
           if (!selected.draftCues?.length) throw new Error("找不到這份草稿的審核範圍，請重新保存 AI 草稿。");
-          const cuesById = new Map(store.getProject().subtitleCues.map((cue) => [cue.id, cue]));
+          const project = store.getProject();
+          // A CONFIRMED flag alone is insufficient after an edit to the corresponding timeline.
+          const scopes = new Set(selected.draftCues.map((cue) => cue.scope));
+          for (const scope of scopes) assertSubtitleScopeReviewed(project, scope);
+          const cuesById = new Map(project.subtitleCues.map((cue) => [cue.id, cue]));
           return selected.draftCues
             .map(({ id, scope }) => {
               const cue = cuesById.get(id);
@@ -3037,8 +3187,24 @@ export function registerIpc(
     },
   );
   ipcMain.handle("subtitle:cancel-export", () => subtitleExportController?.abort());
+  const assertYoutubeIdle = () => {
+    if (youtubeUploadController) throw new Error("已有 YouTube 上傳正在進行中。");
+    if (youtubeAuthController) throw new Error("YouTube 頻道連結正在進行中。");
+    if (youtubeConfigBusy) throw new Error("YouTube 帳號設定正在變更，請稍候。");
+  };
+  const withYoutubeConfig = async <T>(operation: () => Promise<T>) => {
+    assertYoutubeIdle();
+    youtubeConfigBusy = true;
+    try {
+      return await operation();
+    } finally {
+      youtubeConfigBusy = false;
+    }
+  };
   ipcMain.handle("youtube:get-settings", () => youtubeSettings.getSnapshot());
-  ipcMain.handle("youtube:update-settings", (_event, update: YoutubeSettingsUpdate) => youtubeSettings.update(update));
+  ipcMain.handle("youtube:update-settings", (_event, update: YoutubeSettingsUpdate) =>
+    withYoutubeConfig(() => youtubeSettings.update(update)),
+  );
   ipcMain.handle("youtube:choose-oauth-client", async (event) => {
     const window = BrowserWindow.fromWebContents(event.sender) ?? undefined;
     const options: Electron.OpenDialogOptions = {
@@ -3049,11 +3215,13 @@ export function registerIpc(
     };
     const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
     if (result.canceled || !result.filePaths[0]) return null;
-    await userPreferences.rememberDirectory("OAUTH_CLIENT", result.filePaths[0]);
-    return youtubeSettings.importOAuthClient(result.filePaths[0]);
+    return withYoutubeConfig(async () => {
+      await userPreferences.rememberDirectory("OAUTH_CLIENT", result.filePaths[0]);
+      return youtubeSettings.importOAuthClient(result.filePaths[0]);
+    });
   });
   ipcMain.handle("youtube:connect", async (event) => {
-    if (youtubeAuthController) throw new Error("YouTube 頻道連結正在進行中。");
+    assertYoutubeIdle();
     const controller = new AbortController();
     youtubeAuthController = controller;
     const cancelIfRendererCloses = () => controller.abort();
@@ -3066,8 +3234,13 @@ export function registerIpc(
     }
   });
   ipcMain.handle("youtube:cancel-connect", () => youtubeAuthController?.abort());
-  ipcMain.handle("youtube:disconnect", () => youtubeUpload.disconnect());
-  const confirmPartialPublication = async (output: { cancelled?: boolean; outputPath: string; jobId: string }) => {
+  ipcMain.handle("youtube:disconnect", () => withYoutubeConfig(() => youtubeUpload.disconnect()));
+  const confirmPartialPublication = async (output: {
+    cancelled?: boolean;
+    outputPath: string;
+    jobId: string;
+    validateSource?: () => Promise<void>;
+  }) => {
     if (!output.cancelled) return;
     const result = await dialog.showMessageBox({
       type: "warning",
@@ -3080,13 +3253,12 @@ export function registerIpc(
       noLink: true,
     });
     if (result.response !== 1) throw new Error("已取消發布未完整影片。");
-    const verified = await outputHistory.getForUpload(output.jobId);
-    if (verified.outputPath !== output.outputPath || !verified.cancelled) throw new Error("成品已變更，請重新確認。");
+    if (output.validateSource) await output.validateSource();
   };
   ipcMain.handle("youtube:upload", async (event, request: YoutubeUploadRequest) => {
     // Admission must be claimed synchronously, before the first await, so a
     // second click or retry cannot pass the busy check while the output lookup runs.
-    if (youtubeUploadController) throw new Error("已有 YouTube 上傳正在進行中。");
+    assertYoutubeIdle();
     const controller = new AbortController();
     youtubeUploadController = controller;
     const cancelIfRendererCloses = () => controller.abort();
@@ -3095,16 +3267,24 @@ export function registerIpc(
     let successfulUpload = false;
     try {
       const output =
-        request && typeof request.jobId === "string" ? await outputHistory.getForUpload(request.jobId) : undefined;
+        request && typeof request.jobId === "string"
+          ? await outputHistory.getForUpload(request.jobId, controller.signal)
+          : undefined;
       if (!output || output.purpose === "CLIP")
         throw new Error("單一時間段預覽不可直接上傳；請選擇正片、片頭、Shorts 或已確認的既有 MP4。");
       await confirmPartialPublication(output);
       if (controller.signal.aborted) throw new DOMException("YouTube 上傳已取消。", "AbortError");
       postSuccessPower.cancel("偵測到新的 YouTube 上傳；已取消先前排定的電源動作。");
       releasePowerGuard = renderPowerGuard.acquire();
-      const result = await youtubeUpload.upload(output.outputPath, request, controller.signal, (progress) => {
-        if (!event.sender.isDestroyed()) event.sender.send("youtube:upload-progress", progress);
-      });
+      const result = await youtubeUpload.upload(
+        output.outputPath,
+        request,
+        controller.signal,
+        (progress) => {
+          if (!event.sender.isDestroyed()) event.sender.send("youtube:upload-progress", progress);
+        },
+        output.validateSource,
+      );
       successfulUpload = completedYoutubeUploadQualifies(result);
       return result;
     } finally {
@@ -3112,7 +3292,7 @@ export function registerIpc(
       if (youtubeUploadController === controller) youtubeUploadController = undefined;
       releasePowerGuard?.();
       if (successfulUpload)
-        postSuccessPower.notifySuccess(
+        notifyPowerSuccess(
           "YOUTUBE_UPLOAD_SUCCESS",
           userPreferences.snapshot().renderDefaults.postSuccessPower ?? {
             enabled: false,
@@ -3124,17 +3304,22 @@ export function registerIpc(
   });
   ipcMain.handle("youtube:cancel-upload", () => youtubeUploadController?.abort());
   ipcMain.handle("youtube:retry-thumbnail", async (_event, videoId: string, thumbnailPath: string) => {
-    postSuccessPower.cancel("偵測到縮圖重試；已取消先前排定的電源動作。");
-    const releasePowerGuard = renderPowerGuard.acquire();
+    assertYoutubeIdle();
+    const controller = new AbortController();
+    youtubeUploadController = controller;
+    let releasePowerGuard: (() => void) | undefined;
     let succeeded = false;
     try {
-      const result = await youtubeUpload.retryThumbnail(videoId, thumbnailPath);
+      postSuccessPower.cancel("偵測到縮圖重試；已取消先前排定的電源動作。");
+      releasePowerGuard = renderPowerGuard.acquire();
+      const result = await youtubeUpload.retryThumbnail(videoId, thumbnailPath, controller.signal);
       succeeded = true;
       return result;
     } finally {
-      releasePowerGuard();
+      if (youtubeUploadController === controller) youtubeUploadController = undefined;
+      releasePowerGuard?.();
       if (succeeded)
-        postSuccessPower.notifySuccess(
+        notifyPowerSuccess(
           "YOUTUBE_UPLOAD_SUCCESS",
           userPreferences.snapshot().renderDefaults.postSuccessPower ?? {
             enabled: false,
@@ -3150,6 +3335,7 @@ export function registerIpc(
     if (!output || output.purpose === "CLIP")
       throw new Error("單一時間段預覽不可直接上傳；請選擇正片、片頭、Shorts 或已確認的既有 MP4。");
     await confirmPartialPublication(output);
+    await output.validateSource?.();
     return platformUploadHandoff.openYoutubeChrome(output.outputPath);
   });
   ipcMain.handle("platform-upload:open", async (_event, jobId: string, platform: BrowserUploadPlatform) => {
@@ -3157,6 +3343,7 @@ export function registerIpc(
     if (!output || output.purpose === "INTRO" || output.purpose === "CLIP")
       throw new Error("片頭／單一時間段預覽不可直接當正片投稿；請選擇正片或已確認的既有 MP4。");
     await confirmPartialPublication(output);
+    await output.validateSource?.();
     return platformUploadHandoff.open(output.outputPath, platform);
   });
   ipcMain.handle("platform-upload:open-portal", (_event, platform: BrowserUploadPlatform) =>
@@ -3167,9 +3354,11 @@ export function registerIpc(
   const blockingWorkReason = (options: { ignoreRenderAdmission?: boolean } = {}): string | undefined =>
     activityBlockReason({
       renderInFlight: renderPowerGuard.isActive,
-      renderPreflight: !options.ignoreRenderAdmission && renderAdmission.busy,
+      renderPreflight: !(options.ignoreRenderAdmission && schedulingPower) && renderAdmission.busy,
       projectSwitching: projectSwitchInProgress,
       backgroundWork: Boolean(
+        activity.isBusy(options.ignoreRenderAdmission && schedulingPower) ||
+        activeProjectScopedJobs > 0 ||
         importController ||
         introController ||
         voiceInputController ||

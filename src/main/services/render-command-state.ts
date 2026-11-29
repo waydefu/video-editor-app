@@ -17,8 +17,8 @@ export interface RenderCommandHandlers {
   cancel(): Promise<void>;
 }
 
-function redactLocalPaths(message: string): string {
-  return message.replace(/[A-Za-z]:\\[^\r\n"']+/g, "[本機路徑已隱藏]");
+export function redactLocalPaths(message: string): string {
+  return message.replace(/(?:[A-Za-z]:[\\/]|\\\\)[^\r\n"']+/g, "[本機路徑已隱藏]");
 }
 
 /**
@@ -62,6 +62,8 @@ export class RenderCommandState {
 
   resetProject(projectName: string): void {
     this.prepared = undefined;
+    this.pauseRequested = false;
+    this.releasePauseWaiters();
     this.jobGeneration += 1;
     this.snapshotValue = this.blank(projectName);
     this.events.emit("snapshot", this.snapshot());
@@ -83,6 +85,7 @@ export class RenderCommandState {
       audioMode: request.audioProcessing?.mode ?? "ORIGINAL_STEREO",
     };
     this.prepared = record;
+    this.jobGeneration += 1;
     this.patch({
       state: "PREPARED",
       prepared: true,
@@ -96,6 +99,7 @@ export class RenderCommandState {
   }
 
   clearPrepared(): void {
+    if (this.prepared) this.jobGeneration += 1;
     this.prepared = undefined;
     if (this.snapshotValue.state === "PREPARED") this.patch({ state: "IDLE", prepared: false });
     else this.patch({ prepared: false });
@@ -213,8 +217,6 @@ export class RenderCommandState {
     // Consume the prepared request in the same synchronous step that starts
     // preflight, so the snapshot never advertises a Start that is already running.
     const request = structuredClone(this.prepared.request);
-    this.prepared = undefined;
-    this.patch({ state: "PREFLIGHT", prepared: false, latestError: undefined });
     this.launch(() => this.handlers!.startPrepared(request));
   }
 
@@ -231,8 +233,13 @@ export class RenderCommandState {
   private launch(operation: () => Promise<ConcatRenderResult>): void {
     if (this.launchPending) throw new Error("轉檔正在預檢，請稍候。");
     this.launchPending = true;
+    this.prepared = undefined;
+    this.jobGeneration += 1;
     const generation = this.jobGeneration;
-    void operation()
+    this.patch({ state: "PREFLIGHT", prepared: false, latestError: undefined });
+    // Normalize synchronous handler exceptions into the same cleanup path.
+    void Promise.resolve()
+      .then(operation)
       .catch((error) => {
         // A rejected competing command must not mark another job as failed.
         if (generation === this.jobGeneration && !["RUNNING", "PAUSING", "PAUSED"].includes(this.snapshotValue.state))

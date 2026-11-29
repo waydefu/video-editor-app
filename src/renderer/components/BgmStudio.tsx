@@ -8,6 +8,7 @@ import {
   type ProjectManifest,
 } from "../../shared/domain";
 import { formatDuration } from "../format";
+import { useProjectOperationLifetime } from "../project-operation-lifetime";
 import { TimecodeInput } from "./TimecodeInput";
 import { SafeDefaultButton } from "./SafeDefaultButton";
 
@@ -18,11 +19,18 @@ interface Props {
   onClose(): void;
 }
 
+type EditableTrackField =
+  "sourceInMs" | "sourceOutMs" | "timelineInMs" | "timelineOutMs" | "fadeInMs" | "fadeOutMs" | "volumePercent";
+type TrackPatch = Partial<Pick<BgmTrack, EditableTrackField>>;
+
 export function BgmStudio({ project, timelineDurationMs, onProjectUpdated, onClose }: Props) {
-  const [drafts, setDrafts] = useState<BgmTrack[]>(() => structuredClone(project.bgmTracks));
-  const [sourceVolume, setSourceVolume] = useState(
-    project.sourceAudioVolumePercent ?? DEFAULT_SOURCE_AUDIO_VOLUME_PERCENT,
-  );
+  const captureOperation = useProjectOperationLifetime(project.id);
+  // Keep only the user's edited fields; other tracks and untouched metadata follow the newest project.
+  const [trackPatches, setTrackPatches] = useState<Map<string, TrackPatch>>(() => new Map());
+  const [sourceVolumeDraft, setSourceVolumeDraft] = useState<number>();
+  const sourceVolume = sourceVolumeDraft ?? project.sourceAudioVolumePercent ?? DEFAULT_SOURCE_AUDIO_VOLUME_PERCENT;
+  const drafts = project.bgmTracks.map((track) => ({ ...track, ...trackPatches.get(track.id) }));
+  const localDirty = trackPatches.size > 0 || sourceVolumeDraft !== undefined;
   const [youtubeUrls, setYoutubeUrls] = useState("");
   const [rightsConfirmed, setRightsConfirmed] = useState<Record<string, boolean>>({});
   const [includeTikTokTrending, setIncludeTikTokTrending] = useState(false);
@@ -34,15 +42,11 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated, onClo
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
-  const [localDirty, setLocalDirty] = useState(false);
   const [closePrompt, setClosePrompt] = useState(false);
 
   useEffect(() => {
-    if (!localDirty) setDrafts(structuredClone(project.bgmTracks));
-    else setNotice("專案在背景更新；目前未保存的配樂編輯仍保留，請保存目前曲目或重新載入。");
-    setSourceVolume(project.sourceAudioVolumePercent ?? DEFAULT_SOURCE_AUDIO_VOLUME_PERCENT);
     setSuggestionResult(project.musicSuggestionResult ? structuredClone(project.musicSuggestionResult) : undefined);
-  }, [project.bgmTracks, project.sourceAudioVolumePercent, project.musicSuggestionResult, project.updatedAt]);
+  }, [project.musicSuggestionResult]);
   useEffect(() => {
     void window.sourceApp
       .getUserPreferences()
@@ -52,15 +56,22 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated, onClo
       })
       .catch(() => undefined);
   }, []);
-  const patchTrack = (id: string, field: keyof BgmTrack, value: number) => {
-    setLocalDirty(true);
-    setDrafts((current) =>
-      current.map((track) => (track.id === id ? { ...track, [field]: Math.round(value * 1000) } : track)),
-    );
+  const patchTrackField = (id: string, field: EditableTrackField, value: number) => {
+    setTrackPatches((current) => {
+      const next = new Map(current);
+      next.set(id, { ...next.get(id), [field]: value });
+      return next;
+    });
   };
-  const patchPercent = (id: string, value: number) => {
-    setLocalDirty(true);
-    setDrafts((current) => current.map((track) => (track.id === id ? { ...track, volumePercent: value } : track)));
+  const patchTrack = (id: string, field: EditableTrackField, value: number) =>
+    patchTrackField(id, field, Math.round(value * 1000));
+  const patchPercent = (id: string, value: number) => patchTrackField(id, "volumePercent", value);
+  const clearTrackDraft = (id: string) => {
+    setTrackPatches((current) => {
+      const next = new Map(current);
+      next.delete(id);
+      return next;
+    });
   };
   const report = (reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason));
 
@@ -121,7 +132,7 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated, onClo
     setError(undefined);
     try {
       onProjectUpdated(await window.sourceApp.updateBgmTrack(track));
-      setLocalDirty(false);
+      clearTrackDraft(track.id);
       setNotice(`已保存 ${track.fileName} 的混音設定。`);
     } catch (reason) {
       report(reason);
@@ -134,7 +145,7 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated, onClo
     setError(undefined);
     try {
       onProjectUpdated(await window.sourceApp.setSourceAudioVolume(sourceVolume));
-      setLocalDirty(false);
+      setSourceVolumeDraft(undefined);
       setNotice(`素材原音預設已設為 ${sourceVolume}%。`);
     } catch (reason) {
       report(reason);
@@ -147,7 +158,6 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated, onClo
     setError(undefined);
     try {
       onProjectUpdated(await window.sourceApp.sequenceBgmTracks());
-      setLocalDirty(false);
       setNotice("已依目前清單順序，從影片開頭連續排列所有配樂。");
     } catch (reason) {
       report(reason);
@@ -157,25 +167,55 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated, onClo
   };
   const remove = async (track: BgmTrack) => {
     if (!confirm(`只從專案移除配樂「${track.fileName}」？\n本機 MP3 不會刪除。`)) return;
-    onProjectUpdated(await window.sourceApp.removeBgmTrack(track.id));
+    setBusy(true);
+    setError(undefined);
+    try {
+      onProjectUpdated(await window.sourceApp.removeBgmTrack(track.id));
+      clearTrackDraft(track.id);
+    } catch (reason) {
+      report(reason);
+    } finally {
+      setBusy(false);
+    }
   };
   const move = async (track: BgmTrack, index: number, delta: number) => {
+    setBusy(true);
+    setError(undefined);
     try {
       onProjectUpdated(await window.sourceApp.moveBgmTrack(track.id, index + delta));
     } catch (reason) {
       report(reason);
+    } finally {
+      setBusy(false);
     }
   };
   const requestClose = () => {
+    if (busy || suggesting) return;
     if (localDirty) setClosePrompt(true);
     else onClose();
   };
   const saveAndClose = async () => {
+    const isCurrent = captureOperation();
     setBusy(true);
     setError(undefined);
     try {
-      for (const track of drafts) onProjectUpdated(await window.sourceApp.updateBgmTrack(track));
-      setLocalDirty(false);
+      let latest = project;
+      for (const [id, patch] of trackPatches) {
+        const current = latest.bgmTracks.find(
+          (track) => track.id === id && track.resolutionStatus !== "NEEDS_LOCAL_FILE",
+        );
+        if (!current) throw new Error("未保存的配樂已不存在或不再可編輯，請確認專案後再離開。");
+        latest = await window.sourceApp.updateBgmTrack({ ...current, ...patch });
+        if (!isCurrent()) return;
+        onProjectUpdated(latest);
+        clearTrackDraft(id);
+      }
+      if (sourceVolumeDraft !== undefined) {
+        const updated = await window.sourceApp.setSourceAudioVolume(sourceVolumeDraft);
+        if (!isCurrent()) return;
+        onProjectUpdated(updated);
+        setSourceVolumeDraft(undefined);
+      }
       setClosePrompt(false);
       onClose();
     } catch (reason) {
@@ -261,7 +301,7 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated, onClo
             <span className="eyebrow">BGM · READ-ONLY SOURCES</span>
             <h2>配樂與混音</h2>
           </div>
-          <button className="icon-button" onClick={requestClose} aria-label="關閉">
+          <button className="icon-button" onClick={requestClose} disabled={busy || suggesting} aria-label="關閉">
             ×
           </button>
         </header>
@@ -280,7 +320,8 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated, onClo
                   min="0"
                   max={MAX_MIX_VOLUME_PERCENT}
                   value={sourceVolume}
-                  onChange={(event) => setSourceVolume(Number(event.target.value))}
+                  disabled={busy}
+                  onChange={(event) => setSourceVolumeDraft(Number(event.target.value))}
                 />
                 <span>%</span>
               </label>
@@ -454,7 +495,12 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated, onClo
           </section>
           <div className="bgm-list-toolbar">
             <span>{drafts.length} 首／筆，輸出會依清單與 Timeline 設定混入正片及片頭</span>
-            <button className="secondary-button" disabled={busy || !drafts.length} onClick={() => void sequence()}>
+            {trackPatches.size > 0 && <small>請先保存已編輯的曲目，再調整配樂順序。</small>}
+            <button
+              className="secondary-button"
+              disabled={busy || trackPatches.size > 0 || !drafts.length}
+              onClick={() => void sequence()}
+            >
               依清單連續排列
             </button>
           </div>
@@ -493,13 +539,21 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated, onClo
                       )}
                     </div>
                     <div>
-                      <button disabled={index === 0} onClick={() => void move(track, index, -1)}>
+                      <button
+                        disabled={busy || trackPatches.size > 0 || index === 0}
+                        onClick={() => void move(track, index, -1)}
+                      >
                         上移
                       </button>
-                      <button disabled={index === drafts.length - 1} onClick={() => void move(track, index, 1)}>
+                      <button
+                        disabled={busy || trackPatches.size > 0 || index === drafts.length - 1}
+                        onClick={() => void move(track, index, 1)}
+                      >
                         下移
                       </button>
-                      <button onClick={() => void remove(track)}>移除</button>
+                      <button disabled={busy} onClick={() => void remove(track)}>
+                        移除
+                      </button>
                     </div>
                   </header>
                   {track.resolutionStatus === "NEEDS_LOCAL_FILE" ? (
@@ -528,6 +582,7 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated, onClo
                         Timeline 開始
                         <TimecodeInput
                           label={`${track.fileName} Timeline 開始`}
+                          disabled={busy}
                           valueMs={track.timelineInMs}
                           maxMs={timelineDurationMs}
                           onChange={(value) => patchTrack(track.id, "timelineInMs", value / 1000)}
@@ -537,6 +592,7 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated, onClo
                         Timeline 結束
                         <TimecodeInput
                           label={`${track.fileName} Timeline 結束`}
+                          disabled={busy}
                           valueMs={track.timelineOutMs}
                           maxMs={timelineDurationMs}
                           onChange={(value) => patchTrack(track.id, "timelineOutMs", value / 1000)}
@@ -546,6 +602,7 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated, onClo
                         Source IN
                         <TimecodeInput
                           label={`${track.fileName} Source IN`}
+                          disabled={busy}
                           valueMs={track.sourceInMs}
                           maxMs={track.durationMs}
                           onChange={(value) => patchTrack(track.id, "sourceInMs", value / 1000)}
@@ -555,6 +612,7 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated, onClo
                         Source OUT
                         <TimecodeInput
                           label={`${track.fileName} Source OUT`}
+                          disabled={busy}
                           valueMs={track.sourceOutMs}
                           maxMs={track.durationMs}
                           onChange={(value) => patchTrack(track.id, "sourceOutMs", value / 1000)}
@@ -564,6 +622,7 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated, onClo
                         淡入
                         <TimecodeInput
                           label={`${track.fileName} 淡入`}
+                          disabled={busy}
                           valueMs={track.fadeInMs}
                           maxMs={track.durationMs}
                           onChange={(value) => patchTrack(track.id, "fadeInMs", value / 1000)}
@@ -573,6 +632,7 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated, onClo
                         淡出
                         <TimecodeInput
                           label={`${track.fileName} 淡出`}
+                          disabled={busy}
                           valueMs={track.fadeOutMs}
                           maxMs={track.durationMs}
                           onChange={(value) => patchTrack(track.id, "fadeOutMs", value / 1000)}
@@ -584,6 +644,7 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated, onClo
                           type="number"
                           min="0"
                           max={MAX_MIX_VOLUME_PERCENT}
+                          disabled={busy}
                           value={track.volumePercent}
                           onChange={(e) => patchPercent(track.id, Number(e.target.value))}
                         />
@@ -607,14 +668,14 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated, onClo
         </div>
         <footer className="settings-footer">
           <p>本機 MP3 不會被修改；待補、離線或不存在會阻擋影片輸出並指出曲名。YouTube 連結只作來源與授權紀錄。</p>
-          <button className="primary-button" onClick={requestClose}>
+          <button className="primary-button" disabled={busy || suggesting} onClick={requestClose}>
             完成
           </button>
         </footer>
         {closePrompt && (
           <div className="inline-close-guard" role="alertdialog" aria-label="配樂未保存">
             <strong>配樂有未保存修改</strong>
-            <p>要先保存所有曲目再離開，還是放棄這次修改？</p>
+            <p>要先保存本次未保存的配樂及素材原音設定再離開，還是放棄這次修改？</p>
             <button className="primary-button" disabled={busy} onClick={() => void saveAndClose()}>
               保存並離開
             </button>
@@ -622,7 +683,8 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated, onClo
               className="danger-secondary-button"
               disabled={busy}
               onClick={() => {
-                setLocalDirty(false);
+                setTrackPatches(new Map());
+                setSourceVolumeDraft(undefined);
                 setClosePrompt(false);
                 onClose();
               }}

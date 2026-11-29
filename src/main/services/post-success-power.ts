@@ -26,9 +26,10 @@ export function completedYoutubeUploadQualifies(result: Pick<YoutubeUploadResult
 }
 
 const SLEEP_SCRIPT = [
+  "$ErrorActionPreference = 'Stop';",
   "Add-Type -AssemblyName System.Windows.Forms;",
-  "[System.Windows.Forms.Application]::SetSuspendState(",
-  "[System.Windows.Forms.PowerState]::Suspend, $false, $false)",
+  "if (-not [System.Windows.Forms.Application]::SetSuspendState(",
+  "[System.Windows.Forms.PowerState]::Suspend, $false, $false)) { throw 'Windows refused suspend' }",
 ].join("");
 
 /** Fixed Windows commands only; no renderer value is ever interpolated. */
@@ -104,12 +105,12 @@ export class PostSuccessPowerScheduler {
   }
 
   notifySuccess(trigger: PostSuccessPowerTrigger, preference: PostSuccessPowerPreference): boolean {
-    if (!preference.enabled || preference.trigger !== trigger) return false;
+    if (!preference.enabled || preference.trigger !== trigger || this.current.state === "EXECUTING") return false;
+    this.clearTimer();
     if (this.isBusy()) {
       this.setStatus({ state: "CANCELLED", message: "偵測到仍在執行的轉檔或上傳，因此未安排電源動作。" });
       return false;
     }
-    this.clearTimer();
     const now = this.now();
     this.setStatus({
       state: "SCHEDULED",
@@ -120,8 +121,9 @@ export class PostSuccessPowerScheduler {
       secondsRemaining: this.countdownSeconds,
       message: "成功條件已滿足；可在倒數結束前取消。",
     });
-    this.interval = this.setIntervalFn(() => void this.tick(), 1_000);
-    return true;
+    // A subscriber can synchronously cancel the new countdown.
+    if (this.isScheduled) this.interval = this.setIntervalFn(() => void this.tick(), 1_000);
+    return this.isScheduled;
   }
 
   cancel(message = "使用者已取消自動電源動作。"): PostSuccessPowerStatus {
@@ -136,8 +138,18 @@ export class PostSuccessPowerScheduler {
     this.clearTimer();
   }
 
+  onSystemResume(): void {
+    if (this.current.state === "EXECUTING" && this.current.action === "HIBERNATE") this.setStatus({ state: "IDLE" });
+  }
+
   private async tick(): Promise<void> {
     if (this.current.state !== "SCHEDULED" || !this.current.executeAt || !this.current.action) return;
+    // Cancel on the first busy observation, not only at the deadline. A shorter
+    // task may complete before the deadline, but must not leave the old shutdown armed.
+    if (this.isBusy()) {
+      this.cancel("倒數期間開始了新的工作；已安全取消電源動作。");
+      return;
+    }
     const remaining = Math.max(0, Math.ceil((Date.parse(this.current.executeAt) - this.now()) / 1_000));
     if (remaining > 0) {
       this.setStatus({ ...this.current, secondsRemaining: remaining });
@@ -145,16 +157,6 @@ export class PostSuccessPowerScheduler {
     }
     const { action, trigger } = this.current;
     this.clearTimer();
-    if (this.isBusy()) {
-      this.setStatus({
-        state: "CANCELLED",
-        action,
-        trigger,
-        secondsRemaining: 0,
-        message: "倒數期間開始了新的轉檔或上傳；已安全取消電源動作。",
-      });
-      return;
-    }
     this.setStatus({
       state: "EXECUTING",
       action,
@@ -164,6 +166,9 @@ export class PostSuccessPowerScheduler {
     });
     try {
       await this.executor(windowsPowerCommand(action));
+      // SetSuspendState returns after the system wakes; don't leave a live
+      // app displaying EXECUTING forever or unable to schedule again.
+      if (action === "SLEEP") this.setStatus({ state: "IDLE" });
     } catch (error) {
       this.setStatus({
         state: "FAILED",

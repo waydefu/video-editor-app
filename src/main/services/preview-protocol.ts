@@ -5,7 +5,7 @@ import { Readable } from "node:stream";
 import { protocol } from "electron";
 import type { PreviewVariant } from "../../shared/domain";
 import { PreviewCache } from "./preview-cache";
-import { ProjectStore } from "./project-store";
+import type { ProjectStore } from "./project-store";
 import path from "node:path";
 import type { SubtitlePreviewService } from "./subtitle-preview";
 import type { OutputHistoryStore } from "./output-history";
@@ -74,20 +74,35 @@ export function registerPreviewProtocol(
   outputHistory?: OutputHistoryStore,
   audioPreviews?: AudioPreviewService,
 ): void {
-  let activeProjectId = store.getProject().id;
-  store.subscribe((event) => {
-    if (event.projectId !== activeProjectId) {
-      activeProjectId = event.projectId;
+  let activeContext = store.getProjectContext();
+  store.subscribe(() => {
+    // Reopening the same project ID also changes its runtime generation.
+    if (!store.isCurrentProjectContext(activeContext)) {
+      activeContext = store.getProjectContext();
       clearAuthorizedSubtitleVideos();
     }
   });
+  const assertCurrent = (context: ReturnType<ProjectStore["getProjectContext"]>) => {
+    if (!store.isCurrentProjectContext(context)) throw new Error("專案已切換，預覽已失效。");
+  };
+  // Cache URLs carry the expected asset version; never serve an updated file
+  // under an older immutable URL. Check again after asynchronous resolution.
+  const assertAssetVersion = (assetId: string, url: URL) => {
+    const expected = url.searchParams.get("key");
+    if (expected !== null && store.getAsset(assetId)?.previewCacheKey !== expected)
+      throw new Error("來源已變更，預覽已失效。");
+  };
+  const cacheControl = (url: URL) =>
+    url.searchParams.has("key") ? "private, max-age=31536000, immutable" : "private, no-store";
   protocol.handle("preview-media", async (request) => {
+    const context = store.getProjectContext();
     try {
       const url = new URL(request.url);
       if (url.hostname === "audio-preview" && audioPreviews) {
         const cacheKey = url.pathname.split("/").filter(Boolean)[0] ?? "";
         const filePath = await audioPreviews.resolveExisting(cacheKey);
         const fileStat = await stat(filePath);
+        assertCurrent(context);
         const range = parseHttpByteRange(request.headers.get("range"), fileStat.size);
         const headers = { "Accept-Ranges": "bytes", "Content-Type": "audio/mp4", "Cache-Control": "private, no-store" };
         if (range)
@@ -132,6 +147,7 @@ export function registerPreviewProtocol(
         if (!filePath || ![".jpg", ".jpeg", ".png"].includes(extension))
           return new Response("Not found", { status: 404 });
         const fileStat = await stat(filePath);
+        assertCurrent(context);
         if (!fileStat.isFile() || fileStat.size <= 0) return new Response("Not found", { status: 404 });
         return new Response(streamBody(filePath), {
           headers: {
@@ -145,13 +161,16 @@ export function registerPreviewProtocol(
         const parts = url.pathname.split("/").filter(Boolean);
         const assetId = parts[0] ?? "";
         const thumbnailKey = parts[1] ?? "";
+        assertAssetVersion(assetId, url);
         const filePath = await cache.resolveIntroThumbnailExisting(assetId, thumbnailKey);
         const fileStat = await stat(filePath);
+        assertCurrent(context);
+        assertAssetVersion(assetId, url);
         return new Response(streamBody(filePath), {
           headers: {
             "Content-Length": String(fileStat.size),
             "Content-Type": "image/jpeg",
-            "Cache-Control": "private, max-age=31536000, immutable",
+            "Cache-Control": cacheControl(url),
           },
         });
       }
@@ -184,6 +203,7 @@ export function registerPreviewProtocol(
         if (!track?.sourcePath || track.resolutionStatus === "NEEDS_LOCAL_FILE")
           return new Response("Not found", { status: 404 });
         const fileStat = await stat(track.sourcePath);
+        assertCurrent(context);
         if (!fileStat.isFile() || fileStat.size <= 0) return new Response("Not found", { status: 404 });
         const range = parseHttpByteRange(request.headers.get("range"), fileStat.size);
         const headers = {
@@ -208,6 +228,7 @@ export function registerPreviewProtocol(
         const cacheKey = url.pathname.split("/").filter(Boolean)[0];
         const filePath = await subtitlePreviews.resolveExisting(cacheKey ?? "");
         const fileStat = await stat(filePath);
+        assertCurrent(context);
         const range = parseHttpByteRange(request.headers.get("range"), fileStat.size);
         if (range)
           return new Response(streamBody(filePath, range.start, range.end), {
@@ -231,17 +252,20 @@ export function registerPreviewProtocol(
       }
       const parts = url.pathname.split("/").filter(Boolean);
       const assetId = parts[0];
-      const variant = VARIANTS[parts[1]];
+      const variant = Object.hasOwn(VARIANTS, parts[1]) ? VARIANTS[parts[1]] : undefined;
       if (url.hostname !== "cache" || !assetId || !variant) {
         return new Response("Not found", { status: 404 });
       }
 
+      assertAssetVersion(assetId, url);
       const clipKey = parts[2];
       const filePath =
         variant === "VIDEO_CLIP_PROXY"
           ? await cache.resolveClipExisting(assetId, clipKey ?? "")
           : await cache.resolveExisting(assetId, variant);
       const fileStat = await stat(filePath);
+      assertCurrent(context);
+      assertAssetVersion(assetId, url);
       const range =
         variant === "VIDEO_PROXY" || variant === "VIDEO_CLIP_PROXY"
           ? parseHttpByteRange(request.headers.get("range"), fileStat.size)
@@ -254,7 +278,7 @@ export function registerPreviewProtocol(
             "Content-Range": `bytes ${range.start}-${range.end}/${fileStat.size}`,
             "Content-Length": String(range.end - range.start + 1),
             "Content-Type": mimeType(variant),
-            "Cache-Control": "private, max-age=31536000, immutable",
+            "Cache-Control": cacheControl(url),
           },
         });
       }
@@ -264,7 +288,7 @@ export function registerPreviewProtocol(
           "Accept-Ranges": "bytes",
           "Content-Length": String(fileStat.size),
           "Content-Type": mimeType(variant),
-          "Cache-Control": "private, max-age=31536000, immutable",
+          "Cache-Control": cacheControl(url),
         },
       });
     } catch (error) {
@@ -273,6 +297,7 @@ export function registerPreviewProtocol(
   });
 
   protocol.handle("source-media", async (request) => {
+    const context = store.getProjectContext();
     try {
       const url = new URL(request.url);
       const assetId = url.pathname.split("/").filter(Boolean)[0];
@@ -280,6 +305,8 @@ export function registerPreviewProtocol(
         const videoPath = resolveSubtitleVideo(assetId);
         if (!videoPath) return new Response("Not found", { status: 404 });
         const file = await stat(videoPath);
+        assertCurrent(context);
+        if (!file.isFile() || file.size <= 0) return new Response("Not found", { status: 404 });
         const range = parseHttpByteRange(request.headers.get("range"), file.size);
         const headers = {
           "Accept-Ranges": "bytes",
@@ -302,7 +329,10 @@ export function registerPreviewProtocol(
       const asset = store.getAsset(assetId);
       if (!asset || asset.kind !== "VIDEO" || asset.sourcePolicy !== "READ_ONLY")
         return new Response("Not found", { status: 404 });
+      assertAssetVersion(assetId, url);
       const fileStat = await stat(asset.sourcePath);
+      assertCurrent(context);
+      assertAssetVersion(assetId, url);
       if (!fileStat.isFile()) return new Response("Source unavailable", { status: 404 });
       const range = parseHttpByteRange(request.headers.get("range"), fileStat.size);
       const baseHeaders = {

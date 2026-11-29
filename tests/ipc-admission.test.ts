@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ProjectStore } from "../src/main/services/project-store";
 import { registerIpc } from "../src/main/ipc";
+import { PostSuccessPowerScheduler } from "../src/main/services/post-success-power";
 
 const mock = vi.hoisted(() => ({
   handlers: new Map<string, Function>(),
@@ -254,6 +255,143 @@ describe("S-04 deliberate partial publication", () => {
     mock.partialChoice = 1;
     await expect(invoke("platform-upload:open", "partial", "TIKTOK")).resolves.toEqual({ message: "opened" });
     expect(open).toHaveBeenCalledExactlyOnceWith("partial.mp4", "TIKTOK");
-    expect(getForUpload).toHaveBeenCalledTimes(3);
+    expect(getForUpload).toHaveBeenCalledTimes(2);
   });
+});
+
+it("cancellation during resume preflight prevents the actual render from starting and releases admission", async () => {
+  let finish!: (value: unknown) => void;
+  const pending = new Promise((resolve) => (finish = resolve));
+  const analyzeResumeStorage = vi.fn(() => pending);
+  const resume = vi.fn();
+  const benchmark = vi.fn(async () => ({ ok: true }));
+  const { invoke } = await setup((args) => {
+    args[3] = { analyzeResumeStorage, resume };
+    args[20] = { acquire: () => () => {} };
+    args[22] = { run: benchmark };
+    args[26] = { cancel: () => {}, isScheduled: false };
+  });
+  const running = invoke("concat:resume", "abcdef01").catch((cause: Error) => cause.name);
+  await vi.waitFor(() => expect(analyzeResumeStorage).toHaveBeenCalledOnce());
+  await invoke("concat:cancel");
+  finish({ canResumeWithoutCleanup: true });
+  expect(await running).toBe("AbortError");
+  expect(resume).not.toHaveBeenCalled();
+  await expect(invoke("render-benchmark:run")).resolves.toEqual({ ok: true });
+});
+
+it("checkpoint movement claims the render admission before any asynchronous operation", async () => {
+  let finish!: (value: unknown) => void;
+  const pending = new Promise((resolve) => (finish = resolve));
+  const move = vi.fn(() => pending);
+  const benchmark = vi.fn(async () => ({ ok: true }));
+  const { invoke } = await setup((args) => {
+    args[3] = { executeResumeStoragePlan: move };
+    args[20] = { acquire: () => () => {} };
+    args[22] = { run: benchmark };
+  });
+  const moving = invoke("concat:execute-resume-storage-plan", {
+    checkpointId: "abcdef01",
+    planId: "plan",
+    artifactIds: ["artifact"],
+  });
+  await vi.waitFor(() => expect(move).toHaveBeenCalledOnce());
+  await expect(invoke("render-benchmark:run")).rejects.toThrow(/效能測試/);
+  await expect(invoke("project:new")).rejects.toThrow(/作業正在進行/);
+  expect(benchmark).not.toHaveBeenCalled();
+  finish({});
+  await moving;
+  await expect(invoke("render-benchmark:run")).resolves.toEqual({ ok: true });
+});
+
+it("rejects visual subtitle reentry while the first request is still in source selection", async () => {
+  let finish!: (value: unknown) => void;
+  const pending = new Promise((resolve) => (finish = resolve));
+  const snapshot = vi.fn().mockReturnValueOnce(pending).mockResolvedValue({ outputs: [] });
+  const { invoke } = await setup((args) => {
+    args[15] = { snapshot };
+  });
+  const first = invoke("subtitle:visual-job:start", {}).catch((cause: Error) => cause.message);
+  await vi.waitFor(() => expect(snapshot).toHaveBeenCalledTimes(1));
+  await expect(invoke("subtitle:visual-job:start", {})).rejects.toThrow(/進行中/);
+  expect(snapshot).toHaveBeenCalledTimes(1);
+  finish({ outputs: [] });
+  expect(await first).toContain("找不到可分析");
+  await expect(invoke("subtitle:visual-job:start", {})).rejects.toThrow(/找不到可分析/);
+  expect(snapshot).toHaveBeenCalledTimes(2);
+});
+
+it("YouTube account mutation, authentication and a thumbnail retry cannot race an upload", async () => {
+  let finish!: (value: unknown) => void;
+  const pending = new Promise((resolve) => (finish = resolve));
+  const upload = vi.fn(async () => uploadOk);
+  const connect = vi.fn();
+  const disconnect = vi.fn(async () => ({ disconnected: true }));
+  const retryThumbnail = vi.fn();
+  const update = vi.fn();
+  const { invoke } = await setup((args) => {
+    args[12] = { update };
+    args[13] = { upload, connect, disconnect, retryThumbnail };
+    args[15] = { getForUpload: () => pending };
+    args[20] = { acquire: () => () => {} };
+    args[26] = { cancel: () => {}, notifySuccess: () => {} };
+  });
+  const uploading = invoke("youtube:upload", { jobId: "one" });
+  for (const [channel, ...params] of [
+    ["youtube:connect"],
+    ["youtube:disconnect"],
+    ["youtube:retry-thumbnail", "video", "thumbnail.jpg"],
+    ["youtube:update-settings", {}],
+  ])
+    await expect(invoke(channel as string, ...params)).rejects.toThrow(/已有 YouTube 上傳/);
+  expect(connect).not.toHaveBeenCalled();
+  expect(disconnect).not.toHaveBeenCalled();
+  expect(retryThumbnail).not.toHaveBeenCalled();
+  expect(update).not.toHaveBeenCalled();
+  finish(outputOk);
+  await uploading;
+  await expect(invoke("youtube:disconnect")).resolves.toEqual({ disconnected: true });
+});
+
+it("cancels an already scheduled power action when the user disables it in preferences", async () => {
+  const scheduler = new PostSuccessPowerScheduler({ executor: vi.fn(async () => undefined) });
+  const original = { enabled: true, trigger: "RENDER_SUCCESS", action: "SHUTDOWN" } as const;
+  const disabled = { ...original, enabled: false };
+  scheduler.notifySuccess("RENDER_SUCCESS", original);
+  try {
+    const { invoke } = await setup((args) => {
+      args[16] = { update: vi.fn(async () => ({ renderDefaults: { postSuccessPower: disabled } })) };
+      args[26] = scheduler;
+    });
+    await invoke("preferences:update", { renderDefaults: { postSuccessPower: disabled } });
+    expect(scheduler.status().state).toBe("CANCELLED");
+  } finally {
+    scheduler.stop();
+  }
+});
+
+it("cancels a scheduled power action immediately even when saving the disable preference fails", async () => {
+  const scheduler = new PostSuccessPowerScheduler({ executor: vi.fn(async () => undefined) });
+  const original = { enabled: true, trigger: "RENDER_SUCCESS", action: "SHUTDOWN" } as const;
+  const disabled = { ...original, enabled: false };
+  let rejectWrite!: (reason: Error) => void;
+  const pending = new Promise((_resolve, reject) => {
+    rejectWrite = reject;
+  });
+  scheduler.notifySuccess("RENDER_SUCCESS", original);
+  try {
+    const { invoke } = await setup((args) => {
+      args[16] = { update: vi.fn(() => pending) };
+      args[26] = scheduler;
+    });
+    const result = invoke("preferences:update", { renderDefaults: { postSuccessPower: disabled } });
+    const rejection = expect(result).rejects.toThrow("disk full");
+    const stateAtRequest = scheduler.status().state;
+    rejectWrite(new Error("disk full"));
+    await rejection;
+    expect(stateAtRequest).toBe("CANCELLED");
+    expect(scheduler.status().state).toBe("CANCELLED");
+  } finally {
+    scheduler.stop();
+  }
 });

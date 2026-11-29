@@ -2,7 +2,7 @@ import { mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { vi, it, expect, afterEach } from "vitest";
-import { ProjectStore } from "../src/main/services/project-store";
+import { ProjectStore, projectSubtitleSnapshotToken } from "../src/main/services/project-store";
 import { MediaProbe } from "../src/main/services/media-probe";
 import { SourceService } from "../src/main/services/source-service";
 import { registerIpc } from "../src/main/ipc";
@@ -93,4 +93,51 @@ it("R1-14: promotion publishes the human-confirmed correction", async () => {
   expect(await readFile(mock.output, "utf8")).toContain("Human correction");
   expect(await readFile(mock.output, "utf8")).not.toContain("AI original");
   await expect(invoke("subtitle:promote-ai-draft", token, "OVERWRITE")).rejects.toThrow(/授權已失效/);
+});
+
+it("rejects a same-project standalone workspace export using another project's stale token", async () => {
+  const { invoke } = await setup();
+  const { token } = await invoke("subtitle:choose-output", "test");
+  await invoke("project:new");
+  await expect(invoke("subtitle:workspace:export", "nonexistent", token)).rejects.toThrow(/授權已失效/);
+  await expect(readFile(mock.output, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("requires a separate SRT output for each timeline scope", async () => {
+  const { root, store, invoke } = await setup();
+  await addPhoto(root, store);
+  await store.setSubtitleCues([{ ...cue, reviewStatus: "CONFIRMED" }]);
+  const { token } = await invoke("subtitle:choose-output", "test");
+  await expect(invoke("subtitle:export", token, ["MAIN", "INTRO"])).rejects.toThrow(/單一時間軸/);
+  await expect(readFile(mock.output, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("refuses confirmed subtitles after their timeline revision changes", async () => {
+  const { root, store, invoke } = await setup();
+  await addPhoto(root, store);
+  const { token } = await invoke("subtitle:choose-output", "test");
+  const current = store.getProject();
+  // Represent a legacy/stale manifest where CONFIRMED flags survive a revision bump.
+  vi.spyOn(store, "getProject").mockReturnValue({
+    ...current,
+    subtitleCues: [{ ...cue, reviewStatus: "CONFIRMED" }],
+    mainTimelineRevision: 2,
+    mainSubtitleReviewRevision: 1,
+  });
+  await expect(invoke("subtitle:export", token, ["MAIN"])).rejects.toThrow(/時間線已變更/);
+  await expect(readFile(mock.output, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("subtitle save IPC forwards its expected snapshot token and refuses to overwrite a newer edit", async () => {
+  const { root, store, invoke } = await setup();
+  await addPhoto(root, store);
+  await store.setSubtitleCues([{ ...cue, reviewStatus: "CONFIRMED" }]);
+  const staleToken = projectSubtitleSnapshotToken(store.getProject());
+  const newer = { ...cue, text: "newer edit", reviewStatus: "CONFIRMED" as const };
+  await store.setSubtitleCues([newer]);
+  await expect(invoke("subtitle:set-cues", [cue], staleToken)).rejects.toThrow(/字幕|時間線/);
+  expect(store.getProject().subtitleCues).toEqual([expect.objectContaining({ text: newer.text })]);
+  const currentToken = projectSubtitleSnapshotToken(store.getProject());
+  await expect(invoke("subtitle:set-cues", [{ ...newer, text: "approved edit" }], currentToken)).resolves.toBeDefined();
+  expect(store.getProject().subtitleCues[0].text).toBe("approved edit");
 });

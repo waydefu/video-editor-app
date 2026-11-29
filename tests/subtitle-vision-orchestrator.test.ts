@@ -96,4 +96,59 @@ describe("subtitle vision orchestration", () => {
       }),
     ).rejects.toThrow(/Resume 已過期/);
   });
+  it("checks cache content and reanalyzes an invalid or wrongly bound frame", async () => {
+    const cached = {
+      frameId: "wrong frame",
+      startMs: -1,
+      endMs: 1000,
+      text: "cached",
+      confidence: 1,
+      provenance: ["VISIBLE"],
+    };
+    const cache = { get: async () => [cached], set: vi.fn(async () => undefined) } as unknown as SubtitleVisionCache;
+    const provider: SubtitleVisionProvider = {
+      kind: "OPENAI",
+      version: "mock",
+      analyzeBatch: vi.fn(async () => ({ drafts: [] })),
+    };
+    const result = await runSubtitleVisionDrafts([frame(0)], provider, cache);
+    expect(result.drafts).toEqual([]);
+    expect(provider.analyzeBatch).toHaveBeenCalledOnce();
+    expect(result.progress.cacheHits).toBe(0);
+  });
+
+  it("cancels even if the last provider ignores the abort signal", async () => {
+    const controller = new AbortController();
+    const cache = { get: async () => undefined, set: vi.fn(async () => undefined) };
+    const provider: SubtitleVisionProvider = {
+      kind: "OPENAI",
+      version: "mock",
+      analyzeBatch: async () => {
+        controller.abort();
+        return { drafts: [] };
+      },
+    };
+    await expect(
+      runSubtitleVisionDrafts([frame(0)], provider, cache, { signal: controller.signal }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(cache.set).not.toHaveBeenCalled();
+  });
+
+  it("rejects stale resume when actual prompt context or duration changes", async () => {
+    const provider: SubtitleVisionProvider = {
+      kind: "OPENAI",
+      version: "mock",
+      analyzeBatch: async () => ({ drafts: [] }),
+    };
+    const original = frame(0);
+    const first = await runSubtitleVisionDrafts([original], provider, memoryCache());
+    await expect(
+      runSubtitleVisionDrafts([{ ...original, context: { projectName: "changed" } }], provider, memoryCache(), {
+        resume: first,
+      }),
+    ).rejects.toThrow(/Resume 已過期/);
+    await expect(
+      runSubtitleVisionDrafts([{ ...original, videoDurationMs: 3000 }], provider, memoryCache(), { resume: first }),
+    ).rejects.toThrow(/Resume 已過期/);
+  });
 });

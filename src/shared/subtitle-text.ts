@@ -19,14 +19,23 @@ export const SUBTITLE_CUE_POSITION_LARGE_NUDGE_PERCENT = 5;
 export const SUBTITLE_WRAP_CHINESE_DEFAULT = 12;
 export const SUBTITLE_WRAP_ENGLISH_MIXED_DEFAULT = 20;
 
+const glyphSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+function glyphs(text: string): string[] {
+  return Array.from(glyphSegmenter.segment(text), ({ segment }) => segment);
+}
+
 export function splitLongToken(token: string, maxLength: number): string[] {
+  const limit = Number.isFinite(maxLength) ? Math.max(1, Math.floor(maxLength)) : SUBTITLE_WRAP_CHINESE_DEFAULT;
+  const characters = glyphs(token);
   const parts: string[] = [];
-  for (let index = 0; index < token.length; index += maxLength) parts.push(token.slice(index, index + maxLength));
+  for (let index = 0; index < characters.length; index += limit)
+    parts.push(characters.slice(index, index + limit).join(""));
   return parts;
 }
 
 export function wrapSubtitleText(text: string, maxCharacters: number): string[] {
-  const limit = Math.max(4, Math.floor(maxCharacters));
+  const limit = Number.isFinite(maxCharacters) ? Math.max(4, Math.floor(maxCharacters)) : SUBTITLE_WRAP_CHINESE_DEFAULT;
   const explicit = text.replace(/\r/g, "").split("\n");
   const result: string[] = [];
   for (const paragraph of explicit) {
@@ -40,7 +49,7 @@ export function wrapSubtitleText(text: string, maxCharacters: number): string[] 
     let line = "";
     for (const token of tokens) {
       const candidate = line ? `${line} ${token}` : token;
-      if (candidate.length <= limit) line = candidate;
+      if (glyphs(candidate).length <= limit) line = candidate;
       else {
         if (line) result.push(line);
         line = token;

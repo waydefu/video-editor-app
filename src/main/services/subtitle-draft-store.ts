@@ -6,6 +6,7 @@ import type { SubtitleCue } from "../../shared/domain";
 import { validateSubtitleCues } from "../../shared/editing-rules";
 import { parseSrt } from "./subtitle-import";
 import { serializeSrt } from "./subtitle-export";
+import { fileVersion, sameFileVersion } from "./file-version";
 
 export const MAX_SUBTITLE_DRAFT_CUE_DURATION_MS = 10 * 60 * 1000;
 
@@ -185,9 +186,27 @@ export async function promoteSubtitleAiDraft(
         console.warn("已發佈字幕，但無法清理暫存檔。", error);
       });
     } else {
-      if (choice === "BACKUP" && officialExists) backupPath = await backupOfficialWithoutClobber(officialPath);
+      let backedUpVersion: ReturnType<typeof fileVersion> | undefined;
+      if (choice === "BACKUP" && officialExists) {
+        const original = await lstat(officialPath);
+        if (!original.isFile()) throw new Error("正式字幕路徑已變更，請重新確認發佈。");
+        backedUpVersion = fileVersion(original);
+        backupPath = await backupOfficialWithoutClobber(officialPath);
+      }
       if (options.signal?.aborted) throw new DOMException("字幕草稿發佈已取消。", "AbortError");
       options.validateBeforeCommit?.();
+      // The default BACKUP choice promises to preserve the replaced subtitle.
+      // If another editor saved the official SRT during the copy, the backup
+      // may no longer represent that file. Leave both files and re-preflight.
+      if (backedUpVersion) {
+        const current = await lstat(officialPath).catch(() => undefined);
+        if (!current?.isFile() || !sameFileVersion(backedUpVersion, current))
+          throw new Error("正式字幕在備份期間已變更，已保留現有字幕與備份；請重新確認發佈。");
+        if (options.signal?.aborted) throw new DOMException("字幕草稿發佈已取消。", "AbortError");
+        // The project/workflow may have changed while awaiting the file check.
+        options.validateBeforeCommit?.();
+      }
+      if (options.signal?.aborted) throw new DOMException("字幕草稿發佈已取消。", "AbortError");
       await rename(partialPath, officialPath);
     }
     return { cancelled: false, outputPath, backupPath };
