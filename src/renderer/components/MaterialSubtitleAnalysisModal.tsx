@@ -7,6 +7,7 @@ import type {
   SubtitleCue,
   SubtitleTimelineScope,
 } from "../../shared/domain";
+import { projectSubtitleSnapshotToken } from "../../shared/subtitle-snapshot-token";
 import { formatDuration } from "../format";
 
 interface MaterialSubtitleAnalysisModalProps {
@@ -134,7 +135,10 @@ export function MaterialSubtitleAnalysisModal({
         reviewStatus: overlapByDraft.has(cue.id) ? ("DRAFT" as const) : ("CONFIRMED" as const),
         userEdited: true,
       }));
-      const updated = await window.sourceApp.setSubtitleCues([...project.subtitleCues, ...reviewed]);
+      const updated = await window.sourceApp.setSubtitleCues(
+        [...project.subtitleCues, ...reviewed],
+        projectSubtitleSnapshotToken(project),
+      );
       onProjectUpdated(updated);
       onNotice?.(
         hasOverlap

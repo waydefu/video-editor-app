@@ -227,3 +227,28 @@ describe("portable update state priority (R2-04)", () => {
     }
   });
 });
+
+describe("portable update concurrency", () => {
+  it("prevents a slow Check from overwriting a concurrent download's state", async () => {
+    const fixture = await updateFixture();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const fetcher = releaseFetch({ version: "0.89.0" });
+    const underlying = fetcher.getMockImplementation()!;
+    fetcher.mockImplementationOnce(async (...args) => {
+      await gate;
+      return underlying(...args);
+    });
+    const service = new PortableUpdateService("0.88.0", true, fixture.updateRoot, fixture.keyPath, fetcher);
+    const slowCheck = service.check();
+    try {
+      // Check is an update operation too; it must exclude later
+      // writes/removals of the staged archive until its result is published.
+      await expect(service.download()).rejects.toThrow(/更新作業正在進行/);
+    } finally {
+      release();
+      await slowCheck.catch(() => undefined);
+      await rm(fixture.root, { recursive: true, force: true });
+    }
+  });
+});

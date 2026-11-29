@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile, rename } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -334,4 +334,46 @@ describe("secure YouTube preview upload", () => {
     ).rejects.toThrow(/多次未確認/);
     expect(uploads).toBe(5);
   });
+});
+
+it("never reads a replacement MP4 swapped in during upload authorization", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "youtube-swap-"));
+  roots.push(root);
+  const clientPath = path.join(root, "oauth.json");
+  await writeFile(
+    clientPath,
+    JSON.stringify({ installed: { client_id: "12345678.apps.googleusercontent.com", client_secret: "secret-value" } }),
+  );
+  const settings = new YoutubeSettingsStore(root, protector, browsers);
+  await settings.initialize();
+  await settings.importOAuthClient(clientPath);
+  await settings.saveConnection("refresh", "channel-1", "漫步風光");
+  const outputPath = path.join(root, "preview.mp4");
+  await writeFile(outputPath, "approved");
+  let bytesSent = "";
+  const fetcher = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes("oauth2.googleapis.com/token")) {
+      await rename(outputPath, path.join(root, "original.mp4"));
+      await writeFile(outputPath, "replaced");
+      return Response.json({ access_token: "token" });
+    }
+    if (url.includes("uploadType=resumable"))
+      return new Response(null, {
+        status: 200,
+        headers: { location: "https://www.googleapis.com/upload/youtube/v3/videos?upload_id=test" },
+      });
+    bytesSent = Buffer.from(init?.body as Buffer).toString();
+    return Response.json({ id: "abc12345XYZ" });
+  }) as unknown as typeof fetch;
+  await expect(
+    new YoutubeUploadService(settings, browsers, fetcher).upload(outputPath, {
+      jobId: "job",
+      title: "預覽",
+      description: "",
+      privacyStatus: "unlisted",
+      madeForKids: false,
+    }),
+  ).rejects.toThrow(/變更|改變/);
+  expect(bytesSent).toBe("");
 });

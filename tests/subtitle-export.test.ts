@@ -99,3 +99,31 @@ describe("UTF-8 SRT export", () => {
     );
   });
 });
+
+it("rejects mixing separate Intro and Main time origins into one SRT before changing existing files", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "srt-mixed-scopes-"));
+  roots.push(root);
+  const output = path.join(root, "existing.srt");
+  await writeFile(output, "keep me");
+  const cues = [
+    { id: "intro", startMs: 0, endMs: 1000, text: "intro", timelineScope: "INTRO" as const },
+    { id: "main", startMs: 0, endMs: 1000, text: "main", timelineScope: "MAIN" as const },
+  ];
+  await expect(exportSrt(cues, output)).rejects.toThrow(/分別匯出/);
+  expect(await readFile(output, "utf8")).toBe("keep me");
+  expect(await readdir(root)).toEqual(["existing.srt"]);
+});
+
+it("performs final approval validation before replacing the SRT", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "srt-approval-"));
+  roots.push(root);
+  const output = path.join(root, "existing.srt");
+  await writeFile(output, "old");
+  await expect(
+    exportSrt([{ id: "a", startMs: 0, endMs: 1000, text: "new" }], output, undefined, () => {
+      throw new Error("review stale");
+    }),
+  ).rejects.toThrow("review stale");
+  expect(await readFile(output, "utf8")).toBe("old");
+  expect(await readdir(root)).toEqual(["existing.srt"]);
+});

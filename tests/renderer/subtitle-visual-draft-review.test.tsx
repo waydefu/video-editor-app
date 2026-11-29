@@ -3,6 +3,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SubtitleStudio } from "../../src/renderer/components/SubtitleStudio";
+import { projectSubtitleSnapshotToken } from "../../src/shared/subtitle-snapshot-token";
 import type { AppApi, ProjectManifest, SubtitleCue } from "../../src/shared/domain";
 
 function makeCue(id: string, startMs: number, text: string, overrides: Partial<SubtitleCue> = {}): SubtitleCue {
@@ -18,7 +19,11 @@ function makeCue(id: string, startMs: number, text: string, overrides: Partial<S
   };
 }
 
-function setup(cues: SubtitleCue[]) {
+function setup(
+  cues: SubtitleCue[],
+  projectOverrides: Partial<ProjectManifest> = {},
+  apiOverrides: Partial<AppApi> = {},
+) {
   const project = {
     id: "visual-draft-review",
     sources: [],
@@ -27,6 +32,7 @@ function setup(cues: SubtitleCue[]) {
     subtitleCues: cues,
     aiStoryContext: { topic: "森林旅行", storySummary: "" },
     timelineTransitionSeconds: 0.3,
+    ...projectOverrides,
   } as unknown as ProjectManifest;
   const setSubtitleCues = vi.fn(async (next: SubtitleCue[]) => ({ ...project, subtitleCues: next }));
   const regenerateSubtitleVisualCue = vi.fn(async () => ({ text: "AI 重新產生文字", confidence: 0.88 }));
@@ -47,22 +53,124 @@ function setup(cues: SubtitleCue[]) {
     })),
     getSubtitleAnalysisVideo: vi.fn(async () => ({ reason: "NONE" as const })),
     regenerateSubtitleVisualCue,
+    ...apiOverrides,
   } as unknown as AppApi;
   Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
-  render(
+  const studio = (snapshot: ProjectManifest) => (
     <SubtitleStudio
-      project={project}
+      project={snapshot}
       timelineDurationMs={20_000}
       onProjectUpdated={vi.fn()}
       onOpenAiSettings={vi.fn()}
       onClose={vi.fn()}
-    />,
+    />
   );
-  return { setSubtitleCues, regenerateSubtitleVisualCue };
+  const rendered = render(studio(project));
+  return {
+    setSubtitleCues,
+    regenerateSubtitleVisualCue,
+    project,
+    rerender: (next: ProjectManifest) => rendered.rerender(studio(next)),
+  };
 }
 
 describe("SubtitleStudio AI visual draft review tools", () => {
   afterEach(cleanup);
+
+  it("does not downgrade valid Main subtitles when only the Intro revision is stale", async () => {
+    const intro = makeCue("intro", 0, "舊片頭", { timelineScope: "INTRO", reviewStatus: "CONFIRMED" });
+    const main = makeCue("main", 0, "已確認正片", { reviewStatus: "CONFIRMED" });
+    const { setSubtitleCues, project } = setup([intro, main], {
+      timelineRevision: 3,
+      subtitleTimelineRevision: 2,
+      mainTimelineRevision: 2,
+      mainSubtitleReviewRevision: 2,
+      introTimelineRevision: 3,
+      introSubtitleReviewRevision: 2,
+    });
+    expect(screen.getByRole("button", { name: "匯出 1 筆已確認 SRT" })).toBeEnabled();
+    fireEvent.change(screen.getByLabelText("直接編輯第 1 筆字幕"), { target: { value: "正片微調" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存未確認修改" }));
+    await waitFor(() =>
+      expect(setSubtitleCues).toHaveBeenCalledWith(
+        expect.arrayContaining([
+          expect.objectContaining({ id: "intro", reviewStatus: "DRAFT" }),
+          expect.objectContaining({ id: "main", reviewStatus: "CONFIRMED", text: "正片微調" }),
+        ]),
+        projectSubtitleSnapshotToken(project),
+      ),
+    );
+  });
+
+  it("refuses to overwrite a newer background subtitle list while local editing is dirty", async () => {
+    const original = makeCue("main", 0, "舊字幕");
+    const { project, rerender, setSubtitleCues } = setup([original]);
+    fireEvent.change(screen.getByLabelText("直接編輯第 1 筆字幕"), { target: { value: "本機人工修改" } });
+    rerender({ ...project, subtitleCues: [original, makeCue("new", 4_000, "背景新增字幕")] });
+    expect(screen.getByLabelText("直接編輯第 1 筆字幕")).toHaveValue("本機人工修改");
+    fireEvent.click(screen.getByRole("button", { name: "保存未確認修改" }));
+    expect(await screen.findByText(/不能覆蓋背景更新/)).toBeInTheDocument();
+    expect(setSubtitleCues).not.toHaveBeenCalled();
+  });
+
+  it("does not regenerate against an older saved list when manual edits are still pending", async () => {
+    const generateAiSubtitles = vi.fn();
+    const { setSubtitleCues } = setup([makeCue("main", 0, "字幕")], {}, { generateAiSubtitles });
+    fireEvent.change(screen.getByLabelText("直接編輯第 1 筆字幕"), { target: { value: "尚未保存的修改" } });
+    fireEvent.click(screen.getByRole("button", { name: "AI 知識型字幕草稿" }));
+    expect(await screen.findByText(/請先保存目前尚未確認的字幕修改/)).toBeInTheDocument();
+    expect(generateAiSubtitles).not.toHaveBeenCalled();
+    expect(setSubtitleCues).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("直接編輯第 1 筆字幕")).toHaveValue("尚未保存的修改");
+  });
+
+  it("saves the latest local draft before writing .ai-draft.srt", async () => {
+    const chooseSubtitleOutput = vi.fn(async () => ({ token: "draft-token", displayPath: "draft.srt" }));
+    const saveSubtitleAiDraft = vi.fn(async () => ({
+      draftPath: "draft.ai-draft.srt",
+      cueCount: 1,
+      officialExists: false,
+      defaultChoice: "BACKUP" as const,
+    }));
+    const promoteSubtitleAiDraft = vi.fn();
+    const { setSubtitleCues, project } = setup(
+      [makeCue("main", 0, "原始草稿")],
+      {},
+      {
+        chooseSubtitleOutput,
+        saveSubtitleAiDraft,
+        promoteSubtitleAiDraft,
+      },
+    );
+    fireEvent.change(screen.getByLabelText("直接編輯第 1 筆字幕"), { target: { value: "人工更正草稿" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存 1 筆 .ai-draft.srt" }));
+    await waitFor(() => expect(saveSubtitleAiDraft).toHaveBeenCalledWith("draft-token", ["MAIN"]));
+    expect(setSubtitleCues).toHaveBeenCalledWith(
+      [expect.objectContaining({ text: "人工更正草稿" })],
+      projectSubtitleSnapshotToken(project),
+    );
+    expect(setSubtitleCues.mock.invocationCallOrder[0]).toBeLessThan(saveSubtitleAiDraft.mock.invocationCallOrder[0]);
+    expect(screen.getByRole("button", { name: "保存未確認修改" })).toBeDisabled();
+  });
+
+  it("does not write locally edited cues when the user cancels the export file picker", async () => {
+    const chooseSubtitleOutput = vi.fn(async () => null);
+    const exportSubtitles = vi.fn();
+    const { setSubtitleCues } = setup(
+      [makeCue("main", 0, "原始字幕", { reviewStatus: "CONFIRMED" })],
+      {},
+      {
+        chooseSubtitleOutput,
+        exportSubtitles,
+      },
+    );
+    fireEvent.change(screen.getByLabelText("直接編輯第 1 筆字幕"), { target: { value: "人工更正" } });
+    fireEvent.click(screen.getByRole("button", { name: "匯出 1 筆已確認 SRT" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "保存未確認修改" })).toBeEnabled());
+    expect(chooseSubtitleOutput).toHaveBeenCalledOnce();
+    expect(setSubtitleCues).not.toHaveBeenCalled();
+    expect(exportSubtitles).not.toHaveBeenCalled();
+  });
 
   it("keeps review controls in a keyboard-scrollable body and exposes AI settings", () => {
     const onOpenAiSettings = vi.fn();

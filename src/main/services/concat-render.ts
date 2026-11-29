@@ -24,6 +24,8 @@ import type {
   RenderVideoCodec,
   RenderRuntimePolicy,
   InsertionAudioPlan,
+  IntroSuggestion,
+  RenderClipSelection,
   InsertionSfxEvent,
   ProjectManifest,
   ResumeCompatibilityReport,
@@ -53,6 +55,7 @@ import { ProjectStore } from "./project-store";
 import { SourceService } from "./source-service";
 import { MediaProbe } from "./media-probe";
 import { finalizePartialOutput } from "./atomic-output";
+import { fileVersion, sameFileVersion } from "./file-version";
 import { assertOutputPathNotProtected, protectedProjectPaths } from "./protected-output-path";
 import { imageDurationMs, mainRenderSelections } from "../../shared/editing-rules";
 import { introSegmentsForOutput } from "../../shared/intro-duration";
@@ -76,7 +79,11 @@ import type { RenderHardwareService } from "./render-hardware";
 import { RenderElapsedTracker } from "./render-elapsed";
 import { sanitizeAudioProcessingOptions } from "./audio-processing";
 import { ORIENTATION_NORMALIZER_VERSION, orientationNormalizationFilter } from "../../shared/media-orientation";
-import { buildInsertionAudioPlan } from "../../shared/insertion-audio-plan";
+import {
+  buildInsertionAudioPlan,
+  resolveShortsIntroSelections,
+  resolveShortsMainSelections,
+} from "../../shared/insertion-audio-plan";
 import { buildInsertionAudioPostArguments } from "./insertion-audio-render";
 import {
   DiskSpacePauseError,
@@ -2678,7 +2685,7 @@ export class ConcatRenderService {
             ? "至少需要一個固定時間段才能輸出。"
             : "正片沒有可供輸出的保留片段。",
       );
-    const project = this.store.getProject();
+    const projectContext = this.store.getProjectContext();
     const audioProcessing = sanitizeAudioProcessingOptions(request.audioProcessing);
     const videoCodec = request.videoCodec ?? "H264";
     if (
@@ -2691,6 +2698,20 @@ export class ConcatRenderService {
     )
       throw new Error("影片編碼格式無效。只支援 NVIDIA NVENC、Intel QSV 或 CPU H.265／H.264。");
     await this.hardwareService?.assertCodecAvailable(videoCodec);
+    if (path.extname(outputPath).toLowerCase() !== ".mp4") throw new Error("串連預覽必須輸出為 MP4。");
+    onProgress({ phase: "PREPARING", percent: 0, outTimeMs: 0, expectedDurationMs: 0 });
+    for (const assetId of new Set(request.orderedAssetIds)) {
+      assertSafeHexId(assetId, "Asset ID");
+      await this.sources.ensureMetadata(assetId, signal, projectContext);
+    }
+    if (!this.store.isCurrentProjectContext(projectContext))
+      throw new Error("轉檔預檢期間專案已切換，請重新選擇片段。");
+    // Metadata refresh may update the timeline; validate against one fresh
+    // snapshot and use that same snapshot for video, audio, subtitles and cache keys.
+    // User edits during later awaits affect the next render, not this one.
+    const project = this.store.getProject();
+    let shortsIntroSegments: IntroSuggestion[] = [];
+    let shortsMainSelections: RenderClipSelection[] = [];
     const introTargetDurationMs = project.introTargetDurationMs ?? DEFAULT_INTRO_TARGET_DURATION_MS;
     const outputIntroSegments = introSegmentsForOutput(project.introSegments, project.introSegmentMaxDurationMs);
     if (purpose === "CONCAT") {
@@ -2758,22 +2779,29 @@ export class ConcatRenderService {
       if (!request.shortsPortrait) throw new Error("Shorts 必須使用 9:16 直式輸出。");
       if (request.shortsMaxDurationSec !== 60 && request.shortsMaxDurationSec !== 180)
         throw new Error("Shorts 長度上限只支援 60 或 180 秒。");
+      if (request.shortsSource !== undefined && request.shortsSource !== "INTRO" && request.shortsSource !== "MAIN")
+        throw new Error("Shorts 片段來源無效。");
       const requested = request.clipSelections;
-      const allowed = request.shortsSource === "INTRO" ? project.introSegments : mainRenderSelections(project);
-      if (!requested?.length) throw new Error("Shorts 至少需要一段已選片段。");
       if (
-        requested.some(
-          (clip) =>
-            !allowed.some(
-              (candidate) =>
-                candidate.assetId === clip.assetId && candidate.inMs === clip.inMs && candidate.outMs === clip.outMs,
-            ),
-        )
+        !requested?.length ||
+        request.orderedAssetIds.length !== requested.length ||
+        request.orderedAssetIds.some((id, index) => id !== requested[index].assetId)
       )
-        throw new Error("Shorts 包含不在目前片頭／正片清單內的片段。");
+        throw new Error("Shorts 至少需要一段已選片段，且來源順序應一致。");
+      if (request.shortsSource === "MAIN") shortsMainSelections = resolveShortsMainSelections(project, requested);
+      else shortsIntroSegments = resolveShortsIntroSelections(project, requested);
       if (request.prependIntro) throw new Error("Shorts 不會靜默串接 16:9 Intro；請在 Shorts 頁明確選擇片段。");
+      // Timeline subtitles refer to the persisted order; refuse edited subsets
+      // rather than silently burning subtitles onto the wrong clip.
+      if (request.subtitleBurnIn?.enabled) {
+        const sameTimeline =
+          request.shortsSource === "MAIN"
+            ? JSON.stringify(shortsMainSelections) === JSON.stringify(mainRenderSelections(project))
+            : shortsIntroSegments.length === outputIntroSegments.length &&
+              shortsIntroSegments.every((segment, index) => segment.id === outputIntroSegments[index].id);
+        if (!sameTimeline) throw new Error("刪減或重新排序的 Shorts 尚未支援對應字幕；請關閉字幕嵌入後輸出。");
+      }
     }
-    if (path.extname(outputPath).toLowerCase() !== ".mp4") throw new Error("串連預覽必須輸出為 MP4。");
     const mainStartCard =
       purpose === "CONCAT" && request.prependIntro
         ? validateMainStartCardOptions(request.mainStartCard ?? DEFAULT_MAIN_START_CARD_OPTIONS)
@@ -2795,13 +2823,12 @@ export class ConcatRenderService {
         }
       : undefined;
 
-    onProgress({ phase: "PREPARING", percent: 0, outTimeMs: 0, expectedDurationMs: 0 });
+    const snapshotAssets = new Map(project.sources.map((asset) => [asset.id, asset]));
     const assetsById = new Map<string, SourceAsset>();
     for (const assetId of new Set(request.orderedAssetIds)) {
-      assertSafeHexId(assetId, "Asset ID");
-      const asset = this.store.getAsset(assetId);
+      const asset = snapshotAssets.get(assetId);
       if (!asset) throw new Error("串連清單包含不存在或不適用的來源。");
-      assetsById.set(assetId, await this.sources.ensureMetadata(assetId, signal));
+      assetsById.set(assetId, asset);
     }
     const assets = request.orderedAssetIds.map((assetId) => assetsById.get(assetId)!);
     const sourceStatMatchesManifest = new Map<string, boolean>();
@@ -2816,6 +2843,8 @@ export class ConcatRenderService {
         );
       }),
     );
+    if ([...sourceStatMatchesManifest.values()].some((matches) => !matches))
+      throw new Error("轉檔預檢期間來源檔案已變更，請重新整理素材後再試。");
     if (
       assets.some(
         (asset) => asset.metadataState !== "READY" || (asset.kind === "VIDEO" && !asset.mediaInfo?.durationMs),
@@ -2846,7 +2875,8 @@ export class ConcatRenderService {
     const inputs: ConcatInput[] = assets.map((asset, index) => {
       const isIntroClip =
         purpose === "INTRO" ||
-        (purpose === "CONCAT" && Boolean(request.prependIntro) && index < project.introSegments.length);
+        (purpose === "SHORTS" && request.shortsSource !== "MAIN") ||
+        (purpose === "CONCAT" && Boolean(request.prependIntro) && index < outputIntroSegments.length);
       const selectedColorPreset = colorPreset(project.colorSettings.introPresetId);
       const applyColor =
         isIntroClip || ((purpose === "CONCAT" || purpose === "CLIP") && project.colorSettings.applyToMain);
@@ -2856,8 +2886,13 @@ export class ConcatRenderService {
             ? MAX_IMAGE_DURATION_MS
             : imageDurationMs(asset)
           : asset.mediaInfo!.durationMs!;
-      const introRange = request.clipSelections?.[index];
-      const requestedRange = request.clipSelections?.[index] ?? asset.previewRange;
+      const introRange =
+        purpose === "SHORTS"
+          ? request.shortsSource === "MAIN"
+            ? shortsMainSelections[index]
+            : shortsIntroSegments[index]
+          : request.clipSelections?.[index];
+      const requestedRange = introRange ?? asset.previewRange;
       if (introRange?.assetId !== asset.id) {
         throw new Error("片段範圍與來源影片不一致。");
       }
@@ -2899,7 +2934,10 @@ export class ConcatRenderService {
         // All photo SFX is now represented by the canonical post-audio plan.
         photoSoundEnabled: false,
         ...(isIntroClip
-          ? { insertionAudioInstanceId: outputIntroSegments[index]?.id, insertionAudioScope: "INTRO" as const }
+          ? {
+              insertionAudioInstanceId: (purpose === "SHORTS" ? shortsIntroSegments : outputIntroSegments)[index]?.id,
+              insertionAudioScope: "INTRO" as const,
+            }
           : introRange?.mediaInsertionId
             ? { insertionAudioInstanceId: introRange.mediaInsertionId, insertionAudioScope: "MAIN" as const }
             : {}),
@@ -2936,13 +2974,14 @@ export class ConcatRenderService {
         },
       });
     }
-    const currentProject = this.store.getProject();
+    const currentProject = project;
     const insertionAudioPlan = buildInsertionAudioPlan(currentProject, {
       purpose,
       transitionSeconds: request.transitionSeconds,
       prependIntro: request.prependIntro,
       mainStartCard,
       shortsSource: request.shortsSource,
+      clipSelections: request.clipSelections,
       includeBgm: request.includeBgm,
     });
     const timedSfxInputs = insertionAudioPlan.sfxEvents;
@@ -3185,7 +3224,13 @@ export class ConcatRenderService {
           request.renderTemporaryFolder,
         );
       } else {
-        checkpoint = existing;
+        // An implicit resume of a matching job must also go through the
+        // copy-on-write migration path. Never write changes into legacy state.
+        checkpoint =
+          existing.checkpointProducer === "v0.82"
+            ? existing
+            : await this.checkpoints.importResumeRecoveryCopy(currentProject.id, existing.checkpointId);
+        if (!checkpoint) throw new Error("無法建立舊版續轉副本，原始 checkpoint 保持不變。");
         if (existing.pictureBaseSignature) {
           pictureBaseSignature = existing.pictureBaseSignature;
           finalAudioSignature = finalInsertionAudioSignature(
@@ -3454,7 +3499,11 @@ export class ConcatRenderService {
         throw new Error("字幕翻譯與嵌入服務尚未初始化，已阻擋輸出。");
       const subtitleOptions = validateSubtitleBurnInOptions(request.subtitleBurnIn);
       const subtitleOutputScope =
-        purpose === "INTRO" ? "INTRO" : purpose === "CONCAT" && request.prependIntro ? "MAIN_WITH_INTRO" : "MAIN";
+        purpose === "INTRO" || (purpose === "SHORTS" && request.shortsSource !== "MAIN")
+          ? "INTRO"
+          : purpose === "CONCAT" && request.prependIntro
+            ? "MAIN_WITH_INTRO"
+            : "MAIN";
       const confirmedCues = project.subtitleCues.filter(
         (cue) =>
           (cue.reviewStatus ?? "CONFIRMED") === "CONFIRMED" &&
@@ -3476,7 +3525,7 @@ export class ConcatRenderService {
         signal,
       );
       const introClipCount =
-        purpose === "INTRO"
+        subtitleOutputScope === "INTRO"
           ? (request.clipSelections?.length ?? 0)
           : request.prependIntro
             ? outputIntroSegments.length
@@ -3503,7 +3552,6 @@ export class ConcatRenderService {
     }
     let lowMemoryStageCount = 1;
     let resumedSegmentCount = 0;
-    let renderSucceeded = false;
     let preserveBasePartial = false;
     let preserveAudioPartial = false;
     const activeFfmpegPids = new Set<number>();
@@ -3953,9 +4001,19 @@ export class ConcatRenderService {
       });
       // Re-check file identity at commit time, after FFmpeg, so a source linked or
       // created during rendering is never replaced even by a confirmed overwrite.
-      await assertOutputPathNotProtected(outputPath, protectedProjectPaths(this.store.getProject()));
+      await assertOutputPathNotProtected(outputPath, [
+        ...protectedProjectPaths(project),
+        ...protectedProjectPaths(this.store.getProject()),
+      ]);
+      let outputFileVersion: ConcatRenderResult["outputFileVersion"];
+      const finishedPartial = await stat(audioPartialPath);
+      if (!finishedPartial.isFile() || finishedPartial.size <= 0) throw new Error("成品暫存檔案驗證失敗。");
       try {
-        await finalizePartialOutput(audioPartialPath, outputPath, { allowOverwrite });
+        outputFileVersion =
+          (await finalizePartialOutput(audioPartialPath, outputPath, {
+            allowOverwrite,
+            captureVersion: fileVersion(finishedPartial),
+          })) ?? null;
       } catch (error) {
         // A refused commit keeps the finished partial so the user can recover it.
         preserveAudioPartial = true;
@@ -3964,11 +4022,14 @@ export class ConcatRenderService {
       diskMonitor.releaseTempJob("audio-temp");
       const outputStat = await stat(outputPath);
       if (!outputStat.isFile() || outputStat.size <= 0) throw new Error("輸出檔案驗證失敗。");
+      if (outputFileVersion && !sameFileVersion(outputStat, outputFileVersion)) outputFileVersion = null;
       const terminalTiming = await elapsedTracker.finish(cancelled ? "CANCELLED" : "COMPLETED");
       const result: ConcatRenderResult = {
         jobId: randomUUID(),
         outputPath,
-        sizeBytes: outputStat.size,
+        // Never attribute a concurrently replaced output's bytes to this render.
+        sizeBytes: finishedPartial.size,
+        outputFileVersion,
         expectedDurationMs: completedDurationMs,
         transitionSeconds: request.transitionSeconds,
         resolution: request.resolution,
@@ -4012,8 +4073,13 @@ export class ConcatRenderService {
         pictureBaseSignature,
         finalAudioSignature,
       };
-      renderSucceeded = true;
-      if (checkpoint) await this.checkpoints.complete(currentProject.id, checkpoint.checkpointId);
+      // The final output is already committed and validated. An inaccessible
+      // state/TEMP volume must not turn it into a failed render or rewrite an
+      // already completed checkpoint as FAILED.
+      if (checkpoint)
+        await this.checkpoints.complete(currentProject.id, checkpoint.checkpointId).catch((error: unknown) => {
+          console.warn("影片已完成，但無法清理續轉資料。", error);
+        });
       emitProgress({
         phase: "FINALIZING",
         percent: 100,
@@ -4133,22 +4199,20 @@ export class ConcatRenderService {
         checkpoint?.segments.filter((segment) => segment.status === "COMPLETED").length ?? 0,
       );
     } finally {
-      if (!preserveBasePartial) await rm(partialPath, { force: true });
-      await rm(filterScriptPath, { force: true });
-      if (!preserveAudioPartial) await rm(audioPartialPath, { force: true });
-      await rm(audioFilterScriptPath, { force: true });
-      if (checkpoint && renderSucceeded) await rm(checkpoint.workRoot, { recursive: true, force: true });
-      if (mainStartTextPaths)
-        await Promise.all([
-          rm(mainStartTextPaths.line1, { force: true }),
-          rm(mainStartTextPaths.line2, { force: true }),
-        ]);
+      const cleanup = async (filePath: string) => {
+        if (filePath)
+          await rm(filePath, { force: true }).catch((error: unknown) => {
+            console.warn("無法清理本次轉檔暫存檔案。", error);
+          });
+      };
+      if (!preserveBasePartial) await cleanup(partialPath);
+      await cleanup(filterScriptPath);
+      if (!preserveAudioPartial) await cleanup(audioPartialPath);
+      await cleanup(audioFilterScriptPath);
+      if (mainStartTextPaths) await Promise.all([cleanup(mainStartTextPaths.line1), cleanup(mainStartTextPaths.line2)]);
       if (watermarkTextPaths)
-        await Promise.all([
-          rm(watermarkTextPaths.chinese, { force: true }),
-          rm(watermarkTextPaths.english, { force: true }),
-        ]);
-      await subtitleCleanup?.();
+        await Promise.all([cleanup(watermarkTextPaths.chinese), cleanup(watermarkTextPaths.english)]);
+      await subtitleCleanup?.().catch((error: unknown) => console.warn("無法清理本次字幕暫存檔案。", error));
     }
   }
 }

@@ -6,6 +6,7 @@ import { normalizedPathIdentity, previewCacheKey } from "./identity";
 import { MediaProbe } from "./media-probe";
 import {
   isStaleProjectContextError,
+  StaleProjectContextError,
   type ProjectContext,
   type SourceTechnicalPatch,
   ProjectStore,
@@ -157,11 +158,12 @@ export class SourceService {
     // Checked again at the commit point: an abort during the last ADDING step must not add anything.
     // All assets are committed in one write, so an abort here means no earlier items were committed either.
     if (signal?.aborted) return emptyCancelledResult(this.store.getProject());
-    let updated: ProjectManifest;
+    let committed: Awaited<ReturnType<ProjectStore["addImportedAssets"]>>;
     try {
-      updated = assets.length > 0 ? await this.store.addAssets(assets, context) : this.store.getProject();
+      committed = await this.store.addImportedAssets(assets, context, signal);
     } catch (error) {
-      if (isStaleProjectContextError(error)) return emptyCancelledResult(this.store.getProject());
+      if (isStaleProjectContextError(error) || (error as Error).name === "AbortError")
+        return emptyCancelledResult(this.store.getProject());
       throw error;
     }
     onProgress?.({
@@ -171,12 +173,12 @@ export class SourceService {
     });
     return {
       cancelled: false,
-      addedCount: assets.length,
-      duplicateCount,
+      addedCount: committed.addedAssetIds.length,
+      duplicateCount: duplicateCount + assets.length - committed.addedAssetIds.length,
       unsupportedCount,
       errors: errors.slice(0, 25),
-      project: updated,
-      addedAssetIds: assets.map((asset) => asset.id),
+      project: committed.project,
+      addedAssetIds: committed.addedAssetIds,
     };
   }
 
@@ -204,14 +206,27 @@ export class SourceService {
         metadataError: error instanceof Error ? error.message : String(error),
       };
     }
+    // A probe may outlive a file replacement even when no other job refreshed the manifest.
+    const afterProbe = await stat(asset.sourcePath);
+    if (
+      !afterProbe.isFile() ||
+      afterProbe.size !== guard.sizeBytes ||
+      afterProbe.mtime.toISOString() !== guard.fileModifiedAt
+    ) {
+      await this.refreshAsset(assetId, ctx);
+      throw new Error("來源檔案在讀取中繼資料時已變更，請重新讀取。");
+    }
+    throwIfAborted(signal);
     return this.applyTechnicalPatch(ctx, assetId, guard, patch);
   }
 
   async refreshAsset(assetId: string, context?: ProjectContext): Promise<SourceAsset> {
     const ctx = context ?? this.store.getProjectContext();
+    if (!this.store.isCurrentProjectContext(ctx)) throw new StaleProjectContextError();
     const asset = this.store.getAsset(assetId);
     if (!asset) throw new Error("找不到來源項目。");
     const current = await stat(asset.sourcePath);
+    if (!this.store.isCurrentProjectContext(ctx)) throw new StaleProjectContextError();
     if (!current.isFile()) throw new Error("來源路徑已不是檔案。");
     const modifiedAt = current.mtime.toISOString();
     const expectedPreviewCacheKey = previewCacheKey({
@@ -236,7 +251,12 @@ export class SourceService {
           }
         : {}),
     };
-    return this.applyTechnicalPatch(ctx, assetId, { sourcePath: asset.sourcePath }, patch);
+    return this.applyTechnicalPatch(
+      ctx,
+      assetId,
+      { sourcePath: asset.sourcePath, sizeBytes: asset.sizeBytes, fileModifiedAt: asset.fileModifiedAt },
+      patch,
+    );
   }
 
   private async applyTechnicalPatch(

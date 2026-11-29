@@ -141,6 +141,7 @@ export class RemoteControlServer {
   private readonly pairingRates = new Map<string, RateRecord>();
   // Bumped by every stop; a request admitted under an older generation must not dispatch commands.
   private generation = 0;
+  private pendingStops = 0;
   private lifecycle: Promise<void> = Promise.resolve();
   private unsubscribe?: () => void;
   private statusListener?: (status: RemoteControlStatus) => void;
@@ -156,7 +157,12 @@ export class RemoteControlServer {
   }
 
   stop(): Promise<RemoteControlStatus> {
-    return this.serialize(() => this.stopNow());
+    // Revoke immediately, even if the shutdown itself is queued behind QR generation.
+    this.generation += 1;
+    this.pendingStops += 1;
+    return this.serialize(() => this.stopNow()).finally(() => {
+      this.pendingStops -= 1;
+    });
   }
 
   // start and stop run one at a time, so a concurrent caller waits and then receives the complete state.
@@ -171,7 +177,8 @@ export class RemoteControlServer {
 
   private async startNow(): Promise<RemoteControlStatus> {
     if (this.server) return this.status();
-    this.addresses = lanAddresses();
+    // The HTTP listener binds only one address; do not advertise other unusable interfaces.
+    this.addresses = lanAddresses().slice(0, 1);
     const server = createServer((request, response) => void this.handle(request, response));
     this.server = server;
     try {
@@ -184,7 +191,7 @@ export class RemoteControlServer {
       });
       this.port = (server.address() as { port: number }).port;
       this.unsubscribe = this.renderState.subscribe((snapshot) => this.broadcast(snapshot));
-      await this.rotatePairing();
+      await this.rotatePairingNow();
       return this.status();
     } catch (error) {
       // A failed bind or QR setup must not leave a phantom "enabled" server.
@@ -221,13 +228,19 @@ export class RemoteControlServer {
     return this.status();
   }
 
-  async rotatePairing(): Promise<RemoteControlStatus> {
+  rotatePairing(): Promise<RemoteControlStatus> {
+    return this.serialize(() => this.rotatePairingNow());
+  }
+
+  private async rotatePairingNow(): Promise<RemoteControlStatus> {
     if (!this.server || !this.port) throw new Error("請先啟動 iPhone 遠端控制。");
     const raw = token();
+    // Publish the token and its QR image together, only after successful encoding.
+    const url = this.pairingUrl(raw);
+    const qrDataUrl = await QRCode.toDataURL(url, { width: 320, margin: 2, errorCorrectionLevel: "M" });
     this.rawPairingToken = raw;
     this.pairing = { tokenHash: hash(raw), expiresAt: Date.now() + PAIRING_TTL_MS, consumed: false };
-    const url = this.pairingUrl();
-    this.qrDataUrl = await QRCode.toDataURL(url, { width: 320, margin: 2, errorCorrectionLevel: "M" });
+    this.qrDataUrl = qrDataUrl;
     this.notifyStatus();
     return this.status();
   }
@@ -244,9 +257,9 @@ export class RemoteControlServer {
     };
   }
 
-  private pairingUrl(): string {
+  private pairingUrl(raw = this.rawPairingToken ?? ""): string {
     const address = this.addresses[0] ?? "127.0.0.1";
-    return `http://${address}:${this.port}/#pair=${encodeURIComponent(this.rawPairingToken ?? "")}`;
+    return `http://${address}:${this.port}/#pair=${encodeURIComponent(raw)}`;
   }
 
   private notifyStatus(): void {
@@ -298,6 +311,7 @@ export class RemoteControlServer {
   // Run after an awaited body and right before dispatch: the admission checked earlier may have been revoked since.
   private stillAuthorized(request: IncomingMessage, session: SessionRecord, generation: number): boolean {
     return (
+      this.pendingStops === 0 &&
       generation === this.generation &&
       this.sessions.get(session.key) === session &&
       this.sessionValid(session) &&
@@ -326,7 +340,12 @@ export class RemoteControlServer {
 
   private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const generation = this.generation;
+    const jobGeneration = this.renderState.currentJobGeneration();
     try {
+      if (!this.server || this.pendingStops > 0) {
+        json(response, 401, { error: "遠端控制授權已失效，請重新掃描 QR Code。" });
+        return;
+      }
       if (
         !isPrivateLanAddress(request.socket.remoteAddress) ||
         !this.allowedHost(request) ||
@@ -354,6 +373,8 @@ export class RemoteControlServer {
         const body = await readJsonBody(request);
         const raw = typeof body.token === "string" ? body.token : "";
         if (
+          this.pendingStops > 0 ||
+          generation !== this.generation ||
           !this.pairing ||
           this.pairing.consumed ||
           this.pairing.expiresAt <= Date.now() ||
@@ -417,6 +438,10 @@ export class RemoteControlServer {
           json(response, 401, { error: "遠端控制授權已失效，請重新掃描 QR Code。" });
           return;
         }
+        if (jobGeneration !== this.renderState.currentJobGeneration()) {
+          json(response, 409, { error: "轉檔工作已變更，請重新確認目前的工作。" });
+          return;
+        }
         if (!["RUNNING", "PAUSING", "PAUSED"].includes(this.renderState.snapshot().state)) {
           json(response, 409, { error: "目前沒有可取消的轉檔工作。" });
           return;
@@ -437,6 +462,10 @@ export class RemoteControlServer {
         const body = await readJsonBody(request);
         if (!this.stillAuthorized(request, authenticatedSession, generation)) {
           json(response, 401, { error: "遠端控制授權已失效，請重新掃描 QR Code。" });
+          return;
+        }
+        if (jobGeneration !== this.renderState.currentJobGeneration()) {
+          json(response, 409, { error: "轉檔工作已變更，請重新確認目前的工作。" });
           return;
         }
         if (

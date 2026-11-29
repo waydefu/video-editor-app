@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -267,6 +267,112 @@ describe("persistent render checkpoint", () => {
     );
     await store.complete(checkpoint.projectId, checkpoint.checkpointId);
     expect(await store.load(checkpoint.projectId)).toBeUndefined();
+    expect(await store.offer(checkpoint.projectId)).toBeUndefined();
+  });
+
+  it("accepts both 1440p landscape and portrait intermediate dimensions", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "checkpoint-2k-"));
+    roots.push(root);
+    const store = new RenderCheckpointStore(path.join(root, "state"));
+    const probe = vi.spyOn(MediaProbe.prototype, "probe");
+    try {
+      for (const [width, height] of [
+        [2560, 1440],
+        [1440, 2560],
+      ]) {
+        const outputPath = path.join(root, `${width}.mkv`);
+        await writeFile(outputPath, "verified by probe");
+        probe.mockResolvedValue({ videoCodec: "h264", durationMs: 1_000, width, height });
+        expect(
+          await store.validateSegment({
+            id: String(width),
+            level: 1,
+            index: 0,
+            status: "COMPLETED",
+            outputPath,
+            durationMs: 1_000,
+            codec: "H264",
+            resolution: "1440P",
+          }),
+        ).toBe(true);
+      }
+    } finally {
+      probe.mockRestore();
+    }
+  });
+
+  it("does not reuse a cached segment validation after same-size same-mtime replacement", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "checkpoint-replaced-"));
+    roots.push(root);
+    const store = new RenderCheckpointStore(path.join(root, "state"));
+    const outputPath = path.join(root, "segment.mkv");
+    const stamp = new Date("2026-11-01T00:00:00Z");
+    await writeFile(outputPath, "good");
+    await utimes(outputPath, stamp, stamp);
+    const segment = {
+      id: "same",
+      level: 1,
+      index: 0,
+      status: "COMPLETED" as const,
+      outputPath,
+      durationMs: 1_000,
+      sizeBytes: 4,
+      sha256: createHash("sha256").update("good").digest("hex").toUpperCase(),
+    };
+    const probe = vi.spyOn(MediaProbe.prototype, "probe").mockResolvedValue({ videoCodec: "h264", durationMs: 1_000 });
+    try {
+      expect(await store.validateSegment(segment)).toBe(true);
+      // Write to a different inode first, then move it over the old name.
+      const replacement = path.join(root, "other.mkv");
+      await writeFile(replacement, "evil");
+      await utimes(replacement, stamp, stamp);
+      await rename(replacement, outputPath);
+      expect(await store.validateSegment(segment)).toBe(false);
+    } finally {
+      probe.mockRestore();
+    }
+  });
+
+  it("completion cleans all owned TEMP work roots and state while suppressing stale offers", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "render-complete-cleanup-"));
+    roots.push(root);
+    const firstTemp = path.join(root, "primary");
+    const secondTemp = path.join(root, "fallback");
+    const stateRoot = path.join(root, "state");
+    const store = new RenderCheckpointStore(stateRoot);
+    const checkpoint = await store.create(
+      "d1234567-abcd-4def-8123-0123456789ab",
+      "2026-09-27T00:00:00.000Z",
+      "signature",
+      "NORMAL",
+      path.join(root, "out.mp4"),
+      {
+        ...request(),
+        tempLocations: [
+          { id: "first", path: firstTemp, role: "PRIMARY", enabled: true, allowFallback: true },
+          { id: "second", path: secondTemp, role: "FALLBACK", enabled: true, allowFallback: true },
+        ],
+      },
+      firstTemp,
+    );
+    const firstWorkRoot = checkpoint.workRoot;
+    await writeFile(path.join(firstWorkRoot, "old-segment.mkv"), "temporary segment");
+    await store.switchWorkRootForFutureJobs(checkpoint, secondTemp);
+    const secondWorkRoot = checkpoint.workRoot;
+    await writeFile(path.join(secondWorkRoot, "new-segment.mkv"), "temporary segment");
+    await store.appendDiagnostic(checkpoint, { event: "TEST_COMPLETE" });
+    await store.complete(checkpoint.projectId, checkpoint.checkpointId);
+    expect(await store.offer(checkpoint.projectId)).toBeUndefined();
+    for (const obsolete of [
+      firstWorkRoot,
+      secondWorkRoot,
+      checkpoint.diagnosticLogPath,
+      path.join(stateRoot, `${checkpoint.projectId}.v082.render-state.json`),
+    ]) {
+      await expect(stat(obsolete)).rejects.toMatchObject({ code: "ENOENT" });
+    }
+    // A stale callback must not resurrect a project's completed job.
+    await store.save(checkpoint);
     expect(await store.offer(checkpoint.projectId)).toBeUndefined();
   });
 

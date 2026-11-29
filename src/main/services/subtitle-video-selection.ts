@@ -48,11 +48,23 @@ export function selectSubtitleVideoSource(
   outputs: readonly PreviewOutputRecord[],
   options: SubtitleVideoSelectionOptions = {},
 ): SubtitleVideoSelection {
-  const eligible = outputs.filter((record) => record.exists && record.purpose === "CONCAT" && isSuccessful(record));
+  const eligible = outputs.filter(
+    (record) =>
+      record.exists &&
+      record.purpose === "CONCAT" &&
+      isSuccessful(record) &&
+      record.identityState !== "CHANGED" &&
+      record.identityState !== "MISSING",
+  );
 
   if (options.projectId) {
-    const projectRecord = latest(eligible.filter((record) => record.projectId === options.projectId));
+    const ownOutputs = eligible.filter((record) => record.projectId === options.projectId);
+    const projectRecord = latest(ownOutputs.filter((record) => record.identityState !== "UNVERIFIED"));
     if (projectRecord) return { reason: "PROJECT_CONCAT", record: projectRecord, path: projectRecord.outputPath };
+    // A legacy unverified output may be a useful video-first source, but it
+    // cannot establish that editing it maps to the active project's timeline.
+    const unverified = latest(ownOutputs);
+    if (unverified) return { reason: "LATEST_CONCAT", record: unverified, path: unverified.outputPath };
   }
 
   const latestRecord = options.projectName

@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, mkdir, readdir } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -46,4 +46,15 @@ describe("translation settings", () => {
     await store.initialize();
     await expect(store.update({ googleCloudApiKey: "test-key-google-12345678901234" })).rejects.toThrow(/安全儲存/);
   });
+});
+
+it("keeps translation credential state unchanged when persistence fails", async () => {
+  const store = new TranslationSettingsStore(await root(), protector);
+  await store.initialize();
+  await store.update({ googleCloudApiKey: "fixture-prior-abcdefghijklmnop" });
+  await rm(store.credentialsPath);
+  await mkdir(store.credentialsPath);
+  await expect(store.update({ googleCloudApiKey: "fixture-after-abcdefghijklmnop" })).rejects.toThrow();
+  expect(store.getGoogleCloudApiKey()).toBe("fixture-prior-abcdefghijklmnop");
+  expect((await readdir(path.dirname(store.credentialsPath))).filter((name) => name.endsWith(".partial"))).toEqual([]);
 });

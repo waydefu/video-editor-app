@@ -1897,6 +1897,8 @@ export interface ConcatRenderEstimate {
 export interface RenderClipSelection extends PreviewRange {
   assetId: string;
   mediaInsertionId?: string;
+  /** Identifies the original Intro occurrence when a Shorts edit reorders or selects it. */
+  introSegmentId?: string;
 }
 
 export interface ConcatRenderProgress {
@@ -1919,9 +1921,21 @@ export interface ConcatRenderProgress {
   diskStatus?: RenderDiskRuntimeSnapshot;
 }
 
+/** File identity handed off at publication; null means the commit could not prove identity. */
+export interface RenderOutputFileVersion {
+  size: number;
+  mtimeMs: number;
+  ctimeMs: number;
+  birthtimeMs: number;
+  dev: number;
+  ino: number;
+}
+
 export interface ConcatRenderResult {
-  /** MP4 is valid but the history index could not be written. */
+  /** MP4 is complete but the history index or file identity could not be verified. */
   historyWarning?: string;
+  /** Legacy/non-rendered outputs may omit this field; null explicitly forbids trusting the path. */
+  outputFileVersion?: RenderOutputFileVersion | null;
   jobId: string;
   outputPath: string;
   sizeBytes: number;
@@ -2561,7 +2575,7 @@ export interface AppApi {
   generateMusicSuggestions(request: MusicSuggestionRequest): Promise<MusicSuggestionResult>;
   cancelMusicSuggestions(): Promise<void>;
   openMusicSuggestion(url: string): Promise<void>;
-  setSubtitleCues(cues: SubtitleCue[]): Promise<ProjectManifest>;
+  setSubtitleCues(cues: SubtitleCue[], expectedToken?: string): Promise<ProjectManifest>;
   chooseSubtitleInput(): Promise<SubtitleImportResult | null>;
   chooseSubtitleOutput(suggestedName: string): Promise<OutputSelection | null>;
   saveSubtitleAiDraft?(outputToken: string, scopes?: SubtitleTimelineScope[]): Promise<SubtitleAiDraftSaveResult>;

@@ -18,6 +18,7 @@ export function validateYoutubeTitle(value: string): { value: string; charCount:
 }
 
 export function isValidYoutubeChapterSet(chapters: PublishChapterCue[], durationMs: number): boolean {
+  if (!Number.isFinite(durationMs) || durationMs <= 0) return false;
   if (chapters.length < YOUTUBE_CHAPTER_MIN_COUNT || !chapters.length || chapters[0].startMs !== 0) return false;
   for (let index = 0; index < chapters.length; index += 1) {
     const current = chapters[index];
@@ -53,6 +54,13 @@ export interface YoutubeDescriptionDraft {
   truncated: boolean;
 }
 
+// Preserve the existing UTF-16 length budget used by the upload API/UI, but
+// never split an emoji or supplementary character into a lone surrogate.
+function sliceCompleteCharacters(value: string, limit: number): string {
+  const sliced = value.slice(0, limit);
+  return /[\uD800-\uDBFF]$/.test(sliced) ? sliced.slice(0, -1) : sliced;
+}
+
 /**
  * Build the exact YouTube description that will be sent by the upload dialog.
  * Chapters and hashtags are reserved first so a long prose draft cannot silently
@@ -71,8 +79,8 @@ export function buildYoutubeDescription(
   const prose = [assets.description.trim(), assets.englishSummary.trim()].filter(Boolean).join("\n\n");
   const separatorLength = prose && reserved ? 2 : 0;
   const proseBudget = Math.max(0, maxLength - reserved.length - separatorLength);
-  const trimmedProse = prose.slice(0, proseBudget).trimEnd();
-  const text = [trimmedProse, reserved].filter(Boolean).join("\n\n").slice(0, maxLength);
+  const trimmedProse = sliceCompleteCharacters(prose, proseBudget).trimEnd();
+  const text = sliceCompleteCharacters([trimmedProse, reserved].filter(Boolean).join("\n\n"), maxLength);
   return {
     text,
     chaptersIncluded: Boolean(chapters) && text.includes(chapters),
@@ -172,8 +180,8 @@ export function validateExternalPublishPayload(
     : [];
   return {
     titles,
-    description: item.description.slice(0, 5_000),
-    englishSummary: item.englishSummary.slice(0, 5_000),
+    description: sliceCompleteCharacters(item.description, 5_000),
+    englishSummary: sliceCompleteCharacters(item.englishSummary, 5_000),
     hashtags,
     thumbnails,
     chapters,

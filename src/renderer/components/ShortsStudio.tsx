@@ -88,7 +88,12 @@ export function ShortsStudio({ project, onClose }: Props) {
         videoCodec: "H265_QSV",
         lowMemorySegmented,
         orderedAssetIds: segments.map((item) => item.assetId),
-        clipSelections: segments.map((item) => ({ assetId: item.assetId, inMs: item.inMs, outMs: item.outMs })),
+        clipSelections: segments.map((item) => ({
+          assetId: item.assetId,
+          inMs: item.inMs,
+          outMs: item.outMs,
+          introSegmentId: item.id,
+        })),
         transitionSeconds: 0.3,
       })
       .then((value) => {
@@ -130,7 +135,12 @@ export function ShortsStudio({ project, onClose }: Props) {
           videoCodec: "H265_QSV",
           lowMemorySegmented,
           orderedAssetIds: segments.map((item) => item.assetId),
-          clipSelections: segments.map((item) => ({ assetId: item.assetId, inMs: item.inMs, outMs: item.outMs })),
+          clipSelections: segments.map((item) => ({
+            assetId: item.assetId,
+            inMs: item.inMs,
+            outMs: item.outMs,
+            introSegmentId: item.id,
+          })),
           transitionSeconds: 0.3,
         });
         setEstimate(latest);
@@ -146,7 +156,12 @@ export function ShortsStudio({ project, onClose }: Props) {
       const completed = await window.sourceApp.startConcatRender({
         outputToken: output.token,
         orderedAssetIds: segments.map((item) => item.assetId),
-        clipSelections: segments.map((item) => ({ assetId: item.assetId, inMs: item.inMs, outMs: item.outMs })),
+        clipSelections: segments.map((item) => ({
+          assetId: item.assetId,
+          inMs: item.inMs,
+          outMs: item.outMs,
+          introSegmentId: item.id,
+        })),
         transitionSeconds: 0.3,
         resolution,
         videoCodec: "H265_QSV",

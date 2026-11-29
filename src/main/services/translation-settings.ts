@@ -63,9 +63,11 @@ export class TranslationSettingsStore {
     if (apiKey && !this.protector.isAvailable())
       throw new Error("Windows 安全儲存目前不可用；為避免明文落盤，App 拒絕保存 Google API Key。");
     const operation = this.writeChain.then(async () => {
-      if (apiKey) this.credentials.encryptedGoogleCloudApiKey = this.protector.protect(apiKey);
-      if (update.clearGoogleCloudApiKey) delete this.credentials.encryptedGoogleCloudApiKey;
-      await this.writeNow();
+      const next = { ...this.credentials };
+      if (apiKey) next.encryptedGoogleCloudApiKey = this.protector.protect(apiKey);
+      if (update.clearGoogleCloudApiKey) delete next.encryptedGoogleCloudApiKey;
+      await this.writeNow(next);
+      this.credentials = next;
     });
     this.writeChain = operation.catch(() => undefined);
     await operation;
@@ -83,10 +85,10 @@ export class TranslationSettingsStore {
     }
   }
 
-  private async writeNow(): Promise<void> {
+  private async writeNow(credentials: CredentialFile = this.credentials): Promise<void> {
     const partial = `${this.credentialsPath}.${process.pid}.${randomUUID()}.partial`;
     try {
-      await writeFile(partial, `${JSON.stringify(this.credentials, null, 2)}\n`, { encoding: "utf8", flag: "wx" });
+      await writeFile(partial, `${JSON.stringify(credentials, null, 2)}\n`, { encoding: "utf8", flag: "wx" });
       await finalizePartialOutput(partial, this.credentialsPath);
     } catch (error) {
       await rm(partial, { force: true });

@@ -106,3 +106,18 @@ describe("subtitle sampling bounds", () => {
     expect(clampSubtitleSamplingBatchSize(Number.NaN)).toBe(10);
   });
 });
+
+it("does not grant project-aware writeback to unverified or changed output records", () => {
+  const unverified = output("unverified", "2026-10-02T12:00:00.000Z", { identityState: "UNVERIFIED" });
+  const changed = output("changed", "2026-10-02T13:00:00.000Z", { identityState: "CHANGED" });
+  expect(selectSubtitleVideoSource([unverified, changed], { projectId: "project-a" })).toMatchObject({
+    reason: "LATEST_CONCAT",
+    record: { jobId: "unverified" },
+  });
+  expect(selectSubtitleVideoSource([changed], { projectId: "project-a" })).toEqual({ reason: "NONE" });
+  const verified = output("verified", "2026-10-02T11:00:00.000Z", { identityState: "VERIFIED" });
+  expect(selectSubtitleVideoSource([unverified, verified], { projectId: "project-a" })).toMatchObject({
+    reason: "PROJECT_CONCAT",
+    record: { jobId: "verified" },
+  });
+});

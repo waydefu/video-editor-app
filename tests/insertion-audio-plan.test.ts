@@ -223,6 +223,97 @@ describe("canonical insertion audio plan", () => {
     ]);
   });
 
+  it("uses only selected Shorts occurrences in their actual output order", () => {
+    const project = fixture();
+    project.introSegments = [
+      {
+        id: "first",
+        assetId: "a",
+        fileName: "a",
+        inMs: 0,
+        outMs: 3_000,
+        score: 1,
+        reasons: [],
+        insertionAudio: audio("music", true),
+      },
+      {
+        id: "removed",
+        assetId: "b",
+        fileName: "b",
+        inMs: 0,
+        outMs: 4_000,
+        score: 1,
+        reasons: [],
+        insertionAudio: audio("music", true),
+      },
+      {
+        id: "last",
+        assetId: "d",
+        fileName: "d",
+        inMs: 0,
+        outMs: 3_000,
+        score: 1,
+        reasons: [],
+        insertionAudio: audio(undefined, true),
+      },
+    ];
+    const plan = buildInsertionAudioPlan(project, {
+      purpose: "SHORTS",
+      shortsSource: "INTRO",
+      transitionSeconds: 0.3,
+      // This is the actual edited Shorts list, not the persisted Intro.
+      clipSelections: [
+        { assetId: "d", inMs: 0, outMs: 3_000, introSegmentId: "last" },
+        { assetId: "a", inMs: 0, outMs: 3_000, introSegmentId: "first" },
+      ],
+    });
+    expect(plan.items.map((item) => item.instanceId)).toEqual(["last", "first"]);
+    expect(plan.timelineDurationMs).toBe(5_700);
+    expect(plan.sfxEvents.map((event) => event.instanceId)).toEqual(["last", "first"]);
+    expect(plan.bgmRanges.map((range) => range.memberInstanceIds)).toEqual([["first"]]);
+  });
+
+  it("uses an explicit intro occurrence ID when identical source ranges have different track gates", () => {
+    const project = fixture();
+    project.introSegments = [
+      {
+        id: "first",
+        assetId: "a",
+        fileName: "a",
+        inMs: 0,
+        outMs: 3_000,
+        score: 1,
+        reasons: [],
+        insertionAudio: audio("music", true),
+      },
+      {
+        id: "second",
+        assetId: "a",
+        fileName: "a",
+        inMs: 0,
+        outMs: 3_000,
+        score: 1,
+        reasons: [],
+        insertionAudio: audio(undefined, false),
+      },
+    ];
+    const plan = buildInsertionAudioPlan(project, {
+      purpose: "SHORTS",
+      shortsSource: "INTRO",
+      clipSelections: [{ assetId: "a", inMs: 0, outMs: 3_000, introSegmentId: "second" }],
+    });
+    expect(plan.items.map((item) => item.instanceId)).toEqual(["second"]);
+    expect(plan.bgmRanges).toEqual([]);
+    expect(plan.sfxEvents).toEqual([]);
+    expect(() =>
+      buildInsertionAudioPlan(project, {
+        purpose: "SHORTS",
+        shortsSource: "INTRO",
+        clipSelections: [{ assetId: "a", inMs: 0, outMs: 3_000 }],
+      }),
+    ).toThrow(/辨識/);
+  });
+
   it("keeps the global Main-start cue independent from per-clip SFX gates and preserves duration", () => {
     const project = fixture();
     project.sources[0].mainAudioGates = { original: true, voice: false, bgm: false, sfx: false };

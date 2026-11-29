@@ -116,9 +116,11 @@ export class AiSettingsStore {
   async initialize(): Promise<void> {
     await mkdir(path.dirname(this.settingsPath), { recursive: true });
     await this.transaction.recover();
+    let ambiguousGeminiCredential = false;
     try {
       const parsed: unknown = JSON.parse(await readFile(this.settingsPath, "utf8"));
       if (!looksLikeSettings(parsed)) throw new Error("AI 設定格式不相容");
+      ambiguousGeminiCredential = parsed.accounts.some((account) => account?.id === GEMINI_REVIEW_CREDENTIAL_ID);
       this.settings = this.sanitizeSettings(parsed);
     } catch (error) {
       if (
@@ -143,6 +145,7 @@ export class AiSettingsStore {
         encryptedKeys: Object.fromEntries(
           Object.entries(parsed.encryptedKeys).filter(
             ([id, value]) =>
+              (!ambiguousGeminiCredential || id !== GEMINI_REVIEW_CREDENTIAL_ID) &&
               (this.settings.accounts.some((account) => account.id === id) || id === GEMINI_REVIEW_CREDENTIAL_ID) &&
               typeof value === "string" &&
               value.length > 0,
@@ -167,7 +170,7 @@ export class AiSettingsStore {
       activeAccountId: this.settings.activeAccountId,
       accounts: this.settings.accounts.map((account) => ({
         ...structuredClone(account),
-        credentialStatus: this.credentials.encryptedKeys[account.id]
+        credentialStatus: this.credentialFor(account.id)
           ? "SAVED_ENCRYPTED"
           : account.id === DEFAULT_AI_ACCOUNT_ID && this.environmentApiKey
             ? "ENVIRONMENT"
@@ -178,7 +181,7 @@ export class AiSettingsStore {
       geminiReview: {
         enabled: this.settings.geminiReview?.enabled === true,
         model: this.settings.geminiReview?.model ?? DEFAULT_GEMINI_REVIEW_MODEL,
-        credentialStatus: this.credentials.encryptedKeys[GEMINI_REVIEW_CREDENTIAL_ID]
+        credentialStatus: this.credentialFor(GEMINI_REVIEW_CREDENTIAL_ID)
           ? "SAVED_ENCRYPTED"
           : this.environmentGeminiApiKey
             ? "ENVIRONMENT"
@@ -209,7 +212,7 @@ export class AiSettingsStore {
     const enabled = this.settings.geminiReview?.enabled === true;
     const model = this.settings.geminiReview?.model ?? DEFAULT_GEMINI_REVIEW_MODEL;
     let apiKey = this.environmentGeminiApiKey;
-    const encrypted = this.credentials.encryptedKeys[GEMINI_REVIEW_CREDENTIAL_ID];
+    const encrypted = this.credentialFor(GEMINI_REVIEW_CREDENTIAL_ID);
     if (encrypted) {
       if (!this.protector.isAvailable()) return { enabled, model };
       try {
@@ -225,7 +228,8 @@ export class AiSettingsStore {
     if (!input || input.provider !== "OPENAI")
       throw new Error("本版只啟用 OpenAI provider；其他 AI 已預留 adapter 介面。");
     const id = input.id?.trim() || randomUUID();
-    if (!/^[a-zA-Z0-9-]{3,80}$/.test(id)) throw new Error("AI 帳號 ID 無效。");
+    if (!/^[a-zA-Z0-9-]{3,80}$/.test(id) || id === GEMINI_REVIEW_CREDENTIAL_ID)
+      throw new Error("AI 帳號 ID 無效或為其他服務保留。");
     const account: StoredAccount = {
       id,
       name: normalizeName(input.name),
@@ -254,17 +258,19 @@ export class AiSettingsStore {
   }
 
   async setActiveAccount(accountId: string): Promise<AiSettingsSnapshot> {
-    if (!this.settings.accounts.some((account) => account.id === accountId)) throw new Error("找不到指定的 AI 帳號。");
     await this.mutate(() => {
+      if (!this.settings.accounts.some((account) => account.id === accountId))
+        throw new Error("找不到指定的 AI 帳號。");
       this.settings.activeAccountId = accountId;
     });
     return this.getSnapshot();
   }
 
   async removeAccount(accountId: string): Promise<AiSettingsSnapshot> {
-    if (this.settings.accounts.length <= 1) throw new Error("至少需要保留一個 AI 帳號設定。");
-    if (!this.settings.accounts.some((account) => account.id === accountId)) throw new Error("找不到指定的 AI 帳號。");
     await this.mutate(() => {
+      if (this.settings.accounts.length <= 1) throw new Error("至少需要保留一個 AI 帳號設定。");
+      if (!this.settings.accounts.some((account) => account.id === accountId))
+        throw new Error("找不到指定的 AI 帳號。");
       this.settings.accounts = this.settings.accounts.filter((account) => account.id !== accountId);
       delete this.credentials.encryptedKeys[accountId];
       if (this.settings.activeAccountId === accountId) this.settings.activeAccountId = this.settings.accounts[0].id;
@@ -277,7 +283,7 @@ export class AiSettingsStore {
     const account = snapshot.accounts.find((item) => item.id === accountId);
     if (!account) throw new Error("找不到作用中的 AI 帳號。");
     let apiKey = "";
-    const encrypted = this.credentials.encryptedKeys[account.id];
+    const encrypted = this.credentialFor(account.id);
     if (encrypted) {
       if (!this.protector.isAvailable()) throw new Error("Windows 安全儲存目前不可用，無法解密 AI 憑證。");
       try {
@@ -293,11 +299,23 @@ export class AiSettingsStore {
     return { ...account, apiKey };
   }
 
+  private credentialFor(id: string): string | undefined {
+    // A valid user account ID may be "constructor" or another inherited property.
+    return Object.hasOwn(this.credentials.encryptedKeys, id) ? this.credentials.encryptedKeys[id] : undefined;
+  }
+
   private sanitizeSettings(value: SettingsFile): SettingsFile {
     const accounts: StoredAccount[] = [];
     for (const candidate of value.accounts) {
       try {
-        if (!candidate || candidate.provider !== "OPENAI" || !/^[a-zA-Z0-9-]{3,80}$/.test(candidate.id)) continue;
+        if (
+          !candidate ||
+          candidate.provider !== "OPENAI" ||
+          !/^[a-zA-Z0-9-]{3,80}$/.test(candidate.id) ||
+          candidate.id === GEMINI_REVIEW_CREDENTIAL_ID ||
+          accounts.some((account) => account.id === candidate.id)
+        )
+          continue;
         accounts.push({
           id: candidate.id,
           name: normalizeName(candidate.name),

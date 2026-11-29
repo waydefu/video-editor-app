@@ -1,5 +1,6 @@
 import { request as httpRequest, type ClientRequest, type IncomingMessage } from "node:http";
 import { Script } from "node:vm";
+import QRCode from "qrcode";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ConcatRenderRequest } from "../src/shared/domain";
 import { RemoteControlServer } from "../src/main/services/remote-control-server";
@@ -49,7 +50,7 @@ async function firstSseSnapshot(origin: string, headers: Record<string, string>)
 describe("RemoteControlServer", () => {
   it("cleans up a listener if pairing initialization fails and permits retry", async () => {
     const server = new RemoteControlServer(new RenderCommandState("Retry Project"));
-    const rotate = vi.spyOn(server, "rotatePairing").mockRejectedValueOnce(new Error("QR generation failed"));
+    const rotate = vi.spyOn(QRCode, "toDataURL").mockRejectedValueOnce(new Error("QR generation failed"));
     await expect(server.start()).rejects.toThrow("QR generation failed");
     expect(server.status().enabled).toBe(false);
     expect(server.status().port).toBeUndefined();

@@ -4,7 +4,6 @@ import path from "node:path";
 import { DEFAULT_BGM_VOLUME_PERCENT, type BgmImportResult, type BgmTrack } from "../../shared/domain";
 import { MediaProbe } from "./media-probe";
 import { isStaleProjectContextError, ProjectStore, type ProjectContext } from "./project-store";
-import { buildTimelinePlan } from "../../shared/timeline-plan";
 
 export class BgmService {
   constructor(
@@ -20,12 +19,7 @@ export class BgmService {
   ): Promise<BgmImportResult> {
     const tracks: BgmTrack[] = [];
     const errors: string[] = [];
-    const currentProject = this.store.getProject();
-    const canonicalDuration = buildTimelinePlan(currentProject).durationMs;
-    let timelineCursor = currentProject.bgmTracks.reduce((max, track) => Math.max(max, track.timelineOutMs), 0);
-    // Keep newly imported tracks deterministic relative to the canonical plan;
-    // existing BGM timing is preserved and may intentionally begin later.
-    if (!timelineCursor && canonicalDuration < 0) timelineCursor = 0;
+    let timelineCursor = 0;
     for (const selected of paths) {
       if (signal?.aborted) throw new DOMException("配樂匯入已取消。", "AbortError");
       try {
@@ -59,10 +53,10 @@ export class BgmService {
       }
     }
     try {
-      const project = tracks.length ? await this.store.addBgmTracks(tracks, context) : this.store.getProject();
-      return { cancelled: false, addedCount: tracks.length, errors, project };
+      const { project, addedCount } = await this.store.appendImportedBgmTracks(tracks, context, signal);
+      return { cancelled: false, addedCount, errors, project };
     } catch (error) {
-      if (isStaleProjectContextError(error))
+      if (isStaleProjectContextError(error) || (error as Error).name === "AbortError")
         return { cancelled: true, addedCount: 0, errors, project: this.store.getProject() };
       throw error;
     }
@@ -126,8 +120,9 @@ export class BgmService {
       }
     }
     try {
-      const project = tracks.length ? await this.store.addBgmTracks(tracks, context) : this.store.getProject();
-      return { cancelled: false, addedCount: tracks.length, errors, project };
+      const { project, addedCount, duplicateUrls } = await this.store.appendImportedBgmTracks(tracks, context);
+      errors.push(...duplicateUrls.map((url) => `${url}：此連結已在配樂清單中。`));
+      return { cancelled: false, addedCount, errors, project };
     } catch (error) {
       if (isStaleProjectContextError(error))
         return { cancelled: true, addedCount: 0, errors, project: this.store.getProject() };
@@ -148,10 +143,10 @@ export class BgmService {
       throw new Error("找不到待補音檔的 YouTube 配樂參考。");
     const imported = await this.inspectLocalTrack(selected, current.id, current.sourceUrl, signal);
     try {
-      const project = await this.store.resolveBgmTrack(trackId, imported, context);
+      const project = await this.store.resolveBgmTrack(trackId, imported, context, signal);
       return { cancelled: false, addedCount: 1, errors: [], project };
     } catch (error) {
-      if (isStaleProjectContextError(error))
+      if (isStaleProjectContextError(error) || (error as Error).name === "AbortError")
         return { cancelled: true, addedCount: 0, errors: [], project: this.store.getProject() };
       throw error;
     }

@@ -182,6 +182,26 @@ describe("thumbnail output protection (R1-01) and temp cleanup (R1-17)", () => {
     }
   });
 
+  it("protects a source added to the project after thumbnail generation starts", async () => {
+    const { dir, source } = await setupDir();
+    try {
+      const output = path.join(dir, "new-source.png");
+      await writeFile(output, "newly imported source");
+      ffmpegMode.mode = "ok";
+      await expect(
+        renderThumbnail(imageAsset(source), cand, output, "png", "ffmpeg", {
+          protectedPaths: [],
+          getProtectedPaths: () => [{ label: "新匯入素材", path: output }],
+        }),
+      ).rejects.toThrow(/新匯入素材/);
+      expect(await readFile(output, "utf8")).toBe("newly imported source");
+      expect((await readdir(dir)).sort()).toEqual(["new-source.png", "photo.png"]);
+    } finally {
+      ffmpegMode.mode = "fail";
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("R1-17: leaves no partial or text file in the output folder when ffmpeg fails", async () => {
     const { dir, source } = await setupDir();
     try {

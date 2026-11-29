@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type {
   CustomPlayerDefinition,
@@ -113,13 +113,13 @@ export class PlayerSettingsStore {
   }
 
   async update(update: ExternalPlayerSettingsUpdate): Promise<ExternalPlayerSettingsSnapshot> {
-    this.assertPlayerId(update.defaultPlayerId);
     const overrides: Record<string, ExternalPlayerId> = {};
     for (const [extension, playerId] of Object.entries(update.extensionOverrides ?? {})) {
-      this.assertPlayerId(playerId);
       overrides[normalizeMediaExtension(extension)] = playerId;
     }
     await this.mutate((settings) => {
+      this.assertPlayerId(update.defaultPlayerId, settings);
+      for (const playerId of Object.values(overrides)) this.assertPlayerId(playerId, settings);
       settings.defaultPlayerId = update.defaultPlayerId;
       settings.extensionOverrides = overrides;
     });
@@ -162,9 +162,14 @@ export class PlayerSettingsStore {
     return snapshot.players.find((player) => player.id === id) ?? snapshot.players[0];
   }
 
-  private assertPlayerId(playerId: ExternalPlayerId): void {
+  private assertPlayerId(playerId: ExternalPlayerId, settings: ExternalPlayerSettings): void {
     if (KNOWN_IDS.has(playerId)) return;
-    if (playerId.startsWith("CUSTOM:") && this.current.customPlayers.some((player) => player.id === playerId)) return;
+    if (
+      typeof playerId === "string" &&
+      playerId.startsWith("CUSTOM:") &&
+      settings.customPlayers.some((player) => player.id === playerId)
+    )
+      return;
     throw new Error("播放器選項無效或已被移除。");
   }
 
@@ -196,16 +201,20 @@ export class PlayerSettingsStore {
       const next = structuredClone(this.current);
       mutator(next);
       next.updatedAt = new Date().toISOString();
+      await this.saveNow(next);
       this.current = next;
-      await this.saveNow();
     });
     this.writeChain = operation.catch(() => undefined);
     await operation;
   }
 
-  private async saveNow(): Promise<void> {
-    const temporary = `${this.settingsPath}.${process.pid}.tmp`;
-    await writeFile(temporary, `${JSON.stringify(this.current, null, 2)}\n`, "utf8");
-    await rename(temporary, this.settingsPath);
+  private async saveNow(settings: ExternalPlayerSettings = this.current): Promise<void> {
+    const temporary = `${this.settingsPath}.${process.pid}.${randomUUID()}.tmp`;
+    try {
+      await writeFile(temporary, `${JSON.stringify(settings, null, 2)}\n`, { encoding: "utf8", flag: "wx" });
+      await rename(temporary, this.settingsPath);
+    } finally {
+      await rm(temporary, { force: true }).catch(() => undefined);
+    }
   }
 }

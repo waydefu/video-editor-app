@@ -22,6 +22,8 @@ describe("AI publishing rules", () => {
       description: "",
     }));
     expect(isValidYoutubeChapterSet(valid, 30_000)).toBe(true);
+    expect(isValidYoutubeChapterSet(valid, Number.NaN)).toBe(false);
+    expect(isValidYoutubeChapterSet(valid, Number.POSITIVE_INFINITY)).toBe(false);
     expect(isValidYoutubeChapterSet([{ ...valid[0], startMs: 1 }, ...valid.slice(1)], 30_000)).toBe(false);
     expect(isValidYoutubeChapterSet(valid.slice(0, 2), 30_000)).toBe(false);
     expect(chapterText(valid)).toContain("0:00 章節 0");
@@ -74,5 +76,18 @@ describe("AI publishing rules", () => {
     expect(draft.text).toContain("0:00 段落 0");
     expect(draft.text.endsWith("#保留")).toBe(true);
     expect(draft).toMatchObject({ chaptersIncluded: true, truncated: true });
+  });
+  it("does not send a broken surrogate when truncating a description", () => {
+    const draft = buildYoutubeDescription(
+      {
+        description: "abc🌲",
+        englishSummary: "",
+        hashtags: [],
+        chapters: [],
+      },
+      4,
+    );
+    expect(draft.text).toBe("abc");
+    expect(draft.truncated).toBe(true);
   });
 });

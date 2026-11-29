@@ -26,9 +26,10 @@ export function completedYoutubeUploadQualifies(result: Pick<YoutubeUploadResult
 }
 
 const SLEEP_SCRIPT = [
+  "$ErrorActionPreference = 'Stop';",
   "Add-Type -AssemblyName System.Windows.Forms;",
-  "[System.Windows.Forms.Application]::SetSuspendState(",
-  "[System.Windows.Forms.PowerState]::Suspend, $false, $false)",
+  "if (-not [System.Windows.Forms.Application]::SetSuspendState(",
+  "[System.Windows.Forms.PowerState]::Suspend, $false, $false)) { throw 'Windows refused suspend' }",
 ].join("");
 
 /** Fixed Windows commands only; no renderer value is ever interpolated. */
@@ -104,12 +105,12 @@ export class PostSuccessPowerScheduler {
   }
 
   notifySuccess(trigger: PostSuccessPowerTrigger, preference: PostSuccessPowerPreference): boolean {
-    if (!preference.enabled || preference.trigger !== trigger) return false;
+    if (!preference.enabled || preference.trigger !== trigger || this.current.state === "EXECUTING") return false;
+    this.clearTimer();
     if (this.isBusy()) {
       this.setStatus({ state: "CANCELLED", message: "偵測到仍在執行的轉檔或上傳，因此未安排電源動作。" });
       return false;
     }
-    this.clearTimer();
     const now = this.now();
     this.setStatus({
       state: "SCHEDULED",
@@ -120,8 +121,9 @@ export class PostSuccessPowerScheduler {
       secondsRemaining: this.countdownSeconds,
       message: "成功條件已滿足；可在倒數結束前取消。",
     });
-    this.interval = this.setIntervalFn(() => void this.tick(), 1_000);
-    return true;
+    // A subscriber can synchronously cancel the new countdown.
+    if (this.isScheduled) this.interval = this.setIntervalFn(() => void this.tick(), 1_000);
+    return this.isScheduled;
   }
 
   cancel(message = "使用者已取消自動電源動作。"): PostSuccessPowerStatus {
@@ -134,6 +136,10 @@ export class PostSuccessPowerScheduler {
 
   stop(): void {
     this.clearTimer();
+  }
+
+  onSystemResume(): void {
+    if (this.current.state === "EXECUTING" && this.current.action === "HIBERNATE") this.setStatus({ state: "IDLE" });
   }
 
   private async tick(): Promise<void> {
@@ -164,6 +170,9 @@ export class PostSuccessPowerScheduler {
     });
     try {
       await this.executor(windowsPowerCommand(action));
+      // SetSuspendState returns after the system wakes; don't leave a live
+      // app displaying EXECUTING forever or unable to schedule again.
+      if (action === "SLEEP") this.setStatus({ state: "IDLE" });
     } catch (error) {
       this.setStatus({
         state: "FAILED",

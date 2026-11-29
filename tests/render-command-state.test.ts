@@ -191,3 +191,43 @@ describe("RenderCommandState", () => {
     expect(state.getPrepared()).toBeUndefined();
   });
 });
+
+describe("remote launch preflight and private errors", () => {
+  it("marks a checkpoint resume as PREFLIGHT until the checkpoint is read", async () => {
+    const state = new RenderCommandState("Project");
+    state.markFailed(new Error("previous render failed"));
+    let resolveResume!: (value: never) => void;
+    const resumeCheckpoint = vi.fn(() => new Promise<never>((resolve) => (resolveResume = resolve)));
+    state.setHandlers({ startPrepared: vi.fn(), resumeCheckpoint, cancel: vi.fn() });
+    await state.resumeCheckpoint();
+    try {
+      expect(state.snapshot()).toMatchObject({ state: "PREFLIGHT", prepared: false });
+      await expect(state.resumeCheckpoint()).rejects.toThrow("預檢");
+      expect(resumeCheckpoint).toHaveBeenCalledOnce();
+    } finally {
+      resolveResume({} as never);
+    }
+    await vi.waitFor(() => expect(state.snapshot().state).toBe("IDLE"));
+  });
+
+  it("recovers when a handler throws before returning a promise", async () => {
+    const state = new RenderCommandState("Project");
+    const startPrepared = vi.fn(() => {
+      throw new Error("sync preflight fault");
+    });
+    state.setHandlers({ startPrepared, resumeCheckpoint: vi.fn(), cancel: vi.fn() });
+    state.prepare(request, "out.mp4");
+    await state.startPrepared();
+    await vi.waitFor(() => expect(state.snapshot().state).toBe("FAILED"));
+    await vi.waitFor(() => expect(() => state.prepare(request, "retry.mp4")).not.toThrow());
+  });
+
+  it("hides UNC and forward-slash Windows paths in errors sent over LAN", () => {
+    const state = new RenderCommandState("Project");
+    state.markFailed(new Error('failed "\\\\nas\\private\\secret.mp4" and "D:/secret/source.mp4"'));
+    const error = state.snapshot().latestError;
+    expect(error).not.toContain("nas");
+    expect(error).not.toContain("secret");
+    expect(error).toContain("[本機路徑已隱藏]");
+  });
+});

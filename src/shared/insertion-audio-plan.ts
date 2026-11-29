@@ -11,6 +11,8 @@ import {
   type InsertionAudioPlan,
   type InsertionAudioScope,
   type InsertionAudioSettings,
+  type IntroSuggestion,
+  type RenderClipSelection,
   type MainStartCardOptions,
   type ProjectManifest,
   type SourceAsset,
@@ -83,8 +85,49 @@ export interface BuildInsertionAudioPlanOptions {
   prependIntro?: boolean;
   mainStartCard?: MainStartCardOptions;
   shortsSource?: "INTRO" | "MAIN";
+  /** Actual reordered/subset output selection; ignored for non-Shorts plans. */
+  clipSelections?: readonly RenderClipSelection[];
   /** Final export can explicitly omit every BGM while leaving independent SFX enabled. */
   includeBgm?: boolean;
+}
+
+function sameClipRange(left: RenderClipSelection, right: RenderClipSelection): boolean {
+  return left.assetId === right.assetId && left.inMs === right.inMs && left.outMs === right.outMs;
+}
+
+/** Resolve Shorts' edited selection to original occurrences, preserving their audio settings. */
+export function resolveShortsIntroSelections(
+  project: ProjectManifest,
+  selected: readonly RenderClipSelection[],
+): IntroSuggestion[] {
+  const available = introSegmentsForOutput(project.introSegments, project.introSegmentMaxDurationMs);
+  return selected.map((clip) => {
+    const matches = available.filter(
+      (item) => sameClipRange(item, clip) && (clip.introSegmentId === undefined || item.id === clip.introSegmentId),
+    );
+    if (matches.length !== 1) throw new Error("無法辨識 Shorts 的原始 Intro 片段，請重新選擇片段。");
+    const match = matches[0];
+    available.splice(available.indexOf(match), 1);
+    return match;
+  });
+}
+
+export function resolveShortsMainSelections(
+  project: ProjectManifest,
+  selected: readonly RenderClipSelection[],
+): RenderClipSelection[] {
+  const available = mainRenderSelections(project);
+  return selected.map((clip) => {
+    const matches = available.filter(
+      (item) =>
+        sameClipRange(item, clip) &&
+        (clip.mediaInsertionId === undefined || item.mediaInsertionId === clip.mediaInsertionId),
+    );
+    if (matches.length !== 1) throw new Error("無法辨識 Shorts 的原始正片片段，請重新選擇片段。");
+    const match = matches[0];
+    available.splice(available.indexOf(match), 1);
+    return match;
+  });
 }
 
 interface PlannedOccurrence {
@@ -129,7 +172,10 @@ export function buildInsertionAudioPlan(
   const assetById = new Map(project.sources.map((asset) => [asset.id, asset]));
   const insertionById = new Map(project.mediaInsertions.map((item) => [item.id, item]));
   const occurrences: PlannedOccurrence[] = [];
-  const intro = introSegmentsForOutput(project.introSegments, project.introSegmentMaxDurationMs);
+  const intro =
+    options.purpose === "SHORTS" && options.shortsSource !== "MAIN" && options.clipSelections
+      ? resolveShortsIntroSelections(project, options.clipSelections)
+      : introSegmentsForOutput(project.introSegments, project.introSegmentMaxDurationMs);
   const includeIntro =
     options.purpose === "INTRO" ||
     (options.purpose === "CONCAT" && options.prependIntro) ||
@@ -163,7 +209,11 @@ export function buildInsertionAudioPlan(
     });
   }
   if (includeMain) {
-    for (const clip of mainRenderSelections(project)) {
+    const mainClips =
+      options.purpose === "SHORTS" && options.clipSelections
+        ? resolveShortsMainSelections(project, options.clipSelections)
+        : mainRenderSelections(project);
+    for (const clip of mainClips) {
       const insertion = clip.mediaInsertionId ? insertionById.get(clip.mediaInsertionId) : undefined;
       const asset = assetById.get(clip.assetId);
       occurrences.push({

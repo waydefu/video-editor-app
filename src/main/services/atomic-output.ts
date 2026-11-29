@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { copyFile, link, rename, rm } from "node:fs/promises";
+import { copyFile, link, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
+import { fileVersion, sameFileVersion, type FileVersion } from "./file-version";
 
 const RETRYABLE_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);
 // Errors meaning "this filesystem cannot hard-link" (for example FAT or exFAT). These
@@ -17,6 +18,8 @@ export interface FinalizeOptions {
    * destination is never replaced, and the partial is kept for recovery.
    */
   allowOverwrite?: boolean;
+  /** Render outputs only: hand off the identity of the file committed by this call. */
+  captureVersion?: true | FileVersion;
 }
 
 /** Raised when a no-clobber publish finds an existing file. The partial is kept. */
@@ -73,16 +76,49 @@ function noClobberFailure(error: unknown, partialPath: string, outputPath: strin
   return failure;
 }
 
+async function readVersion(filePath: string): Promise<FileVersion | null> {
+  try {
+    const file = await stat(filePath);
+    return file.isFile() ? fileVersion(file) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A rename/link may change ctime, but must preserve the file identity and data metadata. */
+async function committedVersion(
+  outputPath: string,
+  expected: FileVersion | null | undefined,
+): Promise<FileVersion | null | undefined> {
+  if (!expected) return expected;
+  const actual = await readVersion(outputPath);
+  return actual &&
+    expected.ino !== 0 &&
+    actual.dev === expected.dev &&
+    actual.ino === expected.ino &&
+    actual.size === expected.size &&
+    actual.mtimeMs === expected.mtimeMs &&
+    actual.birthtimeMs === expected.birthtimeMs
+    ? actual
+    : null;
+}
+
 export async function finalizePartialOutput(
   partialPath: string,
   outputPath: string,
   options: FinalizeOptions = {},
-): Promise<void> {
-  if (options.allowOverwrite === false) return publishWithoutReplacing(partialPath, outputPath);
-  return publishReplacing(partialPath, outputPath);
+): Promise<FileVersion | null | undefined> {
+  const expected = options.captureVersion === true ? await readVersion(partialPath) : options.captureVersion;
+  if (options.allowOverwrite === false) return publishWithoutReplacing(partialPath, outputPath, expected);
+  return publishReplacing(partialPath, outputPath, expected);
 }
 
-async function publishWithoutReplacing(partialPath: string, outputPath: string): Promise<void> {
+async function publishWithoutReplacing(
+  partialPath: string,
+  outputPath: string,
+  expected: FileVersion | null | undefined,
+): Promise<FileVersion | null | undefined> {
+  let committedFrom = expected;
   try {
     await linkWithoutReplacing(partialPath, outputPath);
   } catch (error) {
@@ -93,6 +129,9 @@ async function publishWithoutReplacing(partialPath: string, outputPath: string):
       throw noClobberFailure(error, partialPath, outputPath);
     try {
       await copyFile(partialPath, outputPath, constants.COPYFILE_EXCL);
+      // Exclusive copy protects existing files but does not provide an inode
+      // handoff. The render stays playable; history must require confirmation.
+      if (expected !== undefined) committedFrom = null;
     } catch (copyError) {
       throw noClobberFailure(copyError, partialPath, outputPath);
     }
@@ -101,9 +140,15 @@ async function publishWithoutReplacing(partialPath: string, outputPath: string):
   await rm(partialPath, { force: true }).catch((error: unknown) => {
     console.warn("已完成成品寫入，但無法清理來源暫存檔。", error);
   });
+  return committedVersion(outputPath, committedFrom);
 }
 
-async function publishReplacing(partialPath: string, outputPath: string): Promise<void> {
+async function publishReplacing(
+  partialPath: string,
+  outputPath: string,
+  expected: FileVersion | null | undefined,
+): Promise<FileVersion | null | undefined> {
+  let committedFrom = expected;
   const parsed = path.parse(outputPath);
   const crossVolumePartial = path.join(parsed.dir, `.${parsed.name}.${randomUUID()}.cross-volume.partial${parsed.ext}`);
   try {
@@ -114,6 +159,14 @@ async function publishReplacing(partialPath: string, outputPath: string): Promis
       // Publish through a destination-volume partial so Final Output remains
       // atomic even when its audio mux temporary was scheduled elsewhere.
       await copyFile(partialPath, crossVolumePartial);
+      if (expected !== undefined) {
+        const sourceAfterCopy = await readVersion(partialPath);
+        const staged = await readVersion(crossVolumePartial);
+        committedFrom =
+          expected && sourceAfterCopy && sameFileVersion(expected, sourceAfterCopy) && staged?.size === expected.size
+            ? staged
+            : null;
+      }
       await renameReplacing(crossVolumePartial, outputPath);
       // Publishing already succeeded; a locked TEMP must not report render failure.
       await rm(partialPath, { force: true }).catch((error: unknown) => {
@@ -124,4 +177,5 @@ async function publishReplacing(partialPath: string, outputPath: string): Promis
     await rm(crossVolumePartial, { force: true }).catch(() => undefined);
     throw error;
   }
+  return committedVersion(outputPath, committedFrom);
 }

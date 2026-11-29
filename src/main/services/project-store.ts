@@ -76,9 +76,12 @@ import { DEFAULT_PROJECT_COLOR_SETTINGS, normalizeProjectColorSettings } from ".
 import { balanceIntroSegments, normalizeIntroSegmentMaxDuration } from "../../shared/intro-duration";
 import { buildTimelinePlan } from "../../shared/timeline-plan";
 import { syncSubtitlesToTimeline } from "../../shared/subtitle-timeline-sync";
+import { projectSubtitleSnapshotToken } from "../../shared/subtitle-snapshot-token";
+export { projectSubtitleSnapshotToken } from "../../shared/subtitle-snapshot-token";
 import { isValidYoutubeChapterSet, youtubeTextLength } from "../../shared/publish-rules";
 import { DEFAULT_WATERMARK_SETTINGS, normalizeWatermarkSettings } from "../../shared/watermark";
 import { finalizePartialOutput } from "./atomic-output";
+import { assertOutputPathNotProtected, protectedProjectPaths } from "./protected-output-path";
 import {
   defaultInsertionAudioSettings,
   normalizeAudioTrackGates,
@@ -569,6 +572,23 @@ function migrateProject(raw: Record<string, unknown>): ProjectManifest {
   };
 }
 
+/** Persist the review status of stale scopes, rather than relying on a UI-only draft projection. */
+function demoteStaleConfirmedCues(project: ProjectManifest): boolean {
+  let changed = false;
+  const stale = (scope: SubtitleTimelineScope) =>
+    scope === "INTRO"
+      ? (project.introSubtitleReviewRevision ?? project.subtitleTimelineRevision) !==
+        (project.introTimelineRevision ?? project.timelineRevision)
+      : (project.mainSubtitleReviewRevision ?? project.subtitleTimelineRevision) !==
+        (project.mainTimelineRevision ?? project.timelineRevision);
+  project.subtitleCues = project.subtitleCues.map((cue) => {
+    if (!stale(cue.timelineScope ?? "MAIN") || (cue.reviewStatus ?? "CONFIRMED") !== "CONFIRMED") return cue;
+    changed = true;
+    return { ...cue, reviewStatus: "DRAFT" };
+  });
+  return changed;
+}
+
 /** Windows project files are case-insensitive; Save As must not fork the same file. */
 export function sameProjectFilePath(left: string, right: string, windows = process.platform === "win32"): boolean {
   const resolver = windows ? path.win32 : path;
@@ -634,6 +654,7 @@ export class ProjectStore {
   async initialize(): Promise<ProjectManifest> {
     await mkdir(path.dirname(this.manifestPath), { recursive: true });
     const recoveredSwitch = await this.recoverInterruptedSwitch();
+    this.switchRecoveryPending = false;
     let corruptManifestCopy: string | undefined;
     try {
       const parsed: unknown = JSON.parse(await readFile(this.manifestPath, "utf8"));
@@ -664,7 +685,8 @@ export class ProjectStore {
             !Array.isArray(asset.zoomSegments) || asset.zoomSegments.some((segment) => !segment.enhancementPreset),
         );
       this.current = migrateProject(parsed);
-      if (migrated) await this.writeProjectFile(this.manifestPath, this.current);
+      const demoted = demoteStaleConfirmedCues(this.current);
+      if (migrated || demoted) await this.writeProjectFile(this.manifestPath, this.current);
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code === "ENOENT") {
@@ -747,8 +769,11 @@ export class ProjectStore {
   }
 
   async saveProject(): Promise<ProjectFileResult> {
-    if (!this.activeProjectPath) throw new Error("此專案尚未命名儲存，請先使用「另存專案」。");
+    const context = this.getProjectContext();
+    const filePath = this.activeProjectPath;
+    if (!filePath) throw new Error("此專案尚未命名儲存，請先使用「另存專案」。");
     const project = await this.queueProjectFileOperation(async () => {
+      if (!this.isCurrentProjectContext(context)) throw new StaleProjectContextError();
       const next = { ...clone(this.current), updatedAt: new Date().toISOString() };
       await this.persistProject(next, this.activeProjectPath);
       const previous = this.getProject();
@@ -756,14 +781,17 @@ export class ProjectStore {
       this.emitChanged(previous, next, ["SETTINGS"]);
       return this.getProject();
     });
-    return { project, filePath: this.activeProjectPath };
+    return { project, filePath };
   }
 
   async saveProjectAs(filePath: string, projectName: string): Promise<ProjectFileResult> {
     const resolved = path.resolve(filePath);
     const name = projectName.trim();
     if (!name) throw new Error("專案名稱不可空白。");
+    if (path.extname(resolved).toLowerCase() !== ".swproj") throw new Error("另存專案必須使用 .swproj 檔名。");
     const project = await this.queueProjectFileOperation(async () => {
+      await this.assertExternalProjectPath(resolved);
+      await assertOutputPathNotProtected(resolved, protectedProjectPaths(this.current));
       // Saving to a different path forks the project: output/resume and subtitle keys must not collide.
       const fork = this.activeProjectPath !== undefined && !sameProjectFilePath(this.activeProjectPath, resolved);
       const next = {
@@ -859,14 +887,26 @@ export class ProjectStore {
 
   /** Pass the context captured when the job started; the commit is refused inside the write queue if it is stale. */
   async addAssets(assets: SourceAsset[], context?: ProjectContext): Promise<ProjectManifest> {
-    return this.mutate(
+    return (await this.addImportedAssets(assets, context)).project;
+  }
+
+  /** Admission and result accounting happen inside the same serialized commit. */
+  async addImportedAssets(
+    assets: SourceAsset[],
+    context?: ProjectContext,
+    signal?: AbortSignal,
+  ): Promise<{ project: ProjectManifest; addedAssetIds: string[] }> {
+    const addedAssetIds: string[] = [];
+    const project = await this.mutate(
       (project) => {
         const existing = new Set(project.sources.map((asset) => asset.id));
         const isInitialBatch = project.sources.length === 0;
+        let nextOrder = project.sources.reduce((max, asset) => Math.max(max, asset.addedOrder), -1) + 1;
         for (const input of assets) {
           if (existing.has(input.id)) continue;
           const asset = {
             ...input,
+            addedOrder: nextOrder++,
             imageDurationMs:
               input.kind === "IMAGE"
                 ? validateImageDurationMs(input.imageDurationMs ?? DEFAULT_IMAGE_DURATION_MS)
@@ -879,17 +919,20 @@ export class ProjectStore {
           };
           project.sources.push(asset);
           existing.add(asset.id);
+          addedAssetIds.push(asset.id);
           if (isInitialBatch) project.timelineOrder.push(asset.id);
           else project.pendingAssetIds.push(asset.id);
         }
-        if (isInitialBatch && assets.length > 0) {
+        if (isInitialBatch && addedAssetIds.length > 0) {
           project.timelineOrder = sortAssets(project.sources, project.sortMode).map((asset) => asset.id);
           this.bumpTimeline(project);
         }
       },
       true,
       context,
+      signal,
     );
+    return { project, addedAssetIds };
   }
 
   /**
@@ -912,6 +955,11 @@ export class ProjectStore {
         if (existing.sourcePath !== guard.sourcePath) return;
         if (guard.sizeBytes !== undefined && existing.sizeBytes !== guard.sizeBytes) return;
         if (guard.fileModifiedAt !== undefined && existing.fileModifiedAt !== guard.fileModifiedAt) return;
+        // An older concurrent probe failure must not downgrade already available metadata.
+        if (patch.metadataState === "FAILED" && existing.metadataState === "READY") {
+          patched = clone(existing);
+          return;
+        }
         project.sources[index] = { ...existing, ...patch };
         patched = clone(project.sources[index]);
       },
@@ -1511,7 +1559,43 @@ export class ProjectStore {
       context,
     );
   }
-  async resolveBgmTrack(trackId: string, resolved: BgmTrack, context?: ProjectContext): Promise<ProjectManifest> {
+  /** New imports append against the live timeline, not the snapshot captured before probing. */
+  async appendImportedBgmTracks(
+    tracks: BgmTrack[],
+    context?: ProjectContext,
+    signal?: AbortSignal,
+  ): Promise<{ project: ProjectManifest; addedCount: number; duplicateUrls: string[] }> {
+    let addedCount = 0;
+    const duplicateUrls: string[] = [];
+    const project = await this.mutate(
+      (draft) => {
+        let cursor = draft.bgmTracks.reduce((max, track) => Math.max(max, track.timelineOutMs), 0);
+        const existingUrls = new Set(draft.bgmTracks.map((track) => track.sourceUrl).filter(Boolean));
+        for (const track of tracks) {
+          if (track.sourceUrl && existingUrls.has(track.sourceUrl)) {
+            duplicateUrls.push(track.sourceUrl);
+            continue;
+          }
+          const span = track.sourceOutMs - track.sourceInMs;
+          draft.bgmTracks.push(validateBgmTrack({ ...track, timelineInMs: cursor, timelineOutMs: cursor + span }));
+          cursor += span;
+          if (track.sourceUrl) existingUrls.add(track.sourceUrl);
+          addedCount++;
+        }
+      },
+      true,
+      context,
+      signal,
+    );
+    return { project, addedCount, duplicateUrls };
+  }
+
+  async resolveBgmTrack(
+    trackId: string,
+    resolved: BgmTrack,
+    context?: ProjectContext,
+    signal?: AbortSignal,
+  ): Promise<ProjectManifest> {
     return this.mutate(
       (project) => {
         const index = project.bgmTracks.findIndex((track) => track.id === trackId);
@@ -1539,6 +1623,7 @@ export class ProjectStore {
       },
       true,
       context,
+      signal,
     );
   }
   async updateBgmTrack(track: BgmTrack): Promise<ProjectManifest> {
@@ -1599,8 +1684,13 @@ export class ProjectStore {
       project.sourceAudioVolumePercent = validatePercent(volumePercent, "素材原音音量");
     });
   }
-  async setSubtitleCues(cues: SubtitleCue[] | ((project: ProjectManifest) => SubtitleCue[])): Promise<ProjectManifest> {
+  async setSubtitleCues(
+    cues: SubtitleCue[] | ((project: ProjectManifest) => SubtitleCue[]),
+    expectedToken?: string,
+  ): Promise<ProjectManifest> {
     return this.mutate((project) => {
+      if (expectedToken !== undefined && expectedToken !== projectSubtitleSnapshotToken(project))
+        throw new Error("字幕或時間線已有新版，請重新開啟字幕審核後再儲存。");
       const normalized = validateSubtitleCues(typeof cues === "function" ? cues(project) : cues);
       const mainDurationMs = buildTimelinePlan(project).durationMs;
       const introDurationMs = buildTimelinePlan({ ...project, timelineOrder: [] }, { includeIntro: true }).durationMs;
@@ -1887,7 +1977,15 @@ export class ProjectStore {
       project: clone(next),
       filePath: this.activeProjectPath,
     };
-    for (const listener of this.changeListeners) listener(event);
+    // The file and in-memory state are already committed. A subscriber must not
+    // turn a successful edit into an error or prevent remaining listeners from updating.
+    for (const listener of this.changeListeners) {
+      try {
+        listener(clone(event));
+      } catch (error) {
+        console.warn("專案變更通知失敗；已保留提交的專案。", error);
+      }
+    }
   }
   private validateIntroSegments(project: ProjectManifest, segments: IntroSuggestion[]): IntroSuggestion[] {
     if (!Array.isArray(segments) || segments.length > INTRO_MAX_SEGMENTS)
@@ -1939,14 +2037,21 @@ export class ProjectStore {
     mutator: (project: ProjectManifest) => void,
     recordHistory = true,
     context?: ProjectContext,
+    signal?: AbortSignal,
   ): Promise<ProjectManifest> {
     let result!: ProjectManifest;
     const operation = this.writeChain.then(async () => {
       // Re-validated here, inside the queue, so a project switch that finished first cannot receive this write.
       if (context && !this.isCurrentProjectContext(context)) throw new StaleProjectContextError();
+      // Queued jobs can be cancelled after discovery/probing, while an earlier write owns the queue.
+      // Entering the durable write is the transaction's point of no return.
+      if (signal?.aborted) throw new DOMException("匯入已取消。", "AbortError");
       const previous = clone(this.current);
       const next = clone(this.current);
       mutator(next);
+      // When a timeline edit invalidates its scope, stale CONFIRMED cues must
+      // become real drafts before another caption edit advances reviewRevision.
+      demoteStaleConfirmedCues(next);
       const comparablePrevious = { ...previous, updatedAt: "" };
       const comparableNext = { ...next, updatedAt: "" };
       if (JSON.stringify(comparablePrevious) === JSON.stringify(comparableNext)) {
@@ -2011,7 +2116,17 @@ export class ProjectStore {
     return result;
   }
 
+  /** The app's mirrors and journal are not independently named projects. */
+  private async assertExternalProjectPath(filePath: string): Promise<void> {
+    await assertOutputPathNotProtected(filePath, [
+      { label: "內部專案清單", path: this.manifestPath },
+      { label: "內部工作階段記錄", path: this.sessionPath },
+      { label: "內部復原日誌", path: this.switchJournalPath },
+    ]);
+  }
+
   private async readProjectFile(filePath: string): Promise<{ project: ProjectManifest; backupPath?: string }> {
+    await this.assertExternalProjectPath(filePath);
     let parsed: unknown;
     try {
       parsed = JSON.parse(await readFile(filePath, "utf8"));
@@ -2020,8 +2135,11 @@ export class ProjectStore {
       throw new Error(`無法讀取專案檔：${error instanceof Error ? error.message : String(error)}`);
     }
     if (!looksLikeProject(parsed)) throw new Error("專案檔格式或 schema 不相容；目前專案未變更。");
+    const project = migrateProject(parsed);
+    demoteStaleConfirmedCues(project);
+    await assertOutputPathNotProtected(filePath, protectedProjectPaths(project));
     const backupPath = await backupBeforeMigration(filePath, parsed.schemaVersion);
-    return { project: migrateProject(parsed), ...(backupPath ? { backupPath } : {}) };
+    return { project, ...(backupPath ? { backupPath } : {}) };
   }
 
   private async persistProject(project: ProjectManifest, explicitPath = this.activeProjectPath): Promise<void> {
@@ -2051,7 +2169,6 @@ export class ProjectStore {
           (entry.previous === null || typeof entry.previous === "string"),
       ) ||
       !journal.some((entry) => entry.filePath === this.manifestPath) ||
-      !journal.some((entry) => entry.filePath === this.sessionPath) ||
       new Set(journal.map((entry) => entry.filePath)).size !== journal.length
     )
       throw new Error("專案切換復原記錄格式不正確，未改動任何專案檔。");
@@ -2059,10 +2176,19 @@ export class ProjectStore {
     const external = journal.find(
       (entry) => entry.filePath !== this.sessionPath && entry.filePath !== this.manifestPath,
     );
+    // Save-as changes the pointer, while ordinary autosave mirrors the currently
+    // named project. Both forms need rollback recovery, but never touch an unrelated path.
+    const authorizedExternalPath = external
+      ? sessionEntry
+        ? JSON.parse(sessionEntry.next)?.filePath
+        : JSON.parse((await readTextIfExists(this.sessionPath)) ?? "{}")?.filePath
+      : undefined;
     if (
-      external &&
-      (JSON.parse(sessionEntry.next).filePath !== external.filePath ||
-        path.extname(external.filePath).toLowerCase() !== ".swproj")
+      (!sessionEntry && (!external || journal.length !== 2)) ||
+      (external &&
+        (typeof authorizedExternalPath !== "string" ||
+          !sameProjectFilePath(authorizedExternalPath, external.filePath) ||
+          ![".swproj", ".json"].includes(path.extname(external.filePath).toLowerCase())))
     )
       throw new Error("專案切換復原記錄包含未預期的檔案，未改動任何專案檔。");
     // Refuse to overwrite a file changed independently since the interrupted transaction.
@@ -2082,12 +2208,19 @@ export class ProjectStore {
   }
 
   /**
-   * Writes several JSON files as one unit. A durable intent for project switches is
-   * written before touching any target; removal is the commit point.
+   * Writes several JSON files as one unit. A durable intent for project switches
+   * and named-project autosaves is written before touching any target; removal is
+   * the commit point.
    */
   private async writeJsonFilesTogether(writes: { filePath: string; value: unknown }[]): Promise<void> {
     if (this.switchRecoveryPending) throw new Error("上次專案切換尚未復原，請重新啟動應用程式。");
-    const journaled = writes.some(({ filePath }) => filePath === this.sessionPath);
+    if (
+      writes.some((entry, index) =>
+        writes.slice(0, index).some((other) => sameProjectFilePath(entry.filePath, other.filePath)),
+      )
+    )
+      throw new Error("專案交易包含重複寫入路徑，已保護原始檔案。");
+    const journaled = writes.length > 1;
     const previous: { filePath: string; previous: string | null; next: string }[] = [];
     for (const { filePath, value } of writes)
       previous.push({
@@ -2147,7 +2280,7 @@ export class ProjectStore {
     await mkdir(path.dirname(filePath), { recursive: true });
     const partialPath = path.join(path.dirname(filePath), `.${path.basename(filePath)}.${randomUUID()}.partial`);
     try {
-      await writeFile(partialPath, text, { encoding: "utf8", flag: "wx", flush: filePath === this.switchJournalPath });
+      await writeFile(partialPath, text, { encoding: "utf8", flag: "wx", flush: true });
       await finalizePartialOutput(partialPath, filePath);
     } catch (error) {
       await rm(partialPath, { force: true });

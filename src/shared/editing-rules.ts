@@ -354,9 +354,20 @@ export function validateBgmTrack(track: BgmTrack): BgmTrack {
 
 export function validateSubtitleCues(cues: SubtitleCue[]): SubtitleCue[] {
   if (!Array.isArray(cues)) throw new Error("字幕格式無效。");
+  const cueIds = new Set<string>();
   const normalized = cues
     .map((cue) => {
       if (!cue || typeof cue.id !== "string" || !cue.id) throw new Error("字幕 ID 無效。");
+      if (cueIds.has(cue.id)) throw new Error("字幕 ID 不可重複。");
+      cueIds.add(cue.id);
+      const sourceInMs = cue.sourceInMs === undefined ? undefined : Math.round(cue.sourceInMs);
+      const sourceOutMs = cue.sourceOutMs === undefined ? undefined : Math.round(cue.sourceOutMs);
+      if (
+        (cue.sourceInMs !== undefined && (!Number.isFinite(cue.sourceInMs) || cue.sourceInMs < 0)) ||
+        (cue.sourceOutMs !== undefined && (!Number.isFinite(cue.sourceOutMs) || cue.sourceOutMs < 0)) ||
+        (sourceInMs !== undefined && sourceOutMs !== undefined && sourceOutMs <= sourceInMs)
+      )
+        throw new Error("字幕來源時間無效。");
       const startMs = Math.round(cue.startMs);
       const endMs = Math.round(cue.endMs);
       if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || startMs < 0 || endMs <= startMs)
@@ -405,8 +416,8 @@ export function validateSubtitleCues(cues: SubtitleCue[]): SubtitleCue[] {
         lineWidthChars: cue.lineWidthChars,
         position: cue.position ? { xPercent: cue.position.xPercent, yPercent: cue.position.yPercent } : undefined,
         timelineScope,
-        sourceInMs: cue.sourceInMs === undefined ? undefined : Math.max(0, Math.round(cue.sourceInMs)),
-        sourceOutMs: cue.sourceOutMs === undefined ? undefined : Math.max(0, Math.round(cue.sourceOutMs)),
+        sourceInMs,
+        sourceOutMs,
         topicRelevanceScore: numericScore(cue.topicRelevanceScore, "主題相關分數"),
         transcriptVisualMatchScore: numericScore(cue.transcriptVisualMatchScore, "聲畫符合分數"),
         aiConfidence: numericScore(cue.aiConfidence, "AI 信心分數"),
@@ -425,21 +436,14 @@ export function validateSubtitleCues(cues: SubtitleCue[]): SubtitleCue[] {
         a.endMs - b.endMs,
     );
   for (const timelineScope of ["INTRO", "MAIN"] as const) {
-    const scoped = normalized.filter((cue) => cue.timelineScope === timelineScope && cue.reviewStatus !== "REJECTED");
-    for (let index = 0; index < scoped.length; index += 1) {
-      for (
-        let following = index + 1;
-        following < scoped.length && scoped[following].startMs < scoped[index].endMs;
-        following += 1
-      ) {
-        const bothConfirmed =
-          (scoped[index].reviewStatus ?? "CONFIRMED") === "CONFIRMED" &&
-          (scoped[following].reviewStatus ?? "CONFIRMED") === "CONFIRMED";
-        if (bothConfirmed)
-          throw new Error(
-            `${timelineScope === "INTRO" ? "片頭" : "正片"}已確認字幕不可重疊；請先將其中一筆改為待確認並調整時間。`,
-          );
-      }
+    let previousConfirmed: SubtitleCue | undefined;
+    for (const cue of normalized) {
+      if (cue.timelineScope !== timelineScope || (cue.reviewStatus ?? "CONFIRMED") !== "CONFIRMED") continue;
+      if (previousConfirmed && cue.startMs < previousConfirmed.endMs)
+        throw new Error(
+          `${timelineScope === "INTRO" ? "片頭" : "正片"}已確認字幕不可重疊；請先將其中一筆改為待確認並調整時間。`,
+        );
+      previousConfirmed = cue;
     }
   }
   return normalized;

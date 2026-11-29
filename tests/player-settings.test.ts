@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile, mkdir, rm, readdir } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -81,4 +81,28 @@ describe("external player settings", () => {
     expect(snapshot.settings.defaultPlayerId).toBe("SYSTEM_DEFAULT");
     expect(snapshot.settings.extensionOverrides).toEqual({ ".mp4": "VLC" });
   });
+});
+
+it("validates an external player route within the removal queue", async () => {
+  const root = await tempRoot();
+  const executable = path.join(root, "custom.exe");
+  await writeFile(executable, "fixture");
+  const store = new PlayerSettingsStore(root, async () => structuredClone(knownPlayers));
+  await store.initialize();
+  const custom = (await store.addCustomPlayer(executable)).settings.customPlayers[0];
+  const removal = store.removeCustomPlayer(custom.id);
+  const update = store.update({ defaultPlayerId: custom.id, extensionOverrides: { ".mov": custom.id } });
+  await expect(update).rejects.toThrow(/已被移除/);
+  await removal;
+  expect(store.getSnapshot().settings.defaultPlayerId).toBe("SYSTEM_DEFAULT");
+});
+
+it("does not commit a failed player setting save in memory or leave a temporary file", async () => {
+  const store = new PlayerSettingsStore(await tempRoot(), async () => structuredClone(knownPlayers));
+  await store.initialize();
+  await rm(store.settingsPath);
+  await mkdir(store.settingsPath);
+  await expect(store.update({ defaultPlayerId: "VLC", extensionOverrides: {} })).rejects.toThrow();
+  expect(store.getSnapshot().settings.defaultPlayerId).toBe("SYSTEM_DEFAULT");
+  expect((await readdir(path.dirname(store.settingsPath))).filter((name) => name.endsWith(".tmp"))).toEqual([]);
 });

@@ -202,6 +202,17 @@ export class PortableUpdateService {
         ),
       );
     if (this.busy) return this.last ?? this.result("AVAILABLE", "更新作業進行中，請稍候。");
+    // Checking may delete a corrupt staged package and await the network. Exclude
+    // concurrent download/prepare operations until the checked state is published.
+    this.busy = true;
+    try {
+      return await this.checkUnprepared();
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private async checkUnprepared(): Promise<AppUpdateStatus> {
     const staged = this.staged;
     if (this.enabled && staged && compareVersions(staged.manifest.version, this.currentVersion) > 0) {
       if (await this.stagedIsValid()) {
@@ -263,6 +274,10 @@ export class PortableUpdateService {
       if (partial) await rm(partial, { force: true }).catch(() => undefined);
       this.busy = false;
     }
+  }
+
+  get isBusy(): boolean {
+    return this.busy;
   }
 
   get isArmed(): boolean {

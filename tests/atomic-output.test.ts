@@ -1,10 +1,14 @@
 import { writeFileSync } from "node:fs";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const renameControl = vi.hoisted(() => ({ failures: [] as string[], lockedSource: "" }));
+const renameControl = vi.hoisted(() => ({
+  failures: [] as string[],
+  lockedSource: "",
+  afterRename: undefined as undefined | ((to: string) => Promise<void>),
+}));
 const linkControl = vi.hoisted(() => ({ failures: [] as string[] }));
 // Inject a competitor immediately before the exclusive copy is attempted.
 const copyControl = vi.hoisted(() => ({
@@ -23,7 +27,8 @@ vi.mock("node:fs/promises", async () => {
     rename: vi.fn(async (from: string, to: string) => {
       const code = renameControl.failures.shift();
       if (code) throw Object.assign(new Error(`${code}: simulated`), { code });
-      return actual.rename(from, to);
+      await actual.rename(from, to);
+      await renameControl.afterRename?.(to);
     }),
     link: vi.fn(async (from: string, to: string) => {
       const code = linkControl.failures.shift();
@@ -40,11 +45,13 @@ vi.mock("node:fs/promises", async () => {
 });
 
 import { finalizePartialOutput, OutputAlreadyExistsError } from "../src/main/services/atomic-output";
+import { fileVersion } from "../src/main/services/file-version";
 
 const roots: string[] = [];
 beforeEach(() => {
   renameControl.failures = [];
   renameControl.lockedSource = "";
+  renameControl.afterRename = undefined;
   linkControl.failures = [];
   copyControl.beforeCopy = undefined;
   copyControl.failure = undefined;
@@ -204,5 +211,45 @@ describe("finalizePartialOutput with allowOverwrite: false (R2-07 no-clobber com
     await finalizePartialOutput(partial, output);
     expect(await readFile(output, "utf8")).toBe("new");
     expect(await readdir(root)).toEqual(["out.json"]);
+  });
+});
+
+describe("render publication file identity handoff", () => {
+  it.each([true, false])(
+    "captures the committed inode and version on same-volume publish (overwrite=%s)",
+    async (allowOverwrite) => {
+      const { partial, output } = await setup(allowOverwrite ? "old" : undefined);
+      const expected = fileVersion(await stat(partial));
+      const version = await finalizePartialOutput(partial, output, { allowOverwrite, captureVersion: expected });
+      expect(version).toEqual(fileVersion(await stat(output)));
+      expect(version?.ino).toBe(expected.ino);
+    },
+  );
+
+  it("captures the destination-volume staged file's identity when renaming across volumes", async () => {
+    const { partial, output } = await setup("old");
+    renameControl.failures = ["EXDEV"];
+    const version = await finalizePartialOutput(partial, output, { captureVersion: true });
+    expect(version).toEqual(fileVersion(await stat(output)));
+    expect(await readFile(output, "utf8")).toBe("new");
+  });
+
+  it("does not trust a same-length replacement immediately after publication", async () => {
+    const { partial, output } = await setup("old");
+    renameControl.afterRename = async (to) => {
+      await rm(to);
+      await writeFile(to, "bad");
+    };
+    await expect(finalizePartialOutput(partial, output, { captureVersion: true })).resolves.toBeNull();
+    expect(await readFile(output, "utf8")).toBe("bad");
+  });
+
+  it("keeps an exclusive-copy publication but reports unavailable identity evidence", async () => {
+    const { partial, output } = await setup();
+    linkControl.failures = ["EXDEV"];
+    await expect(
+      finalizePartialOutput(partial, output, { allowOverwrite: false, captureVersion: true }),
+    ).resolves.toBeNull();
+    expect(await readFile(output, "utf8")).toBe("new");
   });
 });
