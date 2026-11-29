@@ -1231,6 +1231,8 @@ export interface ProjectManifest {
 }
 
 export interface ImportProgress {
+  projectId?: string;
+  generation?: number;
   phase: "DISCOVERING" | "ADDING";
   discovered: number;
   processed: number;
@@ -1918,6 +1920,8 @@ export interface ConcatRenderProgress {
 }
 
 export interface ConcatRenderResult {
+  /** MP4 is valid but the history index could not be written. */
+  historyWarning?: string;
   jobId: string;
   outputPath: string;
   sizeBytes: number;
@@ -2124,6 +2128,8 @@ export type ProjectChangeSection =
   "SOURCES" | "MAIN_TIMELINE" | "INTRO_TIMELINE" | "BGM" | "SUBTITLES" | "AI_CONTEXT" | "SETTINGS" | "OUTPUTS";
 export interface ProjectChangedEvent {
   projectId: string;
+  /** Advances on every project replacement, including reopening the same project. */
+  generation?: number;
   revision: number;
   updatedAt: string;
   changedSections: ProjectChangeSection[];

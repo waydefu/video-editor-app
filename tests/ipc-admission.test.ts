@@ -9,6 +9,7 @@ const mock = vi.hoisted(() => ({
   handlers: new Map<string, Function>(),
   root: "",
   output: "",
+  partialChoice: 0,
   // Optional override that lets a test hold a render inside its preflight.
   captureSystemResources: undefined as undefined | ((...args: unknown[]) => Promise<unknown>),
 }));
@@ -18,7 +19,10 @@ vi.mock("electron", () => ({
   BrowserWindow: { fromWebContents: () => undefined, getAllWindows: () => [] },
   clipboard: {},
   shell: {},
-  dialog: { showSaveDialog: async () => ({ canceled: false, filePath: mock.output }) },
+  dialog: {
+    showSaveDialog: async () => ({ canceled: false, filePath: mock.output }),
+    showMessageBox: async () => ({ response: mock.partialChoice }),
+  },
   ipcMain: { handle: (channel: string, listener: Function) => mock.handlers.set(channel, listener) },
 }));
 
@@ -35,6 +39,7 @@ const roots: string[] = [];
 
 afterEach(async () => {
   mock.handlers.clear();
+  mock.partialChoice = 0;
   mock.captureSystemResources = undefined;
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
@@ -228,5 +233,27 @@ describe("R2-08 render benchmark admission", () => {
     await expect(invoke("render-benchmark:run")).rejects.toThrow("benchmark failed");
     await expect(invoke("render-benchmark:run")).resolves.toEqual({ ok: true });
     expect(run).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("S-04 deliberate partial publication", () => {
+  it("blocks publication by default and permits it only after the explicit confirmation", async () => {
+    const open = vi.fn(async () => ({ message: "opened" }));
+    const getForUpload = vi.fn(async () => ({
+      jobId: "partial",
+      outputPath: "partial.mp4",
+      purpose: "CONCAT",
+      cancelled: true,
+    }));
+    const { invoke } = await setup((args) => {
+      args[14] = { open };
+      args[15] = { getForUpload };
+    });
+    await expect(invoke("platform-upload:open", "partial", "TIKTOK")).rejects.toThrow(/已取消/);
+    expect(open).not.toHaveBeenCalled();
+    mock.partialChoice = 1;
+    await expect(invoke("platform-upload:open", "partial", "TIKTOK")).resolves.toEqual({ message: "opened" });
+    expect(open).toHaveBeenCalledExactlyOnceWith("partial.mp4", "TIKTOK");
+    expect(getForUpload).toHaveBeenCalledTimes(3);
   });
 });

@@ -68,7 +68,7 @@ import { emptyCancelledResult, MEDIA_DIALOG_FILTERS, SourceService } from "./ser
 import { ExternalPlayerService } from "./services/external-player";
 import { PlayerSettingsStore } from "./services/player-settings";
 import { BgmService } from "./services/bgm-service";
-import { backupExistingSubtitleOutput, exportSrt } from "./services/subtitle-export";
+import { backupExistingSubtitleOutput, exportSrt, serializeSrt } from "./services/subtitle-export";
 import { importSrtFile } from "./services/subtitle-import";
 import {
   preflightSubtitleAiDraft,
@@ -80,7 +80,7 @@ import { AiModelCatalogService } from "./services/ai-model-catalog";
 import { AiStoryAnalysisService } from "./services/ai-story-analysis";
 import { YoutubeSettingsStore, YoutubeUploadService } from "./services/youtube-upload";
 import { PlatformUploadHandoffService } from "./services/platform-upload-handoff";
-import { OutputHistoryStore } from "./services/output-history";
+import { OutputHistoryStore, registerCompletedRender } from "./services/output-history";
 import { MediaProbe } from "./services/media-probe";
 import {
   selectSubtitleVideoSource,
@@ -298,7 +298,12 @@ export function registerIpc(
   const thumbnailTokens = new Map<string, { outputPath: string; createdAt: number; format: "jpg" | "png" }>();
   const subtitleOutputTokens = new Map<
     string,
-    { outputPath: string; createdAt: number; draftScopes?: SubtitleTimelineScope[]; draftCueIds?: string[] }
+    {
+      outputPath: string;
+      createdAt: number;
+      context: ProjectContext;
+      draftCues?: { id: string; scope: SubtitleTimelineScope }[];
+    }
   >();
   const backgroundJobs = new Map<string, BackgroundJobSnapshot>();
   const appWorkingSetBytes = () =>
@@ -645,7 +650,7 @@ export function registerIpc(
           result.filePaths,
           controller.signal,
           (progress) => {
-            if (!event.sender.isDestroyed()) event.sender.send("import:progress", progress);
+            if (!event.sender.isDestroyed()) event.sender.send("import:progress", { ...progress, ...context });
           },
           context,
         );
@@ -1139,12 +1144,12 @@ export function registerIpc(
         },
         { allowOverwrite: selectedOutput.allowOverwrite },
       );
-      await outputHistory.registerRender(result, store.getProject().name, store.getProject().id);
+      await registerCompletedRender(outputHistory, result, store.getProject().name, store.getProject().id);
       finishBackgroundJob(backgroundJobId, result.cancelled ? "CANCELLED" : "COMPLETED", {
         detail: result.cancelled ? "使用者取消，已保留可播放結尾" : result.outputPath,
       });
       renderCommands.markTerminal(result);
-      if (completedRenderQualifies(result)) successfulResult = result;
+      if (!result.historyWarning && completedRenderQualifies(result)) successfulResult = result;
       return result;
     } catch (error) {
       finishBackgroundJob(
@@ -1322,12 +1327,12 @@ export function registerIpc(
         resumeDefaults.tempLocations,
         resumeDefaults.tempLocationSelection ?? "AUTO",
       );
-      await outputHistory.registerRender(result, store.getProject().name, store.getProject().id);
+      await registerCompletedRender(outputHistory, result, store.getProject().name, store.getProject().id);
       finishBackgroundJob(backgroundJobId, result.cancelled ? "CANCELLED" : "COMPLETED", {
         detail: result.cancelled ? "使用者取消，已清除本次續轉工作" : result.outputPath,
       });
       renderCommands.markTerminal(result);
-      if (completedRenderQualifies(result)) successfulResult = result;
+      if (!result.historyWarning && completedRenderQualifies(result)) successfulResult = result;
       return result;
     } catch (error) {
       finishBackgroundJob(
@@ -2901,6 +2906,7 @@ export function registerIpc(
     return importSrtFile(result.filePaths[0]);
   });
   ipcMain.handle("subtitle:choose-output", async (event, suggestedName: string) => {
+    const context = store.getProjectContext();
     for (const [token, item] of subtitleOutputTokens)
       if (Date.now() - item.createdAt > 30 * 60 * 1000) subtitleOutputTokens.delete(token);
     const safeStem = path
@@ -2924,79 +2930,110 @@ export function registerIpc(
       path.extname(result.filePath).toLowerCase() === ".srt" ? result.filePath : `${result.filePath}.srt`;
     await userPreferences.rememberDirectory("SUBTITLE_OUTPUT", outputPath);
     const token = randomUUID();
-    subtitleOutputTokens.set(token, { outputPath, createdAt: Date.now() });
+    if (projectSwitchInProgress || !store.isCurrentProjectContext(context))
+      throw new Error("專案已切換，請重新選擇字幕輸出位置。");
+    subtitleOutputTokens.set(token, { outputPath, createdAt: Date.now(), context });
     return { token, displayPath: outputPath };
   });
-  ipcMain.handle("subtitle:export", async (_event, token: string, scopes?: SubtitleTimelineScope[]) => {
+  const getSubtitleOutput = (token: string) => {
     const selected = subtitleOutputTokens.get(token);
-    subtitleOutputTokens.delete(token);
-    if (!selected || Date.now() - selected.createdAt > 30 * 60 * 1000)
+    if (
+      !selected ||
+      Date.now() - selected.createdAt > 30 * 60 * 1000 ||
+      !store.isCurrentProjectContext(selected.context)
+    ) {
+      subtitleOutputTokens.delete(token);
       throw new Error("字幕輸出位置授權已失效，請重新選擇。");
-    subtitleExportController?.abort();
-    subtitleExportController = new AbortController();
-    const selectedScopes = new Set(
+    }
+    return selected;
+  };
+  const subtitleScopes = (scopes?: SubtitleTimelineScope[]) =>
+    new Set(
       (Array.isArray(scopes) && scopes.length ? scopes : ["MAIN"]).filter(
         (scope): scope is SubtitleTimelineScope => scope === "INTRO" || scope === "MAIN",
       ),
     );
-    const confirmed = store
-      .getProject()
-      .subtitleCues.filter(
-        (cue) => (cue.reviewStatus ?? "CONFIRMED") === "CONFIRMED" && selectedScopes.has(cue.timelineScope ?? "MAIN"),
-      );
-    if (!confirmed.length) throw new Error("沒有已確認的字幕可匯出；AI 草稿必須逐項確認。");
-    try {
-      return await exportSrt(confirmed, selected.outputPath, subtitleExportController.signal);
-    } finally {
-      subtitleExportController = undefined;
-    }
+  const runSubtitleOutput = <T>(context: ProjectContext, operation: (signal: AbortSignal) => Promise<T>) =>
+    runProjectScopedJob(context, async () => {
+      if (subtitleExportController) throw new Error("已有字幕輸出作業正在進行。");
+      const controller = new AbortController();
+      subtitleExportController = controller;
+      try {
+        return await operation(controller.signal);
+      } finally {
+        if (subtitleExportController === controller) subtitleExportController = undefined;
+      }
+    });
+  ipcMain.handle("subtitle:export", async (_event, token: string, scopes?: SubtitleTimelineScope[]) => {
+    const selected = getSubtitleOutput(token);
+    return runSubtitleOutput(selected.context, async (signal) => {
+      const selectedScopes = subtitleScopes(scopes);
+      const confirmed = store
+        .getProject()
+        .subtitleCues.filter(
+          (cue) => (cue.reviewStatus ?? "CONFIRMED") === "CONFIRMED" && selectedScopes.has(cue.timelineScope ?? "MAIN"),
+        );
+      if (!confirmed.length) throw new Error("沒有已確認的字幕可匯出；AI 草稿必須逐項確認。");
+      subtitleOutputTokens.delete(token);
+      return exportSrt(confirmed, selected.outputPath, signal);
+    });
   });
   ipcMain.handle("subtitle:save-ai-draft", async (_event, token: string, scopes?: SubtitleTimelineScope[]) => {
-    const selected = subtitleOutputTokens.get(token);
-    if (!selected || Date.now() - selected.createdAt > 30 * 60 * 1000)
-      throw new Error("字幕輸出位置授權已失效，請重新選擇。");
-    const selectedScopes = new Set(
-      (Array.isArray(scopes) && scopes.length ? scopes : ["MAIN"]).filter(
-        (scope): scope is SubtitleTimelineScope => scope === "INTRO" || scope === "MAIN",
-      ),
-    );
-    const drafts = store
-      .getProject()
-      .subtitleCues.filter(
-        (cue) => (cue.reviewStatus ?? "CONFIRMED") === "DRAFT" && selectedScopes.has(cue.timelineScope ?? "MAIN"),
-      )
-      .sort(
-        (left, right) =>
-          (left.timelineScope ?? "MAIN").localeCompare(right.timelineScope ?? "MAIN") || left.startMs - right.startMs,
-      );
-    if (!drafts.length) throw new Error("目前範圍沒有待確認的 AI 字幕草稿。");
-    const saved = await writeSubtitleAiDraft(selected.outputPath, drafts);
-    selected.draftScopes = [...selectedScopes];
-    selected.draftCueIds = drafts.map((cue) => cue.id);
-    const preflight = await preflightSubtitleAiDraft(selected.outputPath);
-    return { ...saved, officialExists: preflight.officialExists, defaultChoice: preflight.defaultChoice };
+    const selected = getSubtitleOutput(token);
+    return runSubtitleOutput(selected.context, async (signal) => {
+      const selectedScopes = subtitleScopes(scopes);
+      const drafts = store
+        .getProject()
+        .subtitleCues.filter(
+          (cue) => (cue.reviewStatus ?? "CONFIRMED") === "DRAFT" && selectedScopes.has(cue.timelineScope ?? "MAIN"),
+        )
+        .sort(
+          (left, right) =>
+            (left.timelineScope ?? "MAIN").localeCompare(right.timelineScope ?? "MAIN") || left.startMs - right.startMs,
+        );
+      if (!drafts.length) throw new Error("目前範圍沒有待確認的 AI 字幕草稿。");
+      const saved = await writeSubtitleAiDraft(selected.outputPath, drafts, signal);
+      selected.draftCues = drafts.map((cue) => ({ id: cue.id, scope: cue.timelineScope ?? "MAIN" }));
+      const preflight = await preflightSubtitleAiDraft(selected.outputPath);
+      return { ...saved, officialExists: preflight.officialExists, defaultChoice: preflight.defaultChoice };
+    });
   });
   ipcMain.handle(
     "subtitle:promote-ai-draft",
     async (_event, token: string, choice: "BACKUP" | "OVERWRITE" | "CANCEL") => {
-      const selected = subtitleOutputTokens.get(token);
-      if (!selected || Date.now() - selected.createdAt > 30 * 60 * 1000)
-        throw new Error("字幕輸出位置授權已失效，請重新選擇。");
+      const selected = getSubtitleOutput(token);
       if (choice !== "BACKUP" && choice !== "OVERWRITE" && choice !== "CANCEL")
         throw new Error("字幕衝突處理選項無效。");
-      if (choice !== "CANCEL") {
-        const scopes = new Set(selected.draftScopes ?? []);
-        if (!scopes.size) throw new Error("找不到這份草稿的審核範圍，請重新保存 AI 草稿。");
-        const cuesById = new Map(store.getProject().subtitleCues.map((cue) => [cue.id, cue]));
-        const unconfirmed = (selected.draftCueIds ?? []).filter(
-          (id) => (cuesById.get(id)?.reviewStatus ?? "CONFIRMED") !== "CONFIRMED",
-        );
-        if (!selected.draftCueIds?.length || unconfirmed.length)
-          throw new Error(`仍有 ${unconfirmed.length || "未識別"} 筆草稿未逐筆確認；不能升級正式 SRT。`);
-      }
-      const result = await promoteStoredSubtitleAiDraft(selected.outputPath, choice);
-      if (!result.cancelled) subtitleOutputTokens.delete(token);
-      return result;
+      if (choice === "CANCEL") return { cancelled: true };
+      return runSubtitleOutput(selected.context, async (signal) => {
+        const reviewedCues = () => {
+          if (!selected.draftCues?.length) throw new Error("找不到這份草稿的審核範圍，請重新保存 AI 草稿。");
+          const cuesById = new Map(store.getProject().subtitleCues.map((cue) => [cue.id, cue]));
+          return selected.draftCues
+            .map(({ id, scope }) => {
+              const cue = cuesById.get(id);
+              if (!cue || (cue.reviewStatus ?? "CONFIRMED") !== "CONFIRMED" || (cue.timelineScope ?? "MAIN") !== scope)
+                throw new Error("草稿字幕已移除、移動或尚未逐筆確認；不能升級正式 SRT。");
+              return cue;
+            })
+            .sort(
+              (left, right) =>
+                (left.timelineScope ?? "MAIN").localeCompare(right.timelineScope ?? "MAIN") ||
+                left.startMs - right.startMs,
+            );
+        };
+        const cues = reviewedCues();
+        const approved = serializeSrt(cues);
+        const result = await promoteStoredSubtitleAiDraft(selected.outputPath, choice, {
+          signal,
+          reviewedCues: cues,
+          validateBeforeCommit: () => {
+            if (serializeSrt(reviewedCues()) !== approved) throw new Error("字幕審核內容已變更，請重新確認後再輸出。");
+          },
+        });
+        if (!result.cancelled) subtitleOutputTokens.delete(token);
+        return result;
+      });
     },
   );
   ipcMain.handle("subtitle:cancel-export", () => subtitleExportController?.abort());
@@ -3030,6 +3067,22 @@ export function registerIpc(
   });
   ipcMain.handle("youtube:cancel-connect", () => youtubeAuthController?.abort());
   ipcMain.handle("youtube:disconnect", () => youtubeUpload.disconnect());
+  const confirmPartialPublication = async (output: { cancelled?: boolean; outputPath: string; jobId: string }) => {
+    if (!output.cancelled) return;
+    const result = await dialog.showMessageBox({
+      type: "warning",
+      title: "確認發布未完整影片",
+      message: "此影片是取消轉檔後保留的片段，並非完整成品。",
+      detail: output.outputPath,
+      buttons: ["取消", "仍要發布這段影片"],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+    });
+    if (result.response !== 1) throw new Error("已取消發布未完整影片。");
+    const verified = await outputHistory.getForUpload(output.jobId);
+    if (verified.outputPath !== output.outputPath || !verified.cancelled) throw new Error("成品已變更，請重新確認。");
+  };
   ipcMain.handle("youtube:upload", async (event, request: YoutubeUploadRequest) => {
     // Admission must be claimed synchronously, before the first await, so a
     // second click or retry cannot pass the busy check while the output lookup runs.
@@ -3045,6 +3098,7 @@ export function registerIpc(
         request && typeof request.jobId === "string" ? await outputHistory.getForUpload(request.jobId) : undefined;
       if (!output || output.purpose === "CLIP")
         throw new Error("單一時間段預覽不可直接上傳；請選擇正片、片頭、Shorts 或已確認的既有 MP4。");
+      await confirmPartialPublication(output);
       if (controller.signal.aborted) throw new DOMException("YouTube 上傳已取消。", "AbortError");
       postSuccessPower.cancel("偵測到新的 YouTube 上傳；已取消先前排定的電源動作。");
       releasePowerGuard = renderPowerGuard.acquire();
@@ -3095,12 +3149,14 @@ export function registerIpc(
     const output = typeof jobId === "string" ? await outputHistory.getForUpload(jobId) : undefined;
     if (!output || output.purpose === "CLIP")
       throw new Error("單一時間段預覽不可直接上傳；請選擇正片、片頭、Shorts 或已確認的既有 MP4。");
+    await confirmPartialPublication(output);
     return platformUploadHandoff.openYoutubeChrome(output.outputPath);
   });
   ipcMain.handle("platform-upload:open", async (_event, jobId: string, platform: BrowserUploadPlatform) => {
     const output = typeof jobId === "string" ? await outputHistory.getForUpload(jobId) : undefined;
     if (!output || output.purpose === "INTRO" || output.purpose === "CLIP")
       throw new Error("片頭／單一時間段預覽不可直接當正片投稿；請選擇正片或已確認的既有 MP4。");
+    await confirmPartialPublication(output);
     return platformUploadHandoff.open(output.outputPath, platform);
   });
   ipcMain.handle("platform-upload:open-portal", (_event, platform: BrowserUploadPlatform) =>

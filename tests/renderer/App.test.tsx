@@ -765,6 +765,60 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe("App source workflow", () => {
+  it("R1-09 ignores an old import result after a project change, even when the same project ID is reopened", async () => {
+    const api = mockApi();
+    let complete!: (value: Awaited<ReturnType<AppApi["chooseFiles"]>>) => void;
+    vi.mocked(api.chooseFiles).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          complete = resolve;
+        }),
+    );
+    let changed: ((change: ProjectChangedEvent) => void) | undefined;
+    api.onProjectChanged = vi.fn((callback) => {
+      changed = callback;
+    });
+    api.clearProjectChangedListeners = vi.fn();
+    Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: /選擇多個檔案/ }));
+    await waitFor(() => expect(complete).toBeDefined());
+    const reopened = { ...structuredClone(project), name: "重新開啟的專案" };
+    act(() => {
+      changed?.({
+        projectId: "B",
+        generation: 2,
+        revision: 0,
+        updatedAt: project.updatedAt,
+        changedSections: [],
+        project: { ...structuredClone(project), id: "B", name: "B" },
+      });
+      changed?.({
+        projectId: reopened.id,
+        generation: 3,
+        revision: reopened.timelineRevision,
+        updatedAt: reopened.updatedAt,
+        changedSections: [],
+        project: reopened,
+      });
+    });
+    expect(await screen.findByText(/專案：重新開啟的專案/)).toBeInTheDocument();
+    await act(async () =>
+      complete({
+        cancelled: false,
+        addedCount: 0,
+        duplicateCount: 0,
+        unsupportedCount: 0,
+        errors: [],
+        project,
+        addedAssetIds: [],
+      }),
+    );
+    expect(screen.getByText(/專案：重新開啟的專案/)).toBeInTheDocument();
+    expect(screen.queryByText(/專案：測試專案/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /選擇多個檔案/ })).toBeEnabled();
+  });
+
   it("closes project-scoped AI Publish dialogs when another project becomes active", async () => {
     const api = mockApi();
     let onProjectChanged: ((change: ProjectChangedEvent) => void) | undefined;
@@ -2105,6 +2159,7 @@ describe("App source workflow", () => {
     fireEvent.click(await screen.findByRole("button", { name: "前往 BiliBili 投稿" }));
     await waitFor(() => expect(api.openPlatformUpload).toHaveBeenCalledWith("render-job", "BILIBILI"));
     expect(await screen.findByText("已開啟官方投稿頁")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "前往 TikTok 投稿" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "前往 TikTok 投稿" }));
     await waitFor(() => expect(api.openPlatformUpload).toHaveBeenCalledWith("render-job", "TIKTOK"));
     expect(screen.getByText(/仍需您在平台上確認後發布/)).toBeInTheDocument();

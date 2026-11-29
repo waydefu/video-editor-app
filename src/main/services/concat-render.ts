@@ -1949,6 +1949,7 @@ export class ConcatRenderService {
       checkpoint.outputPath,
       signal,
       onProgress,
+      { allowOverwrite: checkpoint.allowOverwrite === true },
     );
   }
 
@@ -3211,6 +3212,7 @@ export class ConcatRenderService {
     checkpoint.finalAudioSignature = finalAudioSignature;
     checkpoint.projectUpdatedAt = currentProject.updatedAt;
     checkpoint.outputPath = outputPath;
+    checkpoint.allowOverwrite = allowOverwrite;
     checkpoint.request = { ...structuredClone(request), outputToken: "persisted-checkpoint" };
     if (request.tempLocations?.length) {
       // Keep historical authorized parents for safe cleanup of old work roots,

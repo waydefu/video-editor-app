@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { link, mkdtemp, readFile, rm } from "node:fs/promises";
+import { link, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -8,6 +8,7 @@ import { MediaProbe } from "../src/main/services/media-probe";
 import { runProcess } from "../src/main/services/process-runner";
 import { ProjectStore } from "../src/main/services/project-store";
 import { SourceService } from "../src/main/services/source-service";
+import { normalizedPathIdentity } from "../src/main/services/identity";
 import { mainRenderSelections } from "../src/shared/editing-rules";
 
 // Real FFmpeg is used only to create two tiny fixtures; the protection check throws before any encode.
@@ -55,8 +56,11 @@ async function makeProject(name: string) {
   }
   await sources.importSelected([active, excluded]);
   await Promise.all(store.getProject().sources.map((asset) => sources.ensureMetadata(asset.id)));
-  const excludedAsset = store.getProject().sources.find((asset) => asset.sourcePath === excluded)!;
-  await store.removeMainAsset(excludedAsset.id);
+  expect(store.getProject().sources).toHaveLength(2);
+  const excludedId = normalizedPathIdentity(await realpath(excluded));
+  const excludedAsset = store.getProject().sources.find((asset) => asset.id === excludedId);
+  expect(excludedAsset).toBeDefined();
+  await store.removeMainAsset(excludedAsset!.id);
   const clipSelections = mainRenderSelections(store.getProject());
   const request = {
     outputToken: "test",

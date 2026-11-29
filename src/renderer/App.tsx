@@ -105,7 +105,7 @@ function playCloseChime(): void {
 
 export function App() {
   useModalFocus();
-  const [project, setProject] = useState<ProjectManifest>();
+  const [project, setProjectState] = useState<ProjectManifest>();
   const [appInfo, setAppInfo] = useState<AppInfo>();
   const [historyState, setHistoryState] = useState<ProjectHistoryState>({
     canUndo: false,
@@ -166,6 +166,39 @@ export function App() {
   const [materialEditorSection, setMaterialEditorSection] = useState<MaterialEditorSection>("CLIP");
   const [activeWorkspace, setActiveWorkspace] = useState<MainWorkspace>("SOURCES");
   const activeProjectIdRef = useRef<string | undefined>(undefined);
+  // The generation is independent of the project ID: A → B → A can reopen the same manifest.
+  const activeEpoch = useRef(0);
+  const serverGeneration = useRef<number | undefined>(undefined);
+  const activeImport = useRef<object | undefined>(undefined);
+  const renderEpoch = activeEpoch.current;
+  const isCurrent = () => activeEpoch.current === renderEpoch;
+  const setProject = useCallback(
+    (updated: React.SetStateAction<ProjectManifest | undefined>) => {
+      if (activeEpoch.current !== renderEpoch) return;
+      if (
+        typeof updated !== "function" &&
+        updated &&
+        activeProjectIdRef.current &&
+        updated.id !== activeProjectIdRef.current
+      )
+        return;
+      setProjectState(updated);
+    },
+    [renderEpoch],
+  );
+  const adoptProjectResult = (updated: ProjectManifest, replaced: boolean, startedAt: number) => {
+    if (activeEpoch.current !== startedAt && activeProjectIdRef.current !== updated.id) return false;
+    if (activeEpoch.current === startedAt && replaced) {
+      activeEpoch.current += 1;
+      activeImport.current = undefined;
+      setBusy(false);
+      setProgress(undefined);
+    }
+    activeProjectIdRef.current = updated.id;
+    setProjectState(updated);
+    return true;
+  };
+
   const draggingAssetIdRef = useRef<string | undefined>(undefined);
   const dragOrderRef = useRef<string[]>([]);
   const dragOriginIndexRef = useRef<number | undefined>(undefined);
@@ -208,10 +241,11 @@ export function App() {
     ])
       .then(([restored, fileState, info, preferences]) => {
         // Ignore a stale initial snapshot if a project-change event arrived first.
-        if (!activeProjectIdRef.current || activeProjectIdRef.current === restored.id) {
+        if (activeEpoch.current === 0 && (!activeProjectIdRef.current || activeProjectIdRef.current === restored.id)) {
           activeProjectIdRef.current = restored.id;
-          setProject(restored);
+          setProjectState(restored);
           setProjectFilePath(fileState.filePath);
+          if (fileState.recoveryNotice) setNotice(fileState.recoveryNotice);
         }
         setAppInfo(info);
         setViewMode(preferences.viewMode);
@@ -220,7 +254,16 @@ export function App() {
       .catch((reason: unknown) => {
         setError(reason instanceof Error ? reason.message : String(reason));
       });
-    window.sourceApp.onImportProgress(setProgress);
+    window.sourceApp.onImportProgress((value) => {
+      if (
+        activeImport.current &&
+        (!value.projectId || value.projectId === activeProjectIdRef.current) &&
+        (value.generation === undefined ||
+          serverGeneration.current === undefined ||
+          value.generation === serverGeneration.current)
+      )
+        setProgress(value);
+    });
     return () => window.sourceApp.clearImportProgressListeners();
   }, []);
 
@@ -236,8 +279,26 @@ export function App() {
   useEffect(() => {
     if (!window.sourceApp.onProjectChanged) return;
     window.sourceApp.onProjectChanged((change) => {
-      if (activeProjectIdRef.current !== change.projectId) {
+      if (
+        change.generation !== undefined &&
+        serverGeneration.current !== undefined &&
+        change.generation < serverGeneration.current
+      )
+        return;
+      if (
+        activeProjectIdRef.current !== change.projectId ||
+        (change.generation !== undefined &&
+          serverGeneration.current !== undefined &&
+          change.generation !== serverGeneration.current)
+      ) {
+        activeEpoch.current += 1;
         activeProjectIdRef.current = change.projectId;
+        activeImport.current = undefined;
+        setProgress(undefined);
+        setBusy(false);
+        setHistoryBusy(false);
+        setRemoveBusy(false);
+        setError(undefined);
         closeProjectViews();
         setActiveWorkspace("SOURCES");
         setShowFileMenu(false);
@@ -248,7 +309,8 @@ export function App() {
         dragOrderRef.current = [];
         dragOriginIndexRef.current = undefined;
       }
-      setProject(structuredClone(change.project));
+      serverGeneration.current = change.generation;
+      setProjectState(structuredClone(change.project));
       setProjectFilePath(change.filePath);
       setSaveState("SAVED");
       setSavedAt(change.updatedAt);
@@ -309,19 +371,25 @@ export function App() {
     if (!project) return;
     void window.sourceApp
       .getProjectHistoryState()
-      .then(setHistoryState)
+      .then((state) => {
+        if (isCurrent()) setHistoryState(state);
+      })
       .catch(() => undefined);
   }, [project]);
 
-  const updateAsset = useCallback((updated: SourceAsset) => {
-    setProject((current) =>
-      current
-        ? { ...current, sources: current.sources.map((asset) => (asset.id === updated.id ? updated : asset)) }
-        : current,
-    );
-    setSelectedAsset((current) => (current?.id === updated.id ? updated : current));
-  }, []);
-  const replaceProject = useCallback((updated: ProjectManifest) => setProject(structuredClone(updated)), []);
+  const updateAsset = useCallback(
+    (updated: SourceAsset) => {
+      if (!isCurrent()) return;
+      setProject((current) =>
+        current
+          ? { ...current, sources: current.sources.map((asset) => (asset.id === updated.id ? updated : asset)) }
+          : current,
+      );
+      setSelectedAsset((current) => (current?.id === updated.id ? updated : current));
+    },
+    [renderEpoch, setProject],
+  );
+  const replaceProject = useCallback((updated: ProjectManifest) => setProject(structuredClone(updated)), [setProject]);
 
   const sortedAssets = useMemo(
     () =>
@@ -454,6 +522,7 @@ export function App() {
       try {
         const restored =
           direction === "UNDO" ? await window.sourceApp.undoProject() : await window.sourceApp.redoProject();
+        if (!isCurrent()) return;
         closeProjectViews();
         setProject(restored);
         setNotice(
@@ -461,14 +530,15 @@ export function App() {
             ? "已復原上一步專案修改；來源媒體未受影響。"
             : "已重做下一步專案修改；來源媒體未受影響。",
         );
-        setHistoryState(await window.sourceApp.getProjectHistoryState());
+        const nextHistory = await window.sourceApp.getProjectHistoryState();
+        if (isCurrent()) setHistoryState(nextHistory);
       } catch (reason) {
-        setError(reason instanceof Error ? reason.message : String(reason));
+        if (isCurrent()) setError(reason instanceof Error ? reason.message : String(reason));
       } finally {
-        setHistoryBusy(false);
+        if (isCurrent()) setHistoryBusy(false);
       }
     },
-    [historyBusy],
+    [historyBusy, renderEpoch, setProject],
   );
 
   useEffect(() => {
@@ -489,6 +559,7 @@ export function App() {
 
   /** Resolves true only when a project file was actually written (false on cancel or error). */
   const saveProjectFile = async (saveAs: boolean): Promise<boolean> => {
+    const startedAt = activeEpoch.current;
     setProjectFileBusy(true);
     setSaveState("SAVING");
     setError(undefined);
@@ -499,7 +570,7 @@ export function App() {
         setSaveState("SAVED");
         return false;
       }
-      setProject(result.project);
+      if (!adoptProjectResult(result.project, saveAs, startedAt)) return false;
       setProjectFilePath(result.filePath);
       setSaveState("SAVED");
       setSavedAt(result.project.updatedAt);
@@ -515,14 +586,15 @@ export function App() {
   };
 
   const createNewProject = async () => {
+    const startedAt = activeEpoch.current;
     setProjectFileBusy(true);
     setError(undefined);
     setShowFileMenu(false);
     setLeaveAction(undefined);
     try {
       const result = await window.sourceApp.newProject();
+      if (!adoptProjectResult(result.project, true, startedAt)) return;
       closeProjectViews();
-      setProject(result.project);
       setProjectFilePath(undefined);
       setSaveState("SAVED");
       setSavedAt(result.project.updatedAt);
@@ -552,6 +624,7 @@ export function App() {
   const discardAndLeaveProject = () => (leaveAction === "OPEN" ? openProjectFile() : createNewProject());
 
   const openProjectFile = async () => {
+    const startedAt = activeEpoch.current;
     setProjectFileBusy(true);
     setError(undefined);
     setShowFileMenu(false);
@@ -559,8 +632,8 @@ export function App() {
     try {
       const result = await window.sourceApp.openProject();
       if (!result) return;
+      if (!adoptProjectResult(result.project, true, startedAt)) return;
       closeProjectViews();
-      setProject(result.project);
       setProjectFilePath(result.filePath);
       setNotice(
         `已開啟專案「${result.project.name}」；來源檔仍以唯讀引用。${result.backupNotice ? ` ${result.backupNotice}` : ""}`,
@@ -573,12 +646,16 @@ export function App() {
   };
 
   const runImport = async (mode: "FILES" | "FOLDER") => {
+    const job = {};
+    activeImport.current = job;
+    const ownsImport = () => isCurrent() && activeImport.current === job;
     setBusy(true);
     setError(undefined);
     setNotice(undefined);
     setProgress({ phase: "DISCOVERING", discovered: 0, processed: 0 });
     try {
       const result = mode === "FILES" ? await window.sourceApp.chooseFiles() : await window.sourceApp.chooseFolder();
+      if (!ownsImport() || (activeProjectIdRef.current && result.project.id !== activeProjectIdRef.current)) return;
       setProject(result.project);
       setPlacementQueue(result.addedAssetIds.filter((id) => result.project.pendingAssetIds.includes(id)));
       if (!result.cancelled) {
@@ -590,18 +667,24 @@ export function App() {
         if (result.errors.length) setError(result.errors.join("\n"));
       }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      if (ownsImport()) setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
-      setBusy(false);
-      setProgress(undefined);
+      if (ownsImport()) {
+        activeImport.current = undefined;
+        setBusy(false);
+        setProgress(undefined);
+      }
     }
   };
 
   const moveAsset = async (assetId: string, toIndex: number) => {
     try {
-      setProject(await window.sourceApp.moveTimelineAsset(assetId, toIndex));
+      const updated = await window.sourceApp.moveTimelineAsset(assetId, toIndex);
+      if (!isCurrent()) return;
+      setProject(updated);
       setNotice("素材順序已保存；對應字幕已依目前疊化秒數同步移動。");
     } catch (reason) {
+      if (!isCurrent()) return;
       setError(reason instanceof Error ? reason.message : String(reason));
     }
   };
@@ -645,9 +728,11 @@ export function App() {
     setError(undefined);
     try {
       const updated = await window.sourceApp.moveTimelineAsset(sourceAssetId, finalIndex);
+      if (!isCurrent()) return;
       setProject(updated);
       setNotice(`已將素材移到第 ${finalIndex + 1} 項；對應字幕已依目前疊化秒數同步移動。`);
     } catch (reason) {
+      if (!isCurrent()) return;
       setError(reason instanceof Error ? reason.message : String(reason));
       try {
         setProject(await window.sourceApp.getProject());
@@ -659,6 +744,7 @@ export function App() {
 
   const decidePlacement = async (assetId: string, placement: import("../shared/domain").PlacementRequest) => {
     const updated = await window.sourceApp.placeAsset(assetId, placement);
+    if (!isCurrent()) return;
     setProject(updated);
     setPlacementQueue((current) => current.filter((id) => id !== assetId));
     if (placement.action !== "PENDING") setNotice("素材已插入指定位置；後方字幕順序與時間已依疊化設定同步重算。");
@@ -669,6 +755,7 @@ export function App() {
     try {
       setProject(await window.sourceApp.setSortMode(sortMode));
     } catch (reason) {
+      if (!isCurrent()) return;
       setError(reason instanceof Error ? reason.message : String(reason));
     }
   };
@@ -688,25 +775,30 @@ export function App() {
   const removeAsset = async (asset: SourceAsset) => {
     setRemoveBusy(true);
     try {
-      setProject(await window.sourceApp.removeMainAsset(asset.id));
+      const updated = await window.sourceApp.removeMainAsset(asset.id);
+      if (!isCurrent()) return;
+      setProject(updated);
       setLastRemovedMainId(asset.id);
       setNotice(`已從正片移除 ${asset.fileName}；來源檔、proxy 與 Intro 引用仍保留。`);
       setConfirmRemoveAsset(undefined);
     } catch (reason) {
+      if (!isCurrent()) return;
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
-      setRemoveBusy(false);
+      if (isCurrent()) setRemoveBusy(false);
     }
   };
 
   const restoreMainAsset = async (assetId: string) => {
     try {
       const updated = await window.sourceApp.restoreMainAsset(assetId);
+      if (!isCurrent()) return;
       setProject(updated);
       setLastRemovedMainId(undefined);
       const asset = updated.sources.find((item) => item.id === assetId);
       setNotice(`已恢復 ${asset?.fileName ?? "素材"} 到原本的正片位置與設定。`);
     } catch (reason) {
+      if (!isCurrent()) return;
       setError(reason instanceof Error ? reason.message : String(reason));
     }
   };
@@ -716,6 +808,7 @@ export function App() {
     setError(undefined);
     try {
       const result = await window.sourceApp.openExternalMedia(asset.id, "ORIGINAL");
+      if (!isCurrent()) return;
       if (result.status === "USE_INTERNAL") {
         setSelectedAsset(asset);
         setError(result.message ?? "外部播放器無法啟動，已改用 App 內建預覽。");
@@ -726,17 +819,26 @@ export function App() {
         );
       }
     } catch (reason) {
+      if (!isCurrent()) return;
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
-      setExternalOpeningId(undefined);
+      if (isCurrent()) setExternalOpeningId(undefined);
     }
   };
 
   if (!project) {
     return (
       <main className="app-shell loading-shell">
-        <span className="spinner" />
-        <p>正在恢復來源專案…</p>
+        {error ? (
+          <p className="notice error" role="alert">
+            無法恢復來源專案：{error}
+          </p>
+        ) : (
+          <>
+            <span className="spinner" />
+            <p>正在恢復來源專案…</p>
+          </>
+        )}
       </main>
     );
   }
@@ -1406,8 +1508,11 @@ export function App() {
           project={project}
           initialScope={materialAnalysisScope}
           onProjectUpdated={setProject}
-          onNotice={setNotice}
+          onNotice={(message) => {
+            if (isCurrent()) setNotice(message);
+          }}
           onOpenSubtitleReview={(updated) => {
+            if (!isCurrent()) return;
             setProject(updated);
             setMaterialAnalysisAsset(undefined);
             openWorkspace("SUBTITLES");

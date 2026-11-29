@@ -437,3 +437,19 @@ export class OutputHistoryStore {
     }
   }
 }
+
+/** A completed MP4 is not a failed render merely because its separate index could not be persisted. */
+export async function registerCompletedRender(
+  history: Pick<OutputHistoryStore, "registerRender">,
+  result: ConcatRenderResult,
+  projectName?: string,
+  projectId?: string,
+): Promise<ConcatRenderResult> {
+  try {
+    await history.registerRender(result, projectName, projectId);
+  } catch (error) {
+    result.historyWarning = `影片已產出，但無法保存成品紀錄：${error instanceof Error ? error.message : String(error)}。請從輸出位置手動加入 MP4，不需要重新轉檔。`;
+    console.warn(result.historyWarning);
+  }
+  return result;
+}

@@ -52,6 +52,8 @@ export interface RenderCheckpointRecord {
   projectUpdatedAt: string;
   mode: "LOW_MEMORY" | "NORMAL" | "HIGH_SPEED";
   outputPath: string;
+  /** Persist the original output authorization; legacy records default to no-clobber. */
+  allowOverwrite?: boolean;
   workRoot: string;
   /** App-owned roots only. External v0.79 recovery roots are never added here. */
   ownedWorkRoots?: string[];

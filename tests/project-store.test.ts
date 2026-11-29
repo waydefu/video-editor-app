@@ -305,6 +305,49 @@ describe("ProjectStore", () => {
       return bPath;
     }
 
+    it.each([1, 2, 3])("recovers a killed Save As after %i target writes", async (written) => {
+      const root = await tempRoot();
+      const { dataRoot, store, projectPath, savedId } = await savedProjectA(root);
+      const newPath = path.join(root, "copy.swproj");
+      const previous = await readFile(store.manifestPath, "utf8");
+      const session = await readFile(store.sessionPath, "utf8");
+      const newProject = JSON.stringify({ ...store.getProject(), id: "copy-id", name: "Copy" }, null, 2) + "\n";
+      const entries = [
+        { filePath: newPath, previous: null, next: newProject },
+        { filePath: store.manifestPath, previous, next: newProject },
+        { filePath: store.sessionPath, previous: session, next: JSON.stringify({ filePath: newPath }, null, 2) + "\n" },
+      ];
+      await writeFile(store.switchJournalPath, JSON.stringify(entries), "utf8");
+      for (const entry of entries.slice(0, written)) await writeFile(entry.filePath, entry.next, "utf8");
+      const restarted = new ProjectStore(dataRoot);
+      await restarted.initialize();
+      expect(restarted.getProject().id).toBe(savedId);
+      expect(restarted.getProjectFileState()).toMatchObject({
+        filePath: projectPath,
+        recoveryNotice: expect.stringContaining("復原"),
+      });
+      await expect(readFile(newPath)).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(readFile(store.switchJournalPath)).rejects.toMatchObject({ code: "ENOENT" });
+    });
+
+    it("does not roll back over external changes after a killed project switch", async () => {
+      const root = await tempRoot();
+      const { dataRoot, store } = await savedProjectA(root);
+      const previous = await readFile(store.manifestPath, "utf8");
+      const session = await readFile(store.sessionPath, "utf8");
+      await writeFile(
+        store.switchJournalPath,
+        JSON.stringify([
+          { filePath: store.manifestPath, previous, next: "{}" },
+          { filePath: store.sessionPath, previous: session, next: "{}" },
+        ]),
+        "utf8",
+      );
+      await writeFile(store.manifestPath, "external edit", "utf8");
+      await expect(new ProjectStore(dataRoot).initialize()).rejects.toThrow(/外部修改/);
+      expect(await readFile(store.manifestPath, "utf8")).toBe("external edit");
+    });
+
     it("newProject throws when the session pointer cannot be written and keeps project A on disk and in memory", async () => {
       const root = await tempRoot();
       const { dataRoot, store, projectPath, savedId } = await savedProjectA(root);

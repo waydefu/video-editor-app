@@ -6,8 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const renameControl = vi.hoisted(() => ({ failures: [] as string[], lockedSource: "" }));
 const linkControl = vi.hoisted(() => ({ failures: [] as string[] }));
-// beforeStat runs once, just before the next stat() of that exact path (simulates a competitor).
-const statControl = vi.hoisted(() => ({ beforeStat: undefined as undefined | { path: string; write: () => void } }));
+// Inject a competitor immediately before the exclusive copy is attempted.
+const copyControl = vi.hoisted(() => ({
+  beforeCopy: undefined as undefined | (() => void),
+  failure: undefined as string | undefined,
+}));
 
 vi.mock("node:fs/promises", async () => {
   const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
@@ -27,13 +30,11 @@ vi.mock("node:fs/promises", async () => {
       if (code) throw Object.assign(new Error(`${code}: simulated`), { code });
       return actual.link(from, to);
     }),
-    stat: vi.fn(async (target: Parameters<typeof actual.stat>[0], options?: Parameters<typeof actual.stat>[1]) => {
-      const hook = statControl.beforeStat;
-      if (hook && String(target) === hook.path) {
-        statControl.beforeStat = undefined;
-        hook.write();
-      }
-      return actual.stat(target, options);
+    copyFile: vi.fn(async (from: string, to: string, mode?: number) => {
+      copyControl.beforeCopy?.();
+      copyControl.beforeCopy = undefined;
+      if (copyControl.failure) throw Object.assign(new Error("simulated copy failure"), { code: copyControl.failure });
+      return actual.copyFile(from, to, mode);
     }),
   };
 });
@@ -45,7 +46,8 @@ beforeEach(() => {
   renameControl.failures = [];
   renameControl.lockedSource = "";
   linkControl.failures = [];
-  statControl.beforeStat = undefined;
+  copyControl.beforeCopy = undefined;
+  copyControl.failure = undefined;
 });
 afterEach(async () => Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))));
 
@@ -159,7 +161,7 @@ describe("finalizePartialOutput with allowOverwrite: false (R2-07 no-clobber com
   });
 
   it.each(["EPERM", "ENOTSUP", "EINVAL", "ENOSYS"])(
-    "link unsupported (%s) + free destination: publishes through the reservation fallback",
+    "link unsupported (%s) + free destination: publishes through the exclusive-copy fallback",
     async (code) => {
       const { root, partial, output } = await setup();
       linkControl.failures = Array.from({ length: 10 }, () => code);
@@ -177,21 +179,21 @@ describe("finalizePartialOutput with allowOverwrite: false (R2-07 no-clobber com
     expect((await readdir(root)).sort()).toEqual(["out.json", "out.partial.json"]);
   });
 
-  it("link unsupported + a competitor fills the placeholder before publish: refuses and keeps both", async () => {
+  it("link unsupported + a competitor creates the file immediately before exclusive copy: refuses and keeps both", async () => {
     const { root, partial, output } = await setup();
     linkControl.failures = Array.from({ length: 10 }, () => "EPERM");
-    // The competitor writes into the placeholder we just reserved, before our re-check.
-    statControl.beforeStat = { path: output, write: () => writeFileSync(output, "competitor") };
+    // A new file appears after the hard-link attempt; exclusive copy must fail without replacing it.
+    copyControl.beforeCopy = () => writeFileSync(output, "competitor");
     await expect(finalizePartialOutput(partial, output, noClobber)).rejects.toBeInstanceOf(OutputAlreadyExistsError);
     expect(await readFile(output, "utf8")).toBe("competitor");
     expect(await readFile(partial, "utf8")).toBe("new");
     expect((await readdir(root)).sort()).toEqual(["out.json", "out.partial.json"]);
   });
 
-  it("removes only its own empty placeholder when publishing fails, and keeps the partial", async () => {
+  it("keeps the partial when exclusive copy fails", async () => {
     const { root, partial, output } = await setup();
     linkControl.failures = Array.from({ length: 10 }, () => "EPERM");
-    renameControl.failures = Array.from({ length: 10 }, () => "EBUSY");
+    copyControl.failure = "ENOSPC";
     await expect(finalizePartialOutput(partial, output, noClobber)).rejects.toThrow(/無法在不覆寫/);
     expect((await readdir(root)).sort()).toEqual(["out.partial.json"]);
     expect(await readFile(partial, "utf8")).toBe("new");

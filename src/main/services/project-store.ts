@@ -616,20 +616,24 @@ export class ProjectStore {
   private writeChain: Promise<void> = Promise.resolve();
   private activeProjectPath?: string;
   private startupRecoveryNotice?: string;
+  private switchRecoveryPending = false;
   private undoStack: ProjectManifest[] = [];
   private redoStack: ProjectManifest[] = [];
   private readonly historyLimit = 50;
   private readonly changeListeners = new Set<(event: ProjectChangedEvent) => void>();
   readonly manifestPath: string;
   readonly sessionPath: string;
+  readonly switchJournalPath: string;
 
   constructor(private readonly dataRoot: string) {
     this.manifestPath = path.join(dataRoot, "projects", "default", "project.source-manifest.json");
     this.sessionPath = path.join(dataRoot, "projects", "active-project.json");
+    this.switchJournalPath = path.join(dataRoot, "projects", "project-switch-journal.json");
   }
 
   async initialize(): Promise<ProjectManifest> {
     await mkdir(path.dirname(this.manifestPath), { recursive: true });
+    const recoveredSwitch = await this.recoverInterruptedSwitch();
     let corruptManifestCopy: string | undefined;
     try {
       const parsed: unknown = JSON.parse(await readFile(this.manifestPath, "utf8"));
@@ -698,7 +702,9 @@ export class ProjectStore {
       ? reopened
         ? `內部專案清單已損毀，已從上次開啟的專案檔復原。損毀副本：${corruptManifestCopy}`
         : `內部專案清單已損毀，且找不到可復原的專案檔，已建立新專案。損毀副本：${corruptManifestCopy}`
-      : undefined;
+      : recoveredSwitch
+        ? "已復原上次中斷的專案切換，保留原專案。"
+        : undefined;
     this.generation += 1;
     this.clearHistory();
     return this.getProject();
@@ -1874,6 +1880,7 @@ export class ProjectStore {
     if (!sections.length) return;
     const event: ProjectChangedEvent = {
       projectId: next.id,
+      generation: this.generation,
       revision: next.timelineRevision,
       updatedAt: next.updatedAt,
       changedSections: sections,
@@ -2026,25 +2033,107 @@ export class ProjectStore {
     await this.writeJsonFile(filePath, project);
   }
 
+  /** A prepared journal makes a project switch recoverable after a process kill between writes. */
+  private async recoverInterruptedSwitch(): Promise<boolean> {
+    const raw = await readTextIfExists(this.switchJournalPath);
+    if (raw === undefined) return false;
+    const journal: unknown = JSON.parse(raw);
+    if (
+      !Array.isArray(journal) ||
+      journal.length < 2 ||
+      journal.length > 3 ||
+      !journal.every(
+        (entry) =>
+          entry &&
+          typeof entry.filePath === "string" &&
+          path.isAbsolute(entry.filePath) &&
+          typeof entry.next === "string" &&
+          (entry.previous === null || typeof entry.previous === "string"),
+      ) ||
+      !journal.some((entry) => entry.filePath === this.manifestPath) ||
+      !journal.some((entry) => entry.filePath === this.sessionPath) ||
+      new Set(journal.map((entry) => entry.filePath)).size !== journal.length
+    )
+      throw new Error("專案切換復原記錄格式不正確，未改動任何專案檔。");
+    const sessionEntry = journal.find((entry) => entry.filePath === this.sessionPath);
+    const external = journal.find(
+      (entry) => entry.filePath !== this.sessionPath && entry.filePath !== this.manifestPath,
+    );
+    if (
+      external &&
+      (JSON.parse(sessionEntry.next).filePath !== external.filePath ||
+        path.extname(external.filePath).toLowerCase() !== ".swproj")
+    )
+      throw new Error("專案切換復原記錄包含未預期的檔案，未改動任何專案檔。");
+    // Refuse to overwrite a file changed independently since the interrupted transaction.
+    for (const entry of journal) {
+      const current = (await readTextIfExists(entry.filePath)) ?? null;
+      if (current !== entry.previous && current !== entry.next)
+        throw new Error(`專案切換復原時發現外部修改，已保留檔案：${entry.filePath}`);
+    }
+    for (const entry of [...journal].reverse()) {
+      const current = (await readTextIfExists(entry.filePath)) ?? null;
+      if (current === entry.previous) continue;
+      if (entry.previous === null) await rm(entry.filePath, { force: true });
+      else await this.writeTextFile(entry.filePath, entry.previous);
+    }
+    await rm(this.switchJournalPath, { force: true });
+    return true;
+  }
+
   /**
-   * Writes several JSON files as one unit. The previous contents of every file are captured before the first
-   * write. If any write fails, the files that were attempted are restored (or removed when they did not exist)
-   * and the original error is rethrown. A failed restore is ignored so the caller still sees the original error.
+   * Writes several JSON files as one unit. A durable intent for project switches is
+   * written before touching any target; removal is the commit point.
    */
   private async writeJsonFilesTogether(writes: { filePath: string; value: unknown }[]): Promise<void> {
-    const previous: { filePath: string; text: string | undefined }[] = [];
-    for (const { filePath } of writes) previous.push({ filePath, text: await readTextIfExists(filePath) });
+    if (this.switchRecoveryPending) throw new Error("上次專案切換尚未復原，請重新啟動應用程式。");
+    const journaled = writes.some(({ filePath }) => filePath === this.sessionPath);
+    const previous: { filePath: string; previous: string | null; next: string }[] = [];
+    for (const { filePath, value } of writes)
+      previous.push({
+        filePath,
+        previous: (await readTextIfExists(filePath)) ?? null,
+        next: `${JSON.stringify(value, null, 2)}\n`,
+      });
+    if (journaled) {
+      if ((await readTextIfExists(this.switchJournalPath)) !== undefined)
+        throw new Error("上次專案切換尚未復原，請重新啟動應用程式。");
+      await this.writeJsonFile(this.switchJournalPath, previous);
+      this.switchRecoveryPending = true;
+    }
     let attempted = 0;
     try {
       for (const { filePath, value } of writes) {
         attempted += 1;
         await this.writeJsonFile(filePath, value);
       }
+      if (journaled) {
+        await rm(this.switchJournalPath, { force: true });
+        this.switchRecoveryPending = false;
+      }
     } catch (error) {
-      for (const { filePath, text } of previous.slice(0, attempted).reverse()) {
-        await (text === undefined ? rm(filePath, { force: true }) : this.writeTextFile(filePath, text)).catch(
-          () => undefined,
-        );
+      let restored = true;
+      for (const entry of previous.slice(0, attempted).reverse()) {
+        try {
+          const current = (await readTextIfExists(entry.filePath)) ?? null;
+          if (current === entry.previous) continue;
+          if (current !== entry.next) {
+            restored = false;
+            continue;
+          }
+          if (entry.previous === null) await rm(entry.filePath, { force: true });
+          else await this.writeTextFile(entry.filePath, entry.previous);
+        } catch {
+          restored = false;
+        }
+      }
+      if (journaled && restored) {
+        try {
+          await rm(this.switchJournalPath, { force: true });
+          this.switchRecoveryPending = false;
+        } catch {
+          /* Keep the recovery pending; do not write more project data. */
+        }
       }
       throw error;
     }
@@ -2058,7 +2147,7 @@ export class ProjectStore {
     await mkdir(path.dirname(filePath), { recursive: true });
     const partialPath = path.join(path.dirname(filePath), `.${path.basename(filePath)}.${randomUUID()}.partial`);
     try {
-      await writeFile(partialPath, text, { encoding: "utf8", flag: "wx" });
+      await writeFile(partialPath, text, { encoding: "utf8", flag: "wx", flush: filePath === this.switchJournalPath });
       await finalizePartialOutput(partialPath, filePath);
     } catch (error) {
       await rm(partialPath, { force: true });
