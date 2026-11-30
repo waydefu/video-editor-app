@@ -17,7 +17,6 @@ export interface AssetGridProps {
   insertionDataByAsset: Map<string, AssetInsertionData>;
   outputRangesByAsset: Map<string, AssetOutputRange[]>;
   gridOutputIncludeIntro: boolean;
-  onImportFiles(): void;
   onOpen: AssetCardHandler<"onOpen">;
   onOpenExternalDirect: AssetCardHandler<"onOpenExternalDirect">;
   onOpenExternalOptions: AssetCardHandler<"onOpenExternalOptions">;
@@ -47,7 +46,6 @@ export function AssetGrid({
   insertionDataByAsset,
   outputRangesByAsset,
   gridOutputIncludeIntro,
-  onImportFiles,
   onOpen,
   onOpenExternalDirect,
   onOpenExternalOptions,
@@ -71,24 +69,13 @@ export function AssetGrid({
       )}
 
       {assets.length === 0 ? (
-        <div className="empty-state">
-          <div className="empty-frames">
-            <span />
-            <span />
-            <span />
+        // With no sources at all, ProjectHero already shows the single import drop zone.
+        project.sources.length > 0 && (
+          <div className="empty-state">
+            <h2>正片清單目前為空</h2>
+            <p>所有素材都已從正片移除或仍待決定。來源檔仍在原位置，可從最近移除區恢復。</p>
           </div>
-          <h2>{project.sources.length ? "正片清單目前為空" : "尚未加入素材"}</h2>
-          <p>
-            {project.sources.length
-              ? "所有素材都已從正片移除或仍待決定。來源檔仍在原位置，可從最近移除區恢復。"
-              : "選擇數個影片／照片，或直接選擇一個來源資料夾。App 只讀取檔案並建立自己的預覽快取。"}
-          </p>
-          {!project.sources.length && (
-            <button className="primary-button" type="button" onClick={onImportFiles}>
-              開始選擇素材
-            </button>
-          )}
-        </div>
+        )
       ) : (
         <div className={`asset-collection ${viewMode === "LIST" ? "list-view" : "grid-view"}`}>
           {assets.map((asset, index) => (

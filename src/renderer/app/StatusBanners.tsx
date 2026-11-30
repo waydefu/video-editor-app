@@ -1,3 +1,4 @@
+import { Check, CircleAlert, CirclePause, LoaderCircle } from "lucide-react";
 import type { BackgroundJobSnapshot, ImportProgress, PostSuccessPowerStatus } from "../../shared/domain";
 import { formatRenderClock } from "../format";
 
@@ -23,7 +24,7 @@ export function PowerActionBanner({ status }: { status: PostSuccessPowerStatus }
       </div>
       {status.state === "SCHEDULED" && (
         <button
-          className="cancel-button"
+          className="btn btn--secondary btn--sm"
           type="button"
           onClick={() => void window.sourceApp.cancelPostSuccessPower?.()}
         >
@@ -71,14 +72,16 @@ export function BackgroundJobsBanner({
       <div className="background-jobs-list">
         {jobs.slice(0, 4).map((job) => (
           <span className={`background-job is-${job.status.toLowerCase()}`} key={job.id}>
-            <b>
-              {job.status === "RUNNING"
-                ? "●"
-                : job.status === "COMPLETED"
-                  ? "✓"
-                  : job.status === "CANCELLED"
-                    ? "Ⅱ"
-                    : "!"}
+            <b aria-hidden="true">
+              {job.status === "RUNNING" ? (
+                <LoaderCircle size={14} strokeWidth={1.5} className="spin" />
+              ) : job.status === "COMPLETED" ? (
+                <Check size={14} strokeWidth={1.5} />
+              ) : job.status === "CANCELLED" ? (
+                <CirclePause size={14} strokeWidth={1.5} />
+              ) : (
+                <CircleAlert size={14} strokeWidth={1.5} />
+              )}
             </b>
             {job.label}
             {job.status === "RUNNING" && job.percent !== undefined
@@ -113,7 +116,7 @@ export function NoticeArea({ notice, error, restorableAssetId, onRestore }: Noti
         <div className="notice success notice-with-action" role="status">
           <span>{notice}</span>
           {restorableAssetId && (
-            <button type="button" onClick={() => onRestore(restorableAssetId)}>
+            <button className="btn btn--secondary btn--sm" type="button" onClick={() => onRestore(restorableAssetId)}>
               撤銷，恢復正片
             </button>
           )}
