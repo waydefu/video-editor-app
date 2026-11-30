@@ -154,9 +154,9 @@
 .output-library-compact {
   margin: 14px 0;
   padding: 14px;
-  border: 1px solid rgba(120, 215, 221, 0.18);
-  border-radius: 12px;
-  background: rgba(10, 21, 28, 0.7);
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  background: var(--s2);
 }
 .output-library-compact header {
   display: flex;

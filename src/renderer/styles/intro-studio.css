@@ -17,7 +17,7 @@
 .intro-analysis-state progress {
   width: min(430px, 70vw);
   height: 8px;
-  accent-color: #b38cff;
+  accent-color: var(--accent);
 }
 .intro-analysis-state small {
   color: #687985;
@@ -48,7 +48,7 @@
 .analysis-orbit i:nth-child(2) {
   right: 5px;
   top: 33px;
-  background: #b38cff;
+  background: var(--t3);
 }
 .analysis-orbit i:nth-child(3) {
   left: 28px;
@@ -154,7 +154,7 @@
 }
 .intro-preview-controls input {
   width: 100%;
-  accent-color: #b38cff;
+  accent-color: var(--accent);
 }
 .intro-bgm-building {
   display: grid;
@@ -444,41 +444,53 @@
   color: var(--warning);
 }
 
-/* story direction */
+/* story direction (collapsed by default) */
 .intro-brief {
-  display: grid;
-  gap: 8px;
-  padding: 12px 16px;
   border: 1px solid var(--line);
   border-radius: var(--r-card);
   background: var(--s2);
 }
-.intro-brief:not(.is-editing) {
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: start;
-}
-.intro-brief:not(.is-editing) > svg {
-  margin-top: 2px;
+.intro-brief summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 12px;
   color: var(--t2);
+  cursor: pointer;
+  list-style: none;
 }
-.intro-brief strong {
-  margin-right: 12px;
+.intro-brief summary::-webkit-details-marker {
+  display: none;
+}
+.intro-brief__chevron {
+  flex: none;
+  transition: transform 0.12s ease;
+}
+.intro-brief[open] .intro-brief__chevron {
+  transform: rotate(90deg);
+}
+.intro-brief summary strong {
+  flex: none;
   color: var(--t1);
+  font-size: var(--fs-sm);
 }
-.intro-brief small {
+.intro-brief summary small {
+  min-width: 0;
+  overflow: hidden;
   color: var(--t3);
   font-size: var(--fs-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.intro-brief p {
-  margin: 2px 0 0;
-  color: var(--t2);
-  font-size: var(--fs-sm);
-  line-height: var(--lh-body);
+.intro-brief__body {
+  display: grid;
+  gap: 8px;
+  padding: 0 12px 12px;
 }
 .intro-brief p.ws-note {
+  margin: 0;
   padding: 0;
-  color: var(--t3);
-  font-size: var(--fs-xs);
 }
 .intro-brief textarea,
 .intro-brief select,
@@ -739,7 +751,7 @@
   color: var(--accent);
 }
 .intro-icon-action.is-enabled {
-  color: var(--success);
+  color: var(--t2);
 }
 .intro-icon-action.is-disabled:not(:disabled) {
   color: var(--t4);
@@ -1108,7 +1120,7 @@
 }
 .intro-color-presets {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
   gap: 8px;
 }
 .intro-color-presets button {
@@ -1143,11 +1155,10 @@
 }
 .intro-color-presets small {
   padding: 0 4px;
-  overflow: hidden;
   color: var(--t3);
   font-size: var(--fs-xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: var(--lh-caption);
+  overflow-wrap: anywhere;
 }
 .intro-swatch {
   position: relative;
@@ -1191,4 +1202,30 @@
 .intro-more-menu-wrap .intro-icon-action[data-tooltip]:hover::after,
 .intro-more-menu-wrap .intro-icon-action[data-tooltip]:focus-visible::after {
   transform: translate(0, 0);
+}
+
+/* 02 / 06 use the full width; 07 / 08 keep the page cap */
+.ws-page.intro-page,
+.ws-page.outputs-page {
+  max-width: none;
+}
+.intro-preview-controls {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.intro-preview-controls span {
+  color: var(--t3);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+.intro-bgm-preview-panel label small {
+  display: none;
+}
+.selected-clip-meta {
+  padding: 4px 12px;
 }

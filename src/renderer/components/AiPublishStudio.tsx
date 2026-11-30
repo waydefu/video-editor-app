@@ -10,7 +10,6 @@ import {
 } from "../../shared/publish-rules";
 import { formatDuration } from "../format";
 import { useProjectOperationLifetime } from "../project-operation-lifetime";
-import { SafeDefaultButton } from "./SafeDefaultButton";
 import { userErrorMessage } from "../user-error";
 import { useConfirm } from "../ui/ConfirmProvider";
 import { IconSparkles } from "../ui/icons";
@@ -20,7 +19,6 @@ import { WorkspacePage } from "../workspace/WorkspacePage";
 interface Props {
   project: ProjectManifest;
   onProjectUpdated(project: ProjectManifest): void;
-  onClose(): void;
 }
 function topicOf(project: ProjectManifest): PublishTopicSnapshot {
   const c = project.aiStoryContext;
@@ -44,7 +42,7 @@ function exportText(text: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function AiPublishStudio({ project, onProjectUpdated, onClose }: Props) {
+export function AiPublishStudio({ project, onProjectUpdated }: Props) {
   const confirm = useConfirm();
   const captureOperation = useProjectOperationLifetime(project.id);
   const [assets, setAssets] = useState<AiPublishAssets | null>(() =>
@@ -63,7 +61,6 @@ export function AiPublishStudio({ project, onProjectUpdated, onClose }: Props) {
   const [dirty, setDirty] = useState(false);
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
-  const [closePrompt, setClosePrompt] = useState(false);
   const [externalJson, setExternalJson] = useState("");
   const stale = assets
     ? publishAssetsNeedReview(assets, project.mainTimelineRevision ?? project.timelineRevision)
@@ -151,9 +148,14 @@ export function AiPublishStudio({ project, onProjectUpdated, onClose }: Props) {
       setGenerating(false);
     }
   };
-  const requestClose = () => {
-    if (!busy) dirty ? setClosePrompt(true) : onClose();
-  };
+  // Topic fields are saved together with the assets, so editing them also enables 保存.
+  const base = topicOf(project);
+  const topicChanged =
+    topic.topic !== base.topic ||
+    topic.storySummary !== base.storySummary ||
+    topic.audiencePromise !== base.audiencePromise ||
+    topic.locations.join(",") !== base.locations.join(",");
+  const unsaved = dirty || topicChanged;
   const prompt = useMemo(
     () =>
       JSON.stringify(
@@ -172,7 +174,7 @@ export function AiPublishStudio({ project, onProjectUpdated, onClose }: Props) {
   );
   useWorkspaceLeaveGuard(
     () =>
-      !dirty ||
+      !unsaved ||
       confirm({
         title: "AI 發布素材有未保存修改",
         message: "繼續（切換步驟、復原／重做或更換專案）會放棄本次未保存的標題、縮圖、說明與章節修改。",
@@ -185,21 +187,16 @@ export function AiPublishStudio({ project, onProjectUpdated, onClose }: Props) {
     <WorkspacePage
       className="publish-page"
       title="AI 發布素材"
-      subtitle={`標題、縮圖、說明與章節 · ${dirty ? "有未保存編輯" : "已保存"}`}
+      subtitle={unsaved ? <span className="ws-unsaved">未保存</span> : "標題、縮圖、說明與章節"}
       actions={
-        <>
-          <button type="button" disabled={busy} className="btn btn--secondary btn--md" onClick={requestClose}>
-            完成
-          </button>
-          <button
-            type="button"
-            className="btn btn--primary btn--md"
-            disabled={busy || !dirty}
-            onClick={() => void save()}
-          >
-            保存
-          </button>
-        </>
+        <button
+          type="button"
+          className="btn btn--secondary btn--md"
+          disabled={busy || !unsaved}
+          onClick={() => void save()}
+        >
+          保存
+        </button>
       }
     >
       <p className="ws-note">
@@ -708,37 +705,6 @@ export function AiPublishStudio({ project, onProjectUpdated, onClose }: Props) {
             </button>
           </section>
         </>
-      )}
-      {closePrompt && (
-        <div className="inline-close-guard" role="alertdialog">
-          <strong>有未保存修改</strong>
-          <p>要保存後離開，還是放棄修改？</p>
-          <button
-            disabled={busy}
-            className="btn btn--primary btn--md"
-            onClick={async () => {
-              if (await save()) {
-                setClosePrompt(false);
-                onClose();
-              }
-            }}
-          >
-            保存並離開
-          </button>
-          <button
-            disabled={busy}
-            className="btn btn--danger btn--md"
-            onClick={() => {
-              setClosePrompt(false);
-              onClose();
-            }}
-          >
-            放棄並離開
-          </button>
-          <SafeDefaultButton className="btn btn--secondary btn--md" onClick={() => setClosePrompt(false)}>
-            返回編輯
-          </SafeDefaultButton>
-        </div>
       )}
     </WorkspacePage>
   );

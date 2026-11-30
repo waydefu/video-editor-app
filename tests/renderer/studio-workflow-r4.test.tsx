@@ -126,28 +126,37 @@ describe("studio workflow regression", () => {
       topicSnapshot: { topic: "", locations: [], storySummary: "", audiencePromise: "", capturedAt: "" },
     } as unknown as AiPublishAssets;
     const initial = { ...project([]), aiPublishAssets: assets };
-    const onClose = vi.fn();
     const setAiPublishAssets = vi
       .fn()
       .mockRejectedValueOnce(new Error("save failed"))
       .mockImplementation(async (next: AiPublishAssets) => ({ ...initial, aiPublishAssets: next }));
     const generateAiPublishAssets = vi.fn();
     install({ getAiPublishAssets: async () => assets, setAiPublishAssets, generateAiPublishAssets });
-    render(<AiPublishStudio project={initial} onClose={onClose} onProjectUpdated={vi.fn()} />);
+    render(<AiPublishStudio project={initial} onProjectUpdated={vi.fn()} />);
     await act(async () => {
       await Promise.resolve();
     });
     fireEvent.change(screen.getByLabelText("說明"), { target: { value: "edited" } });
     const generate = screen.getByRole("button", { name: /產生／重跑/ });
     expect(generate).toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: "完成" }));
-    fireEvent.click(screen.getByRole("button", { name: "保存並離開" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("save failed"));
-    expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByLabelText("說明")).toHaveValue("edited");
-    fireEvent.click(screen.getByRole("button", { name: "返回編輯" }));
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() => expect(generate).toBeEnabled());
+  });
+});
+
+describe("AI publish page save button", () => {
+  it("enables 保存 after editing a topic field", async () => {
+    const initial = project([]);
+    install({ getAiPublishAssets: async () => null, setAiStoryContext: vi.fn(async () => initial) });
+    render(<AiPublishStudio project={initial} onProjectUpdated={vi.fn()} />);
+    const save = screen.getByRole("button", { name: "保存" });
+    expect(save).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("主題"), { target: { value: "新主題" } });
+    expect(save).toBeEnabled();
+    expect(screen.getByText("未保存")).toBeInTheDocument();
   });
 });
 
@@ -198,7 +207,7 @@ describe("studio multi-step operation lifetime", () => {
     const setAiStoryContext = vi.fn(() => pending);
     const setAiPublishAssets = vi.fn(async () => initial);
     install({ getAiPublishAssets: async () => assets, setAiStoryContext, setAiPublishAssets });
-    const view = render(<AiPublishStudio project={initial} onClose={vi.fn()} onProjectUpdated={vi.fn()} />);
+    const view = render(<AiPublishStudio project={initial} onProjectUpdated={vi.fn()} />);
     fireEvent.change(screen.getByLabelText("說明"), { target: { value: "edited" } });
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() => expect(setAiStoryContext).toHaveBeenCalledOnce());

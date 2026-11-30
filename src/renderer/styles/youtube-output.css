@@ -1091,3 +1091,31 @@
   max-width: 480px;
   font-size: var(--fs-sm);
 }
+
+.output-grid-panel {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.output-grid-panel .output-grid {
+  flex: 1 1 auto;
+  align-content: start;
+}
+.output-grid-panel .ws-note {
+  flex: none;
+}
+.youtube-login-status.is-blocked {
+  border-color: rgba(245, 165, 36, 0.45);
+  background: var(--warning-bg);
+}
+.youtube-login-status.is-blocked > span {
+  color: var(--warning);
+}
+.youtube-api-warning {
+  border-left-color: var(--warning);
+  background: var(--warning-bg);
+}
+.youtube-api-warning strong {
+  color: var(--warning);
+}

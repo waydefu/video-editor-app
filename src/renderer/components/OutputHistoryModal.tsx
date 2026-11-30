@@ -354,6 +354,9 @@ export function OutputHistoryModal({ onOpenYoutubeSettings }: Props) {
           <div className="loading-shell" role="status">
             <span className="spinner" />
             <p>正在讀取預覽成品紀錄…</p>
+            <p className="ws-note">
+              歷史頁只保存檔案位置與基本資料；移除紀錄不會刪除 MP4。片頭單獨預覽不提供正片上傳按鈕。
+            </p>
           </div>
         ) : visible.length ? (
           <div className="output-grid">
@@ -414,7 +417,6 @@ export function OutputHistoryModal({ onOpenYoutubeSettings }: Props) {
           </div>
         )}
       </div>
-      <p className="ws-note">歷史頁只保存檔案位置與基本資料；移除紀錄不會刪除 MP4。片頭單獨預覽不提供正片上傳按鈕。</p>
       {youtubeOutput && (
         <YoutubeUploadModal
           renderResult={youtubeOutput}

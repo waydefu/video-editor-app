@@ -26,7 +26,7 @@ export function OutputActions({
         製作 Shorts
       </button>
       <button
-        className="btn btn--primary btn--md"
+        className="btn btn--secondary btn--md"
         type="button"
         disabled={busy || !suggestions.length || introLimitExceeded || parsedTargetDurationMs === undefined}
         onClick={() => setShowOutput(true)}

@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+afterEach(cleanup);
 import { OutputHistoryModal } from "../../src/renderer/components/OutputHistoryModal";
 import type { PreviewOutputIdentityState, PreviewOutputRecord } from "../../src/shared/domain";
 

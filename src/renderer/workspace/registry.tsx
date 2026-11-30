@@ -49,7 +49,7 @@ function PublishPage() {
 }
 
 function AiPublishPage({ ctx }: WorkspaceEntryProps) {
-  return <AiPublishStudio project={ctx.project} onProjectUpdated={ctx.onProjectUpdated} onClose={ctx.close} />;
+  return <AiPublishStudio project={ctx.project} onProjectUpdated={ctx.onProjectUpdated} />;
 }
 
 /* ---- legacy dialog entries (still modals over 01; convert one at a time) ---- */
