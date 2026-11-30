@@ -351,11 +351,20 @@
   border-radius: 10px;
   background: rgba(7, 16, 23, 0.55);
 }
+/* Section title instead of a legend sitting on the border. */
 .watermark-page .ws-page__body legend {
-  padding: 0 var(--space-2);
-  color: var(--cyan);
-  font-size: var(--fs-xs);
-  font-weight: 760;
+  float: left;
+  grid-column: 1 / -1;
+  width: 100%;
+  margin: 0 0 12px;
+  padding: 0;
+  color: var(--t1);
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  line-height: var(--lh-body);
+}
+.watermark-page .ws-page__body legend + * {
+  clear: both;
 }
 .watermark-enable {
   display: flex;
@@ -375,7 +384,7 @@
 .watermark-text-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr));
-  gap: 14px;
+  gap: 8px;
 }
 .watermark-text-grid fieldset {
   display: grid;
@@ -475,6 +484,13 @@
 .watermark-appearance strong,
 .watermark-appearance span {
   color: var(--text);
+}
+.watermark-appearance .wm-label {
+  grid-column: 1 / -1;
+  color: var(--muted);
+}
+.watermark-appearance input[type="number"] {
+  grid-column: 1;
 }
 .watermark-notice {
   margin: 0;

@@ -16,7 +16,6 @@ function BgmPage({ ctx }: WorkspaceEntryProps) {
       project={ctx.project}
       timelineDurationMs={ctx.timelineDurationMs}
       onProjectUpdated={ctx.onProjectUpdated}
-      onClose={ctx.close}
     />
   );
 }

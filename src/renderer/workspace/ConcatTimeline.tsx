@@ -90,10 +90,13 @@ const STATUS_LABEL: Record<SubtitleCueReviewStatus, string> = {
 const EXPANDED_KEY = "concat-timeline-expanded";
 function readExpanded(): boolean {
   try {
-    return localStorage.getItem(EXPANDED_KEY) !== "0";
+    const stored = localStorage.getItem(EXPANDED_KEY);
+    if (stored) return stored !== "0";
   } catch {
-    return true;
+    /* fall through to the default */
   }
+  // Short windows start collapsed; an explicit choice (stored above) always wins.
+  return window.innerHeight >= 800;
 }
 
 interface Props {
@@ -171,7 +174,8 @@ export function ConcatTimeline({ project, onSelectAsset, onOpenCue }: Props) {
         <span className="concat-timeline__legend" aria-hidden="true">
           <i className="is-video" />
           影片 <i className="is-photo" />
-          照片 <i className="is-draft" />
+          照片 <i className="is-bgm" />
+          配樂 <i className="is-draft" />
           待確認字幕
         </span>
         <button
