@@ -260,6 +260,8 @@ export function ConcatRenderModal({
   const [backgroundNotice, setBackgroundNotice] = useState<string>();
   const monitoringJobIdRef = useRef<string | null>(null);
   const mountedRef = useRef(true);
+  // Synchronous re-entry guard: startRender awaits IPC before setRendering(true) takes effect.
+  const startRenderInFlightRef = useRef(false);
   const [showYoutubeUpload, setShowYoutubeUpload] = useState(false);
   const [showYoutubeSettings, setShowYoutubeSettings] = useState(false);
   const [youtubeSettingsRevision, setYoutubeSettingsRevision] = useState(0);
@@ -959,6 +961,16 @@ export function ConcatRenderModal({
   };
 
   const startRender = async () => {
+    if (startRenderInFlightRef.current) return;
+    startRenderInFlightRef.current = true;
+    try {
+      await startRenderUnguarded();
+    } finally {
+      startRenderInFlightRef.current = false;
+    }
+  };
+
+  const startRenderUnguarded = async () => {
     if (!output) return;
     if (isMain && prependIntro && !mainStartCardConfirmed) {
       setError("請先確認 3–7 秒的正片開始提示頁設定，才會開始串接輸出。");
@@ -1063,7 +1075,11 @@ export function ConcatRenderModal({
       if (!mountedRef.current) return;
       setError(message.includes("取消") ? "已取消產出；未留下不完整的輸出檔。" : message);
       if (!message.includes("取消") && window.sourceApp.getConcatRenderResumeOffer) {
-        setResumeOffer(await window.sourceApp.getConcatRenderResumeOffer());
+        try {
+          setResumeOffer(await window.sourceApp.getConcatRenderResumeOffer());
+        } catch {
+          // A failed resume lookup must not mask the render error or skip the cleanup below.
+        }
       }
       await prepareAutomaticOutput(true);
     } finally {
@@ -3512,7 +3528,12 @@ export function ConcatRenderModal({
                                 {formatBytes(renderEstimate.systemResources.commitLimitBytes)}
                               </span>
                             )}
-                          <span>TEMP 可用：{formatBytes(renderEstimate.systemResources.tempDriveFreeBytes)}</span>
+                          <span>
+                            TEMP 可用：
+                            {renderEstimate.systemResources.unavailableVolumes?.includes("TEMP")
+                              ? "無法取得"
+                              : formatBytes(renderEstimate.systemResources.tempDriveFreeBytes)}
+                          </span>
                           {renderEstimate.systemResources.cpuUsagePercent !== undefined && (
                             <span>目前 CPU：{renderEstimate.systemResources.cpuUsagePercent.toFixed(0)}%</span>
                           )}
@@ -3943,8 +3964,18 @@ export function ConcatRenderModal({
                       {progress.resourceUsage.diskWriteBytesPerSecond !== undefined && (
                         <span>SSD 寫入：{formatBytes(progress.resourceUsage.diskWriteBytesPerSecond)}/秒</span>
                       )}
-                      <span>SSD 輸出可用：{formatBytes(progress.resourceUsage.outputDriveFreeBytes)}</span>
-                      <span>TEMP 可用：{formatBytes(progress.resourceUsage.tempDriveFreeBytes)}</span>
+                      <span>
+                        SSD 輸出可用：
+                        {progress.resourceUsage.unavailableVolumes?.includes("OUTPUT")
+                          ? "無法取得"
+                          : formatBytes(progress.resourceUsage.outputDriveFreeBytes)}
+                      </span>
+                      <span>
+                        TEMP 可用：
+                        {progress.resourceUsage.unavailableVolumes?.includes("TEMP")
+                          ? "無法取得"
+                          : formatBytes(progress.resourceUsage.tempDriveFreeBytes)}
+                      </span>
                       <span>SSD / TEMP 工作檔：{formatBytes(progress.resourceUsage.renderWorkingBytes ?? 0)}</span>
                     </div>
                   )}
@@ -4035,6 +4066,7 @@ export function ConcatRenderModal({
                         !output ||
                         renderItems.length < 1 ||
                         estimateBusy ||
+                        rendering ||
                         renderEstimate?.canRender === false ||
                         Boolean(estimateError)
                       }

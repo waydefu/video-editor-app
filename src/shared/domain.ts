@@ -1420,6 +1420,8 @@ export interface SystemResourceSnapshot {
   tempDriveCapacityBytes?: number;
   outputDriveFreeBytes: number;
   outputDriveCapacityBytes?: number;
+  /** Volumes whose free-space probe failed; their free-bytes fields hold an unknown sentinel. */
+  unavailableVolumes?: Array<"TEMP" | "OUTPUT">;
   renderWorkingBytes?: number;
   ffmpegWorkingSetBytes?: number;
   ffmpegPrivateBytes?: number;

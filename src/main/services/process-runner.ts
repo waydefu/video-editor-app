@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { registerChild } from "./child-registry";
 
 export class ProcessFailure extends Error {
   constructor(
@@ -16,22 +17,34 @@ const DEFAULT_MAX_STDOUT_BYTES = 16 * 1024 * 1024;
 export function runProcess(
   executable: string,
   args: string[],
-  signal?: AbortSignal,
-  options: { cwd?: string; input?: string; maxStdoutBytes?: number } = {},
+  callerSignal?: AbortSignal,
+  options: {
+    cwd?: string;
+    input?: string;
+    maxStdoutBytes?: number;
+    /** Hard deadline in ms; combined with the caller's signal and enforced with SIGKILL. */
+    timeoutMs?: number;
+  } = {},
 ): Promise<{ stdout: string; stderr: string }> {
   const maxStdoutBytes = options.maxStdoutBytes ?? DEFAULT_MAX_STDOUT_BYTES;
+  const signal =
+    options.timeoutMs !== undefined && options.timeoutMs > 0
+      ? AbortSignal.any([...(callerSignal ? [callerSignal] : []), AbortSignal.timeout(options.timeoutMs)])
+      : callerSignal;
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
       reject(new DOMException("工作已取消。", "AbortError"));
       return;
     }
 
-    const child = spawn(executable, args, {
-      shell: false,
-      windowsHide: true,
-      cwd: options.cwd,
-      stdio: [options.input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
-    });
+    const child = registerChild(
+      spawn(executable, args, {
+        shell: false,
+        windowsHide: true,
+        cwd: options.cwd,
+        stdio: [options.input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
+      }),
+    );
     let stdout = "";
     let stderr = "";
 
@@ -74,7 +87,10 @@ export function runProcess(
     child.once("close", (code) => {
       signal?.removeEventListener("abort", onAbort);
       if (signal?.aborted) {
-        reject(new DOMException("工作已取消。", "AbortError"));
+        // A deadline expiry (caller not aborted) is a failure, not a user cancellation.
+        if (options.timeoutMs !== undefined && !callerSignal?.aborted)
+          reject(new ProcessFailure("媒體工具執行逾時，已停止。", null, stderr));
+        else reject(new DOMException("工作已取消。", "AbortError"));
       } else if (overflowed) {
         reject(new ProcessFailure("媒體工具輸出過大。", null, stderr));
       } else if (code === 0) {

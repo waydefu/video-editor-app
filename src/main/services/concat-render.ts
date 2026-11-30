@@ -70,6 +70,8 @@ import { sanitizeAudioProtectionOptions, sanitizeBgmScopeSelection } from "./use
 import { ClipSilenceDetector, type SilenceDetector } from "./silence-detection";
 import { usesBlurredCanvas } from "../../shared/output-canvas";
 import { RenderCheckpointStore, type RenderCheckpointRecord } from "./render-checkpoint";
+import { registerChild } from "./child-registry";
+import { StageProgressTracker } from "./stage-progress";
 import { captureSystemResources } from "./system-resource";
 import { decideAdaptiveConcurrency, type AdaptiveConcurrencyState } from "./adaptive-render";
 import type { RenderCommandState } from "./render-command-state";
@@ -824,11 +826,13 @@ export function runFfmpegWithProgress(
       return;
     }
 
-    const child = spawn(executable, args, {
-      shell: false,
-      windowsHide: true,
-      stdio: ["pipe", "pipe", "pipe"],
-    });
+    const child = registerChild(
+      spawn(executable, args, {
+        shell: false,
+        windowsHide: true,
+        stdio: ["pipe", "pipe", "pipe"],
+      }),
+    );
     // FFmpeg may already have exited when we send "q"; the resulting EPIPE is an async stdin error and is harmless.
     child.stdin.on("error", () => {});
     let stdoutBuffer = "";
@@ -837,7 +841,10 @@ export function runFfmpegWithProgress(
     let cancellationRequested = false;
     let forceKillTimer: ReturnType<typeof setTimeout> | undefined;
     let resourceTimer: ReturnType<typeof setInterval> | undefined;
-    let resourceSamplePromise: Promise<void> = Promise.resolve();
+    // Aborted as soon as the child exits so an in-flight PowerShell sample cannot stall completion/cancel.
+    const resourceSampleController = new AbortController();
+    // Only the telemetry callback (which may save a checkpoint) is awaited at close; see the close handler.
+    let resourceCallbackPromise: Promise<void> = Promise.resolve();
     let latestResources: Awaited<ReturnType<typeof captureSystemResources>> | undefined;
     let resourceSampleActive = false;
     let latestFps: number | undefined;
@@ -876,7 +883,8 @@ export function runFfmpegWithProgress(
       if (processExited || resourceSampleActive || !child.pid || !context) return;
       resourceSampleActive = true;
       try {
-        latestResources = await captureSystemResources(context.outputPath, {
+        const captured = await captureSystemResources(context.outputPath, {
+          signal: resourceSampleController.signal,
           ffmpegPids: context.getActiveProcessIds?.() ?? [child.pid],
           currentJobs: context.getActiveProcessIds?.().length ?? 1,
           ffmpegFps: latestFps,
@@ -886,7 +894,12 @@ export function runFfmpegWithProgress(
           workingPaths: context.workingPaths,
           tempPath: context.workingPaths?.[0],
         });
-        await context.onResourceSnapshot?.(latestResources);
+        // A sample that finished after the child exited is a no-op: it must not save a stale PENDING checkpoint.
+        if (processExited) return;
+        latestResources = captured;
+        const callback = Promise.resolve(context.onResourceSnapshot?.(captured));
+        resourceCallbackPromise = callback.then(undefined, () => undefined);
+        await callback;
       } catch (error) {
         if (error instanceof DiskSpacePauseError && !resourceStopError && !processExited) {
           resourceStopError = error;
@@ -899,9 +912,9 @@ export function runFfmpegWithProgress(
       }
     };
     if (context) {
-      resourceSamplePromise = sampleResources();
+      void sampleResources();
       resourceTimer = setInterval(() => {
-        if (!resourceSampleActive) resourceSamplePromise = sampleResources();
+        if (!resourceSampleActive) void sampleResources();
       }, 15_000);
     }
 
@@ -953,6 +966,7 @@ export function runFfmpegWithProgress(
     if (signal?.aborted) onAbort(); // covers synchronous abort during process-start callback
     const stopMonitoring = () => {
       processExited = true;
+      resourceSampleController.abort();
       if (forceKillTimer) clearTimeout(forceKillTimer);
       if (resourceTimer) clearInterval(resourceTimer);
       signal?.removeEventListener("abort", onAbort);
@@ -965,9 +979,11 @@ export function runFfmpegWithProgress(
     // after the child's stdio has closed (also after a failed spawn).
     child.once("close", async (code) => {
       stopMonitoring();
-      // Do not publish/discard a completed checkpoint while a final telemetry
-      // callback can still save a stale PENDING snapshot behind it.
-      await resourceSamplePromise.catch(() => undefined);
+      // Do not publish/discard a completed checkpoint while a telemetry callback that
+      // already started can still save a stale PENDING snapshot behind it. The slow
+      // PowerShell probe itself is aborted by stopMonitoring and never awaited; a
+      // probe finishing later is a no-op (processExited), so close is not delayed.
+      await resourceCallbackPromise;
       if (child.pid) context?.onProcessFinished?.(child.pid);
       if (resourceStopError) {
         reject(resourceStopError);
@@ -2008,6 +2024,9 @@ export class ConcatRenderService {
     let current = originalInputs;
     let level = 0;
     let completedJobs = 0;
+    // Per-job FFmpeg percent for jobs still running; with concurrent workers the
+    // aggregate must sum all of them instead of trusting whichever reported last.
+    const stageProgress = new StageProgressTracker(70);
     let resumedSegmentCount = 0;
     let simulatedCount = originalInputs.length;
     let totalJobs = 0;
@@ -2317,9 +2336,7 @@ export class ConcatRenderService {
               stagePlan.expectedDurationMs,
               signal,
               (progress) => {
-                const percent = totalJobs
-                  ? Math.min(70, ((completedJobs + progress.percent / 100) / totalJobs) * 70)
-                  : 0;
+                const percent = stageProgress.report(segmentId, progress.percent, completedJobs, totalJobs);
                 onProgress({
                   phase: "RENDERING",
                   percent,
@@ -2434,9 +2451,11 @@ export class ConcatRenderService {
             hasAudio: true,
             checkpointKey: segmentId,
           };
+          stageProgress.finish(segmentId);
           completedJobs += 1;
           return stagePlan.expectedDurationMs;
         } catch (error) {
+          stageProgress.finish(segmentId);
           segment.status = "FAILED";
           segment.lastError = error instanceof Error ? error.message : String(error);
           checkpoint.lastError = segment.lastError;
@@ -4145,9 +4164,7 @@ export class ConcatRenderService {
         diskPause || enospc
           ? "PAUSED_DISK_SPACE"
           : error instanceof DOMException && error.name === "AbortError"
-            ? signal?.reason === "APP_CLOSED"
-              ? "INTERRUPTED"
-              : "CANCELLED"
+            ? "CANCELLED"
             : "FAILED";
       const terminalTiming = await elapsedTracker.finish(timingStatus);
       if (terminalTiming) onProgress({ ...latestTimedProgress, ...terminalTiming });
@@ -4162,7 +4179,7 @@ export class ConcatRenderService {
           enospc,
           stage: existsSync(audioPartialPath) ? "FINAL_AUDIO_MUX" : existsSync(partialPath) ? "BASE_MASTER" : "UNKNOWN",
         });
-        if (error instanceof DOMException && error.name === "AbortError" && signal?.reason !== "APP_CLOSED") {
+        if (error instanceof DOMException && error.name === "AbortError") {
           await this.checkpoints.discard(currentProject.id, checkpoint.checkpointId);
         } else {
           if (diskPause || enospc) {
@@ -4226,12 +4243,7 @@ export class ConcatRenderService {
             };
           } else {
             checkpoint.concatStatus = "FAILED";
-            checkpoint.lastError =
-              signal?.reason === "APP_CLOSED"
-                ? "APP 已關閉或 Windows 工作階段中止；已完成片段已保存，可於下次啟動續轉。"
-                : error instanceof Error
-                  ? error.message
-                  : String(error);
+            checkpoint.lastError = error instanceof Error ? error.message : String(error);
           }
           await this.checkpoints.save(checkpoint);
           await this.checkpoints.appendDiagnostic(checkpoint, {
