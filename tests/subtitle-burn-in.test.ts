@@ -32,6 +32,7 @@ const project = {
   updatedAt: "2026-01-01T00:00:00Z",
   sources: [asset],
   timelineOrder: [asset.id],
+  timelineTransitionSeconds: 0.3,
   pendingAssetIds: [],
   excludedMainAssetIds: [],
   recentMainRemovals: [],
@@ -43,6 +44,7 @@ const project = {
   recentIntroRemovals: [],
   placementDecisions: [],
   mediaInsertions: [],
+  mainStartCue: { enabled: true, durationMs: 650 },
   photoSoundEffect: {} as never,
   bgmTracks: [],
   aiStoryContext: {
@@ -320,7 +322,7 @@ describe("subtitle ASS burn-in", () => {
   it("rejects more than two, duplicate, or out-of-range subtitle track settings", () => {
     const translations = {
       byLanguage: { "zh-TW": ["字幕"], en: ["Text"], ja: ["字幕"] },
-      providers: ["ORIGINAL"] as const,
+      providers: ["ORIGINAL" as const],
     };
     const build = (tracks: Array<{ language: "zh-TW" | "en" | "ja"; position: "BOTTOM"; fontSize1080p: number }>) =>
       buildSubtitleAss(

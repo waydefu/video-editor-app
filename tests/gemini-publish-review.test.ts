@@ -42,7 +42,7 @@ describe("Gemini publish review", () => {
       warnings: [],
     } as unknown as AiPublishAssets;
     const fetcher = vi.fn(
-      async () =>
+      async (_input: string | URL | Request, _init?: RequestInit) =>
         new Response(
           JSON.stringify({
             candidates: [

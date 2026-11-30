@@ -129,7 +129,7 @@ describe("IPC sender validation", () => {
 
   it("guards handle listeners by throwing and on listeners by dropping the message", () => {
     const trust = trusted();
-    const handler = vi.fn(() => "ok");
+    const handler = vi.fn((_event: unknown, _arg: number) => "ok");
     const guardedHandle = trust.guardHandle(handler);
     expect(guardedHandle(event(), 1)).toBe("ok");
     expect(() => guardedHandle(event({ senderFrame: { ...mainFrame, url: "https://evil.example/" } }), 1)).toThrow();
