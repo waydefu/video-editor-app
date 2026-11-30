@@ -10,6 +10,34 @@ import type { WorkspaceEntry, WorkspaceEntryProps, WorkspaceId } from "./types";
 
 /* ---- page entries (full pages below the step bar) ---- */
 
+function IntroPage({ ctx }: WorkspaceEntryProps) {
+  const { views } = ctx;
+  return (
+    <IntroStudio
+      project={ctx.project}
+      videos={ctx.sortedVideos}
+      onClose={ctx.close}
+      onProjectUpdated={ctx.onProjectUpdated}
+      onOpenMaterialAnalysis={(asset) => {
+        views.setMaterialAnalysisScope("INTRO");
+        views.setMaterialAnalysisAsset(asset);
+      }}
+    />
+  );
+}
+
+function OutputsPage() {
+  return <OutputHistoryModal />;
+}
+
+function PublishPage() {
+  return <YoutubeSettingsModal page />;
+}
+
+function AiPublishPage({ ctx }: WorkspaceEntryProps) {
+  return <AiPublishStudio project={ctx.project} onProjectUpdated={ctx.onProjectUpdated} onClose={ctx.close} />;
+}
+
 function BgmPage({ ctx }: WorkspaceEntryProps) {
   return (
     <BgmStudio
@@ -27,22 +55,6 @@ function WatermarkPage({ ctx }: WorkspaceEntryProps) {
 
 /* ---- legacy dialog entries (still modals over 01; convert one at a time) ---- */
 
-function IntroDialog({ ctx }: WorkspaceEntryProps) {
-  const { views } = ctx;
-  return (
-    <IntroStudio
-      project={ctx.project}
-      videos={ctx.sortedVideos}
-      onClose={() => views.setShowIntroStudio(false)}
-      onProjectUpdated={ctx.onProjectUpdated}
-      onOpenMaterialAnalysis={(asset) => {
-        views.setMaterialAnalysisScope("INTRO");
-        views.setMaterialAnalysisAsset(asset);
-      }}
-    />
-  );
-}
-
 function SubtitlesDialog({ ctx }: WorkspaceEntryProps) {
   return (
     <SubtitlesPanel
@@ -54,43 +66,19 @@ function SubtitlesDialog({ ctx }: WorkspaceEntryProps) {
   );
 }
 
-function OutputsDialog({ ctx }: WorkspaceEntryProps) {
-  const { views } = ctx;
-  return (
-    <OutputHistoryModal
-      onOpenYoutubeSettings={() => views.setShowYoutubeSettings(true)}
-      onClose={() => views.setShowOutputHistory(false)}
-    />
-  );
-}
-
-function PublishDialog({ ctx }: WorkspaceEntryProps) {
-  return <YoutubeSettingsModal onClose={() => ctx.views.setShowYoutubeSettings(false)} />;
-}
-
-function AiPublishDialog({ ctx }: WorkspaceEntryProps) {
-  return (
-    <AiPublishStudio
-      project={ctx.project}
-      onProjectUpdated={ctx.onProjectUpdated}
-      onClose={() => ctx.views.setShowAiPublish(false)}
-    />
-  );
-}
-
 /**
  * id -> entry. Convert a workspace by changing its entry (see types.ts). Dialog entries are
  * mounted by ModalHost in the order below (later = on top).
  */
 export const WORKSPACE_REGISTRY: Record<WorkspaceId, WorkspaceEntry> = {
   SOURCES: { kind: "home" },
-  INTRO: { kind: "dialog", Component: IntroDialog, isOpen: (v) => v.showIntroStudio },
+  INTRO: { kind: "page", Component: IntroPage },
   BGM: { kind: "page", Component: BgmPage },
   SUBTITLES: { kind: "dialog", Component: SubtitlesDialog, isOpen: (v) => v.showSubtitles },
   WATERMARK: { kind: "page", Component: WatermarkPage },
-  OUTPUTS: { kind: "dialog", Component: OutputsDialog, isOpen: (v) => v.showOutputHistory },
-  PUBLISH: { kind: "dialog", Component: PublishDialog, isOpen: (v) => v.showYoutubeSettings },
-  AI_PUBLISH: { kind: "dialog", Component: AiPublishDialog, isOpen: (v) => v.showAiPublish },
+  OUTPUTS: { kind: "page", Component: OutputsPage },
+  PUBLISH: { kind: "page", Component: PublishPage },
+  AI_PUBLISH: { kind: "page", Component: AiPublishPage },
 };
 
 /** Step shown as current: the open page, else the first open dialog step, else 01 素材. */

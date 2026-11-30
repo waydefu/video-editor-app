@@ -1,5 +1,6 @@
 import { formatDuration } from "../format";
-import { Modal } from "../ui/Modal";
+import { IconWarning } from "../ui/icons";
+import { WorkspacePage } from "../workspace/WorkspacePage";
 import { SharedIntroPreviewHistory } from "./SharedIntroPreviewHistory";
 import { ConcatRenderModal } from "./ConcatRenderModal";
 import { ShortsStudio } from "./ShortsStudio";
@@ -15,7 +16,8 @@ import { PreviewStage } from "./intro-studio/PreviewStage";
 import { PreviewControls } from "./intro-studio/PreviewControls";
 import { BgmPreviewPanel } from "./intro-studio/BgmPreviewPanel";
 import { SelectedClipMeta } from "./intro-studio/SelectedClipMeta";
-import { OutputBar } from "./intro-studio/OutputBar";
+import { OutputActions, OutputNote } from "./intro-studio/OutputBar";
+import { LengthBar } from "./intro-studio/LengthBar";
 import { useIntroStudioModel } from "./intro-studio/useIntroStudioModel";
 import type { IntroStudioProps } from "./intro-studio/types";
 
@@ -26,7 +28,6 @@ export function IntroStudio(props: IntroStudioProps) {
     advanceIntroPlayback,
     analysis,
     analysisAppliedAt,
-    analysisMode,
     analyzing,
     applyDurationPlan,
     applyProject,
@@ -44,7 +45,6 @@ export function IntroStudio(props: IntroStudioProps) {
     cancelling,
     changeSegmentSeconds,
     chooseIntroFiles,
-    cloudAnalyzedCount,
     confirmedIntroSubtitleCount,
     dragSuggestionOver,
     dragTargetSuggestionId,
@@ -71,7 +71,6 @@ export function IntroStudio(props: IntroStudioProps) {
     moveSuggestion,
     mutateProject,
     notice,
-    onClose,
     onOpenMaterialAnalysis,
     outputSegmentMaxMs,
     outputTotalDurationMs,
@@ -135,70 +134,168 @@ export function IntroStudio(props: IntroStudioProps) {
     warningSuggestions,
   } = useIntroStudioModel(props);
 
+  const selectedIndex = selected ? suggestions.findIndex((item) => item.id === selected.id) : -1;
   return (
     <>
-      <Modal
-        size="sheet"
-        className="intro-sheet"
-        bodyClassName="ui-modal__body--flush intro-sheet-body"
-        ariaLabel="AI 精彩片頭建議"
-        title="AI 精彩片頭建議"
-        subtitle="本機先挑候選；只有顯示「OpenAI 人物／事件／故事比對」才代表雲端 AI 成功。"
-        onClose={onClose}
-        closeDisabled={busy}
-        footer={
-          analyzing ? undefined : (
-            <OutputBar
+      <WorkspacePage
+        className="intro-page"
+        title="片頭"
+        subtitle={
+          analyzing
+            ? "正在分析"
+            : `${suggestions.length} 段 · ${formatDuration(totalDurationMs)} / 上限 ${formatDuration(effectiveTargetDurationMs)}`
+        }
+        actions={
+          <>
+            <IntroHeader
+              analyzing={analyzing}
+              applyDurationPlan={applyDurationPlan}
               busy={busy}
-              effectiveTargetDurationMs={effectiveTargetDurationMs}
-              hasInvalidSegmentDuration={hasInvalidSegmentDuration}
-              introDurationWarning={introDurationWarning}
-              introLimitExceeded={introLimitExceeded}
-              outputSegmentMaxMs={outputSegmentMaxMs}
-              outputTotalDurationMs={outputTotalDurationMs}
-              parsedTargetDurationMs={parsedTargetDurationMs}
-              setShowOutput={setShowOutput}
-              setShowShorts={setShowShorts}
+              loopMode={loopMode}
+              runAnalysis={runAnalysis}
+              segmentMaxSecondsText={segmentMaxSecondsText}
+              setLoopMode={setLoopMode}
+              setSegmentMaxSecondsText={setSegmentMaxSecondsText}
+              setTargetDurationText={setTargetDurationText}
               suggestions={suggestions}
-              warningSuggestions={warningSuggestions}
+              targetDurationText={targetDurationText}
             />
+            {!analyzing && (
+              <OutputActions
+                busy={busy}
+                introLimitExceeded={introLimitExceeded}
+                parsedTargetDurationMs={parsedTargetDurationMs}
+                setShowOutput={setShowOutput}
+                setShowShorts={setShowShorts}
+                suggestions={suggestions}
+              />
+            )}
+          </>
+        }
+        aside={
+          analyzing ? undefined : (
+            <div className="intro-aside" inert={busy}>
+              <section className="intro-preview-panel" aria-label="片頭預覽">
+                <header className="intro-panel-title">
+                  <h2>預覽</h2>
+                  {selected && (
+                    <small>
+                      片段 {selectedIndex + 1} / {suggestions.length} · {selected.fileName}
+                    </small>
+                  )}
+                </header>
+                <PreviewStage
+                  activeColorPreset={activeColorPreset}
+                  advanceIntroPlayback={advanceIntroPlayback}
+                  insertionBgmRef={insertionBgmRef}
+                  insertionSfxRef={insertionSfxRef}
+                  keepWithinSelected={keepWithinSelected}
+                  loopMode={loopMode}
+                  preview={preview}
+                  previewError={previewError}
+                  previewPlaying={previewPlaying}
+                  proxyFallbackSegmentId={proxyFallbackSegmentId}
+                  selected={selected}
+                  selectedActiveZoom={selectedActiveZoom}
+                  selectedAsset={selectedAsset}
+                  selectedDisplayHeight={selectedDisplayHeight}
+                  selectedDisplayWidth={selectedDisplayWidth}
+                  selectedInsertionAudio={selectedInsertionAudio}
+                  selectedInsertionBgm={selectedInsertionBgm}
+                  setImageLoopCycle={setImageLoopCycle}
+                  setPreview={setPreview}
+                  setPreviewCurrentMs={setPreviewCurrentMs}
+                  setPreviewError={setPreviewError}
+                  setPreviewPlaying={setPreviewPlaying}
+                  setPreviewRetry={setPreviewRetry}
+                  setProxyFallbackSegmentId={setProxyFallbackSegmentId}
+                  toggleIntroPlayback={toggleIntroPlayback}
+                  videoRef={videoRef}
+                />
+                {selected && selectedAsset && (
+                  <PreviewControls
+                    loopMode={loopMode}
+                    preview={preview}
+                    previewCurrentMs={previewCurrentMs}
+                    previewPlaying={previewPlaying}
+                    selected={selected}
+                    selectedAsset={selectedAsset}
+                    setPreviewCurrentMs={setPreviewCurrentMs}
+                    toggleIntroPlayback={toggleIntroPlayback}
+                    videoRef={videoRef}
+                  />
+                )}
+                <BgmPreviewPanel
+                  bgmPreview={bgmPreview}
+                  bgmPreviewProgress={bgmPreviewProgress}
+                  bgmPreviewRef={bgmPreviewRef}
+                  buildBgmSynchronizedPreview={buildBgmSynchronizedPreview}
+                  buildingBgmPreview={buildingBgmPreview}
+                  includeBgmPreview={includeBgmPreview}
+                />
+                {selected && <SelectedClipMeta selected={selected} selectedAsset={selectedAsset} />}
+              </section>
+              <ColorSettingsPanel
+                busy={busy}
+                introThumbnails={introThumbnails}
+                project={project}
+                saveColorSettings={saveColorSettings}
+                suggestions={suggestions}
+              />
+              <SharedIntroPreviewHistory refreshKey={previewHistoryRevision} title="字幕頁／片頭頁共用預覽" />
+            </div>
           )
         }
+        asideLabel="片頭預覽與色彩"
       >
-        <IntroHeader
-          analyzing={analyzing}
-          applyDurationPlan={applyDurationPlan}
-          busy={busy}
-          loopMode={loopMode}
-          runAnalysis={runAnalysis}
-          segmentMaxSecondsText={segmentMaxSecondsText}
-          setLoopMode={setLoopMode}
-          setSegmentMaxSecondsText={setSegmentMaxSecondsText}
-          setTargetDurationText={setTargetDurationText}
-          suggestions={suggestions}
-          targetDurationText={targetDurationText}
-        />
-
+        {analysis?.cloudFallbackReason && (
+          <div className="intro-callout is-warning" role="status">
+            <IconWarning size={20} />
+            <div>
+              <strong>OpenAI 未完成</strong>
+              <p>{analysis.cloudFallbackReason}</p>
+              <small>本次改用本機畫面統計備援挑選，不等於已連上 ChatGPT／OpenAI；所有結果仍需人工確認。</small>
+            </div>
+          </div>
+        )}
+        {project.introAnalysisResult && project.introAnalysisResult.generatedAt !== analysisAppliedAt && !analyzing && (
+          <div className="intro-callout" role="status">
+            <div>
+              <strong>有背景完成的片頭分析</strong>
+              <p>
+                最近完成於 {new Date(project.introAnalysisResult.generatedAt).toLocaleString("zh-TW")}
+                ；離開本頁期間的結果已保存，尚未自動覆蓋你目前的片頭順序。
+              </p>
+            </div>
+            <button
+              className="btn btn--secondary btn--md"
+              type="button"
+              disabled={busy}
+              onClick={() => void applyRecentAnalysis(project.introAnalysisResult!)}
+            >
+              套用最近分析結果
+            </button>
+          </div>
+        )}
+        {notice && (
+          <div className="notice success concat-error" role="status">
+            {notice}
+          </div>
+        )}
+        {error && (
+          <div className="notice error concat-error" role="alert">
+            {error}
+          </div>
+        )}
         {analyzing ? (
           <AnalysisState cancelling={cancelling} progress={progress} setCancelling={setCancelling} videos={videos} />
         ) : (
-          <div className="intro-studio-layout" inert={busy}>
-            <aside className="intro-suggestions">
-              <div className="intro-summary">
-                <div>
-                  <strong>{suggestions.length}</strong>
-                  <span>片頭片段</span>
-                </div>
-                <div className={introDurationWarning ? "is-duration-warning" : ""}>
-                  <strong>{formatDuration(totalDurationMs)}</strong>
-                  <span>目前／上限 {formatDuration(effectiveTargetDurationMs)}</span>
-                  {introDurationWarning && <small role="alert">已超過 3 分鐘，仍可繼續使用</small>}
-                </div>
-                <div className={analysisMode === "OPENAI_STORY_MATCH" ? "is-cloud" : "is-local"}>
-                  <strong>{analysisMode === "OPENAI_STORY_MATCH" ? cloudAnalyzedCount : "本機"}</strong>
-                  <span>{analysisMode === "OPENAI_STORY_MATCH" ? "OpenAI 語意比對" : "畫面統計備援"}</span>
-                </div>
-              </div>
+          <div className="intro-main" inert={busy}>
+            <section className="intro-segments" aria-label="片頭片段">
+              <header className="intro-panel-title">
+                <h2>片頭片段</h2>
+                {suggestions.length > 1 && <small>拖曳 ⠿ 調整順位，放開後自動保存；也可用「更多」精確調整。</small>}
+              </header>
               <GenerationBrief
                 baseAssetId={baseAssetId}
                 busy={busy}
@@ -208,50 +305,6 @@ export function IntroStudio(props: IntroStudioProps) {
                 setIntroPrompt={setIntroPrompt}
                 videos={videos}
               />
-              <ManualAddPanel
-                addExistingAsset={addExistingAsset}
-                assets={assets}
-                busy={busy}
-                chooseIntroFiles={chooseIntroFiles}
-                importing={importing}
-                manualAssetId={manualAssetId}
-                setManualAssetId={setManualAssetId}
-              />
-              <ColorSettingsPanel busy={busy} project={project} saveColorSettings={saveColorSettings} />
-              {analysis?.cloudFallbackReason && (
-                <div className="intro-analysis-note" role="status">
-                  <strong>OpenAI 未完成</strong>
-                  <br />
-                  {analysis.cloudFallbackReason}
-                </div>
-              )}
-              {project.introAnalysisResult &&
-                project.introAnalysisResult.generatedAt !== analysisAppliedAt &&
-                !analyzing && (
-                  <div className="intro-analysis-note" role="status">
-                    <strong>有背景完成的片頭分析</strong>
-                    <br />
-                    最近完成於 {new Date(project.introAnalysisResult.generatedAt).toLocaleString("zh-TW")}
-                    ；關閉視窗期間的結果已保存，尚未自動覆蓋你目前的片頭順序。
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void applyRecentAnalysis(project.introAnalysisResult!)}
-                    >
-                      套用最近分析結果
-                    </button>
-                  </div>
-                )}
-              {notice && (
-                <div className="notice success concat-error" role="status">
-                  {notice}
-                </div>
-              )}
-              {error && (
-                <div className="notice error concat-error" role="alert">
-                  {error}
-                </div>
-              )}
               {!suggestions.length && (
                 <div className="intro-empty-setup">
                   <strong>先設定目標時間，再開始分析</strong>
@@ -260,11 +313,6 @@ export function IntroStudio(props: IntroStudioProps) {
                     AI，直接手動加入素材。
                   </p>
                 </div>
-              )}
-              {suggestions.length > 1 && (
-                <p className="intro-drag-help">
-                  按住片段標題列的 ⠿，拖到想要的順位；放開後自動保存。上下按鈕仍可精確調整。
-                </p>
               )}
               <SegmentList
                 applyProject={applyProject}
@@ -285,6 +333,7 @@ export function IntroStudio(props: IntroStudioProps) {
                 onOpenMaterialAnalysis={onOpenMaterialAnalysis}
                 outputSegmentMaxMs={outputSegmentMaxMs}
                 persistSuggestionRange={persistSuggestionRange}
+                project={project}
                 projectRef={projectRef}
                 registerThumbnailNode={registerThumbnailNode}
                 reloadIntroThumbnail={reloadIntroThumbnail}
@@ -298,71 +347,39 @@ export function IntroStudio(props: IntroStudioProps) {
                 thumbnailErrors={thumbnailErrors}
                 updateSuggestion={updateSuggestion}
               />
+              <ManualAddPanel
+                addExistingAsset={addExistingAsset}
+                assets={assets}
+                busy={busy}
+                chooseIntroFiles={chooseIntroFiles}
+                importing={importing}
+                manualAssetId={manualAssetId}
+                setManualAssetId={setManualAssetId}
+              />
+              <LengthBar
+                effectiveTargetDurationMs={effectiveTargetDurationMs}
+                introDurationWarning={introDurationWarning}
+                introThumbnails={introThumbnails}
+                suggestions={suggestions}
+                totalDurationMs={totalDurationMs}
+              />
               {project.recentIntroRemovals.length > 0 && (
                 <RecentRemovals busy={busy} project={project} restoreSuggestion={restoreSuggestion} />
               )}
-            </aside>
-
-            <main className="intro-preview-panel">
-              <PreviewStage
-                activeColorPreset={activeColorPreset}
-                advanceIntroPlayback={advanceIntroPlayback}
-                insertionBgmRef={insertionBgmRef}
-                insertionSfxRef={insertionSfxRef}
-                keepWithinSelected={keepWithinSelected}
-                loopMode={loopMode}
-                preview={preview}
-                previewError={previewError}
-                previewPlaying={previewPlaying}
-                proxyFallbackSegmentId={proxyFallbackSegmentId}
-                selected={selected}
-                selectedActiveZoom={selectedActiveZoom}
-                selectedAsset={selectedAsset}
-                selectedDisplayHeight={selectedDisplayHeight}
-                selectedDisplayWidth={selectedDisplayWidth}
-                selectedInsertionAudio={selectedInsertionAudio}
-                selectedInsertionBgm={selectedInsertionBgm}
-                setImageLoopCycle={setImageLoopCycle}
-                setPreview={setPreview}
-                setPreviewCurrentMs={setPreviewCurrentMs}
-                setPreviewError={setPreviewError}
-                setPreviewPlaying={setPreviewPlaying}
-                setPreviewRetry={setPreviewRetry}
-                setProxyFallbackSegmentId={setProxyFallbackSegmentId}
-                toggleIntroPlayback={toggleIntroPlayback}
-                videoRef={videoRef}
-              />
-              {selected && selectedAsset && (
-                <PreviewControls
-                  loopMode={loopMode}
-                  preview={preview}
-                  previewCurrentMs={previewCurrentMs}
-                  previewPlaying={previewPlaying}
-                  selected={selected}
-                  selectedAsset={selectedAsset}
-                  setPreviewCurrentMs={setPreviewCurrentMs}
-                  toggleIntroPlayback={toggleIntroPlayback}
-                  videoRef={videoRef}
-                />
-              )}
-              <BgmPreviewPanel
-                bgmPreview={bgmPreview}
-                bgmPreviewProgress={bgmPreviewProgress}
-                bgmPreviewRef={bgmPreviewRef}
-                buildBgmSynchronizedPreview={buildBgmSynchronizedPreview}
-                buildingBgmPreview={buildingBgmPreview}
-                includeBgmPreview={includeBgmPreview}
-              />
-              {selected && <SelectedClipMeta selected={selected} selectedAsset={selectedAsset} />}
-              <SharedIntroPreviewHistory refreshKey={previewHistoryRevision} title="字幕頁／片頭頁共用預覽" />
-              <p className="local-ai-disclaimer">
-                「本機畫面統計備援」不等於已連上 ChatGPT/OpenAI。只有 OpenAI API project
-                有可用額度且每段人物、事件、地點、語音比對成功時，才會標示為 OpenAI 語意比對；所有結果仍需人工確認。
-              </p>
-            </main>
+            </section>
+            <OutputNote
+              effectiveTargetDurationMs={effectiveTargetDurationMs}
+              hasInvalidSegmentDuration={hasInvalidSegmentDuration}
+              introDurationWarning={introDurationWarning}
+              introLimitExceeded={introLimitExceeded}
+              outputSegmentMaxMs={outputSegmentMaxMs}
+              outputTotalDurationMs={outputTotalDurationMs}
+              suggestions={suggestions}
+              warningSuggestions={warningSuggestions}
+            />
           </div>
         )}
-      </Modal>
+      </WorkspacePage>
       {showOutput && (
         <ConcatRenderModal
           project={projectRef.current}

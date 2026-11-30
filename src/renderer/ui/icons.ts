@@ -23,6 +23,7 @@ import {
   Film,
   Folder,
   FolderOpen,
+  GripVertical,
   Image,
   Info,
   Languages,
@@ -96,6 +97,7 @@ export const IconFileText = withDefaults(FileText, "IconFileText");
 export const IconFilm = withDefaults(Film, "IconFilm");
 export const IconFolder = withDefaults(Folder, "IconFolder");
 export const IconFolderOpen = withDefaults(FolderOpen, "IconFolderOpen");
+export const IconGrip = withDefaults(GripVertical, "IconGrip");
 export const IconImage = withDefaults(Image, "IconImage");
 export const IconInfo = withDefaults(Info, "IconInfo");
 export const IconLanguages = withDefaults(Languages, "IconLanguages");

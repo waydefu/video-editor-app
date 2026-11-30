@@ -29,7 +29,7 @@ interface PreviewPanelProps {
 }
 
 export function PreviewPanel({ project, views, renderDefaults, onAssetUpdated, onProjectUpdated }: PreviewPanelProps) {
-  const { selectedAsset, setSelectedAsset, setExternalAsset, setShowIntroStudio } = views;
+  const { selectedAsset, setSelectedAsset, setExternalAsset, openWorkspace } = views;
   if (!selectedAsset) return null;
   return (
     <PreviewModal
@@ -41,7 +41,7 @@ export function PreviewPanel({ project, views, renderDefaults, onAssetUpdated, o
       onOpenExternal={setExternalAsset}
       onOpenIntro={() => {
         setSelectedAsset(undefined);
-        setShowIntroStudio(true);
+        void openWorkspace("INTRO");
       }}
       outputAspect="LANDSCAPE_16_9"
       outputResolution={renderDefaults?.resolution ?? "1080P"}

@@ -1,16 +1,18 @@
 import { formatDuration } from "../../format";
 import type { IntroStudioModel } from "./useIntroStudioModel";
 
-/** Recently removed segments that can be restored. */
+/** Recently removed segments that can be restored; collapsed by default. */
 export function RecentRemovals({
   busy,
   project,
   restoreSuggestion,
 }: Pick<IntroStudioModel, "busy" | "project" | "restoreSuggestion">) {
   return (
-    <section className="intro-recent-removals" aria-label="最近從片頭移除">
-      <h3>最近從片頭移除</h3>
-      <p>重新分析不會自動復活；只有按下恢復才重新加入。</p>
+    <details className="intro-recent-removals">
+      <summary>
+        最近從片頭移除 <span className="intro-count">{project.recentIntroRemovals.length}</span>
+        <small>重新分析不會自動復活；只有按下恢復才重新加入。</small>
+      </summary>
       {[...project.recentIntroRemovals].reverse().map((record) => (
         <div key={record.segment.id}>
           <span>
@@ -19,11 +21,16 @@ export function RecentRemovals({
               {formatDuration(record.segment.inMs)} → {formatDuration(record.segment.outMs)}
             </small>
           </span>
-          <button type="button" disabled={busy} onClick={() => void restoreSuggestion(record.segment.id)}>
+          <button
+            className="btn btn--secondary btn--sm"
+            type="button"
+            disabled={busy}
+            onClick={() => void restoreSuggestion(record.segment.id)}
+          >
             恢復片頭區段
           </button>
         </div>
       ))}
-    </section>
+    </details>
   );
 }

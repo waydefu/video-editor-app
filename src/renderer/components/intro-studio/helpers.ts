@@ -77,3 +77,10 @@ export function reorderForDrag(
   next.splice(targetIndex, 0, moved);
   return next;
 }
+
+/** m:ss.t clock for source positions. */
+export function formatClockTenths(ms: number): string {
+  const tenths = Math.round(Math.max(0, ms) / 100);
+  const seconds = Math.floor(tenths / 10);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}.${tenths % 10}`;
+}

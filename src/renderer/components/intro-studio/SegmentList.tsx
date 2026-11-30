@@ -1,4 +1,19 @@
-import { introThumbnailSignature } from "./helpers";
+import { formatClockTenths, introThumbnailSignature } from "./helpers";
+import {
+  IconArrowDown,
+  IconArrowUp,
+  IconEllipsis,
+  IconGrip,
+  IconImage,
+  IconMusic,
+  IconPlay,
+  IconRefresh,
+  IconScissors,
+  IconSparkles,
+  IconTrash,
+  IconVolume,
+  IconWand,
+} from "../../ui/icons";
 import { INTRO_EDIT_MIN_SEGMENT_MS, INTRO_MIN_SEGMENT_MS, MAX_IMAGE_DURATION_MS } from "../../../shared/domain";
 import { formatDuration } from "../../format";
 import { ClipRangeControl } from "../ClipRangeControl";
@@ -25,6 +40,7 @@ export function SegmentList({
   onOpenMaterialAnalysis,
   outputSegmentMaxMs,
   persistSuggestionRange,
+  project,
   projectRef,
   registerThumbnailNode,
   reloadIntroThumbnail,
@@ -57,6 +73,7 @@ export function SegmentList({
   | "onOpenMaterialAnalysis"
   | "outputSegmentMaxMs"
   | "persistSuggestionRange"
+  | "project"
   | "projectRef"
   | "registerThumbnailNode"
   | "reloadIntroThumbnail"
@@ -133,7 +150,7 @@ export function SegmentList({
                   </span>
                 ) : (
                   <span role="status" aria-label={`正在載入片頭第 ${index + 1} 段第一幀縮圖`}>
-                    ▧
+                    <IconImage />
                   </span>
                 )}
                 <span className="intro-thumbnail-duration" aria-hidden="true">
@@ -155,21 +172,43 @@ export function SegmentList({
                   onDragEnd={() => void finishSuggestionDrag()}
                 >
                   <span className="intro-drag-handle" aria-hidden="true">
-                    ⠿
+                    <IconGrip />
                   </span>
                   <span className="intro-order-number">{String(index + 1).padStart(2, "0")}</span>
-                  <div>
-                    <strong title={item.fileName}>{item.fileName}</strong>
-                    <small>
-                      {item.origin === "MANUAL" ? "手動片段" : `精彩分數 ${item.score}`}
-                      {item.storyRelevanceScore !== undefined ? ` · 故事相關 ${item.storyRelevanceScore}` : ""} ·{" "}
-                      {item.reasons.join("／")}
-                    </small>
-                  </div>
+                  <strong title={item.fileName}>{item.fileName}</strong>
                 </button>
                 <span className="intro-segment-duration" title="片段長度">
                   {formatDuration(item.outMs - item.inMs)}
                 </span>
+              </div>
+              {asset?.kind === "VIDEO" && durationMs > 0 && (
+                <div className="intro-source-range">
+                  <span>
+                    來源片段 {formatClockTenths(item.inMs)} → {formatClockTenths(item.outMs)}
+                  </span>
+                  <span className="intro-source-range__track" aria-hidden="true">
+                    <i
+                      style={{
+                        left: `${Math.min(100, (item.inMs / durationMs) * 100)}%`,
+                        width: `${Math.max(1.5, Math.min(100, ((item.outMs - item.inMs) / durationMs) * 100))}%`,
+                      }}
+                    />
+                  </span>
+                </div>
+              )}
+              <div className="intro-segment-tags">
+                <span className="intro-tag is-score">
+                  <IconSparkles size={12} />
+                  {item.origin === "MANUAL" ? "手動片段" : `精彩分數 ${item.score}`}
+                </span>
+                {item.storyRelevanceScore !== undefined && (
+                  <span className="intro-tag">故事相關 {item.storyRelevanceScore}</span>
+                )}
+                {item.reasons.map((reason) => (
+                  <span className="intro-tag" key={reason}>
+                    {reason}
+                  </span>
+                ))}
               </div>
               <div className="intro-segment-toolbar" role="toolbar" aria-label={`片頭第 ${index + 1} 段快速操作`}>
                 <button
@@ -180,7 +219,7 @@ export function SegmentList({
                   aria-pressed={item.id === selectedId}
                   onClick={() => setSelectedId(item.id)}
                 >
-                  <span aria-hidden="true">▶</span>
+                  <IconPlay />
                 </button>
                 <button
                   className={`intro-icon-action ${detailsExpanded ? "is-selected" : ""}`}
@@ -194,7 +233,7 @@ export function SegmentList({
                     setExpandedSegmentId(detailsExpanded ? undefined : item.id);
                   }}
                 >
-                  <span aria-hidden="true">✂</span>
+                  <IconScissors />
                 </button>
                 <button
                   className={`intro-icon-action ${audioState?.hasSourceAudio && audioState.gates.original ? "is-enabled" : "is-disabled"}`}
@@ -206,7 +245,7 @@ export function SegmentList({
                   disabled={!audioState?.hasSourceAudio}
                   onClick={() => setExpandedSegmentId(item.id)}
                 >
-                  <span aria-hidden="true">◉</span>
+                  <IconVolume />
                 </button>
                 <button
                   className={`intro-icon-action ${audioState?.bgmEnabled ? "is-enabled" : "is-disabled"}`}
@@ -215,7 +254,7 @@ export function SegmentList({
                   aria-label={`${item.fileName} 背景音樂${audioState?.bgmEnabled ? "已開啟" : "未開啟"}`}
                   onClick={() => setExpandedSegmentId(item.id)}
                 >
-                  <span aria-hidden="true">♫</span>
+                  <IconMusic />
                 </button>
                 <button
                   className={`intro-icon-action ${audioState?.sfxEnabled ? "is-enabled" : "is-disabled"}`}
@@ -229,7 +268,7 @@ export function SegmentList({
                   disabled={asset?.kind !== "IMAGE"}
                   onClick={() => setExpandedSegmentId(item.id)}
                 >
-                  <span aria-hidden="true">✦</span>
+                  <IconImage />
                 </button>
                 <button
                   className="intro-icon-action intro-remove-button"
@@ -239,7 +278,7 @@ export function SegmentList({
                   disabled={busy}
                   onClick={() => void removeSuggestion(item.id)}
                 >
-                  <span aria-hidden="true">⌫</span>
+                  <IconTrash />
                 </button>
                 <div className="intro-more-menu-wrap">
                   <button
@@ -251,7 +290,7 @@ export function SegmentList({
                     aria-controls={`intro-more-${item.id}`}
                     onClick={() => setMoreMenuSegmentId(moreOpen ? undefined : item.id)}
                   >
-                    <span aria-hidden="true">⋯</span>
+                    <IconEllipsis />
                   </button>
                   {moreOpen && (
                     <div id={`intro-more-${item.id}`} className="intro-more-menu" role="menu">
@@ -264,7 +303,7 @@ export function SegmentList({
                           void moveSuggestion(index, -1);
                         }}
                       >
-                        ↑ 往前一個順位
+                        <IconArrowUp /> 往前一個順位
                       </button>
                       <button
                         role="menuitem"
@@ -275,7 +314,7 @@ export function SegmentList({
                           void moveSuggestion(index, 1);
                         }}
                       >
-                        ↓ 往後一個順位
+                        <IconArrowDown /> 往後一個順位
                       </button>
                       {onOpenMaterialAnalysis && asset && (
                         <button
@@ -286,11 +325,11 @@ export function SegmentList({
                             onOpenMaterialAnalysis(asset);
                           }}
                         >
-                          ✦ 影像分析與字幕
+                          <IconWand /> 影像分析與字幕
                         </button>
                       )}
                       <button role="menuitem" type="button" onClick={() => reloadIntroThumbnail(item.id)}>
-                        ↻ 重新載入縮圖
+                        <IconRefresh /> 重新載入縮圖
                       </button>
                     </div>
                   )}
@@ -348,6 +387,11 @@ export function SegmentList({
                 </p>
               )}
             </div>
+            {index < suggestions.length - 1 && (
+              <span className="intro-crossfade-hint" aria-hidden="true">
+                {project.timelineTransitionSeconds} 秒疊化
+              </span>
+            )}
           </li>
         );
       })}

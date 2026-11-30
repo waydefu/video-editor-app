@@ -910,6 +910,21 @@ describe("App source workflow", () => {
     expect(screen.getByText(/專案：另存後專案/)).toBeInTheDocument();
   });
 
+  it("opens 02 片頭, 06 成品庫, 07 發布設定 and 08 AI 發布素材 as pages from the step bar", async () => {
+    Object.defineProperty(window, "sourceApp", { configurable: true, value: mockApi() });
+    render(<App />);
+    for (const [step, page] of [
+      [/^02/, "片頭"],
+      [/^06/, "成品庫"],
+      [/^07/, "發布設定"],
+      [/^08/, "AI 發布素材"],
+    ] as const) {
+      fireEvent.click(await screen.findByRole("button", { name: step }));
+      expect(await screen.findByRole("region", { name: page })).toBeInTheDocument();
+      expect(screen.queryByRole("dialog")).toBeNull();
+    }
+  });
+
   it("closes project-scoped AI Publish dialogs when another project becomes active", async () => {
     const api = mockApi();
     let onProjectChanged: ((change: ProjectChangedEvent) => void) | undefined;
@@ -921,7 +936,7 @@ describe("App source workflow", () => {
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "08 AI 發布素材" }));
-    expect(await screen.findByRole("dialog", { name: "AI 發布素材" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "AI 發布素材" })).toBeInTheDocument();
     act(() => {
       onProjectChanged?.({
         projectId: "different-project",
@@ -932,7 +947,7 @@ describe("App source workflow", () => {
         filePath: "C:\\Projects\\B.swproj",
       });
     });
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "AI 發布素材" })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("region", { name: "AI 發布素材" })).not.toBeInTheDocument());
     expect(await screen.findByText(/專案：獨立專案 B/)).toBeInTheDocument();
   });
 
@@ -1770,7 +1785,7 @@ describe("App source workflow", () => {
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<App />);
     await chooseMoreItem(/AI 精彩片頭/);
-    const studio = await screen.findByRole("dialog", { name: "AI 精彩片頭建議" });
+    const studio = await screen.findByRole("region", { name: "片頭" });
     fireEvent.click(within(studio).getByRole("button", { name: "輸出片頭預覽" }));
     const output = await screen.findByRole("dialog", { name: "輸出片頭預覽" });
     const history = within(output).getByRole("region", { name: "曾經輸出的片頭預覽" });
@@ -2197,7 +2212,7 @@ describe("App source workflow", () => {
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<App />);
     await chooseSettingsItem("平台上傳設定");
-    const dialog = await screen.findByRole("dialog", { name: "平台上傳設定" });
+    const dialog = await screen.findByRole("region", { name: "發布設定" });
     expect(within(dialog).getByText("漫步風光")).toBeInTheDocument();
     expect(within(dialog).getByText(/頻道 ID：UC-scene-walker/)).toBeInTheDocument();
     expect(dialog.querySelector('input[type="password"]')).toBeNull();
@@ -2226,8 +2241,8 @@ describe("App source workflow", () => {
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<App />);
     await chooseSettingsItem("預覽檔案庫");
-    const dialog = await screen.findByRole("dialog", { name: "預覽成品紀錄" });
-    expect(within(dialog).getByText("河內 完成.mp4")).toBeInTheDocument();
+    const dialog = await screen.findByRole("region", { name: "成品庫" });
+    expect(within(dialog).getByRole("heading", { name: "河內 完成.mp4" })).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "▶ 播放" }));
     await waitFor(() => expect(api.playConcatOutput).toHaveBeenCalledWith("prior-preview"));
     fireEvent.click(within(dialog).getByRole("button", { name: "從清單移除紀錄" }));
@@ -2428,7 +2443,7 @@ describe("App source workflow", () => {
     render(<App />);
 
     await chooseMoreItem(/AI 精彩片頭/);
-    const studio = await screen.findByRole("dialog", { name: "AI 精彩片頭建議" });
+    const studio = await screen.findByRole("region", { name: "片頭" });
     fireEvent.click(within(studio).getByRole("button", { name: "開始分析" }));
     await waitFor(() => expect(api.setIntroTargetDuration).toHaveBeenCalledWith(90_000));
     expect(api.analyzeIntro).toHaveBeenCalledWith([video.id, secondVideo.id], 90_000, 15_000);
@@ -2471,7 +2486,7 @@ describe("App source workflow", () => {
     render(<App />);
 
     await chooseMoreItem(/AI 精彩片頭/);
-    const studio = await screen.findByRole("dialog", { name: "AI 精彩片頭建議" });
+    const studio = await screen.findByRole("region", { name: "片頭" });
     const videoThumbnail = await within(studio).findByRole("img", {
       name: `片頭第 1 段 ${video.fileName} 第一幀縮圖`,
     });
@@ -2491,7 +2506,7 @@ describe("App source workflow", () => {
     expect(await within(studio).findByLabelText(`${photo.fileName}片段秒數`)).toBeInTheDocument();
 
     fireEvent.click(within(studio).getByRole("button", { name: "片頭第 2 段更多設定" }));
-    const moveForward = within(studio).getByRole("menuitem", { name: "↑ 往前一個順位" });
+    const moveForward = within(studio).getByRole("menuitem", { name: "往前一個順位" });
     moveForward.focus();
     expect(moveForward).toHaveFocus();
 
@@ -2499,7 +2514,7 @@ describe("App source workflow", () => {
       name: /從片頭移除 直式照片\.HEIC.*不刪除來源檔/,
     });
     expect(remove).toHaveAttribute("data-tooltip", "刪除片段｜只從片頭移除，不刪除來源檔");
-    expect(remove).toHaveTextContent("⌫");
+    expect(remove.querySelector("svg")).not.toBeNull();
     expect(remove).not.toHaveTextContent("從片頭移除");
   });
 
@@ -2535,7 +2550,7 @@ describe("App source workflow", () => {
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<App />);
     await chooseMoreItem(/AI 精彩片頭/);
-    const studio = await screen.findByRole("dialog", { name: "AI 精彩片頭建議" });
+    const studio = await screen.findByRole("region", { name: "片頭" });
     expect(within(studio).getByLabelText("片頭每段最高秒數")).toHaveValue(15);
     fireEvent.change(within(studio).getByLabelText("片頭每段最高秒數"), { target: { value: "10" } });
     fireEvent.click(within(studio).getByRole("button", { name: "套用上限並均衡" }));
@@ -2553,7 +2568,7 @@ describe("App source workflow", () => {
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<App />);
     await chooseMoreItem(/AI 精彩片頭/);
-    const studio = await screen.findByRole("dialog", { name: "AI 精彩片頭建議" });
+    const studio = await screen.findByRole("region", { name: "片頭" });
     fireEvent.change(within(studio).getByLabelText("片頭 AI 文字指示"), {
       target: { value: "優先呈現人物抵達森林與養護事件" },
     });
@@ -2602,7 +2617,7 @@ describe("App source workflow", () => {
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<App />);
     await chooseMoreItem(/AI 精彩片頭/);
-    const studio = await screen.findByRole("dialog", { name: "AI 精彩片頭建議" });
+    const studio = await screen.findByRole("region", { name: "片頭" });
     const player = await within(studio).findByLabelText(`片頭素材預覽 ${portrait.fileName}`);
     expect(player).toHaveStyle({ aspectRatio: "1080 / 1920" });
     expect(player).toHaveClass("intro-material-preview");
@@ -2645,9 +2660,9 @@ describe("App source workflow", () => {
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<App />);
     await chooseMoreItem(/AI 精彩片頭/);
-    const studio = await screen.findByRole("dialog", { name: "AI 精彩片頭建議" });
+    const studio = await screen.findByRole("region", { name: "片頭" });
     fireEvent.click(within(studio).getByRole("button", { name: "片頭第 1 段更多設定" }));
-    fireEvent.click(within(studio).getByRole("menuitem", { name: "↓ 往後一個順位" }));
+    fireEvent.click(within(studio).getByRole("menuitem", { name: "往後一個順位" }));
     await waitFor(() =>
       expect(api.setIntroSegments).toHaveBeenCalledWith([
         expect.objectContaining({ id: second.id }),
@@ -2693,7 +2708,7 @@ describe("App source workflow", () => {
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<App />);
     await chooseMoreItem(/AI 精彩片頭/);
-    const studio = await screen.findByRole("dialog", { name: "AI 精彩片頭建議" });
+    const studio = await screen.findByRole("region", { name: "片頭" });
     const firstThumbnailBeforeDrag = await within(studio).findByRole("img", {
       name: `片頭第 1 段 ${first.fileName} 第一幀縮圖`,
     });
@@ -2748,7 +2763,7 @@ describe("App source workflow", () => {
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<App />);
     await chooseMoreItem(/AI 精彩片頭/);
-    const studio = await screen.findByRole("dialog", { name: "AI 精彩片頭建議" });
+    const studio = await screen.findByRole("region", { name: "片頭" });
     fireEvent.change(within(studio).getByLabelText("專案既有片頭素材"), { target: { value: photo.id } });
     fireEvent.click(within(studio).getByRole("button", { name: "加入既有素材" }));
     await waitFor(() =>
@@ -2790,14 +2805,17 @@ describe("App source workflow", () => {
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<App />);
     await chooseMoreItem(/AI 精彩片頭/);
-    const studio = await screen.findByRole("dialog", { name: "AI 精彩片頭建議" });
+    const studio = await screen.findByRole("region", { name: "片頭" });
     fireEvent.click(within(studio).getAllByRole("button", { name: /從片頭移除/ })[0]);
     await waitFor(() => expect(api.removeIntroSegment).toHaveBeenCalledWith(introOne.id));
     expect(within(studio).getAllByRole("button", { name: /從片頭移除/ })).toHaveLength(1);
-    expect(screen.getByRole("button", { name: `從正片移除 ${video.fileName}` })).toBeInTheDocument();
+    fireEvent.click(within(studio).getByText(/最近從片頭移除/));
     fireEvent.click(within(studio).getByRole("button", { name: "恢復片頭區段" }));
     await waitFor(() => expect(api.restoreIntroSegment).toHaveBeenCalledWith(introOne.id));
     expect(api.analyzeIntro).not.toHaveBeenCalled();
+    // The intro is a page now: Main clips live on 01 and must be untouched by the intro removal.
+    fireEvent.click(screen.getByRole("button", { name: /^01/ }));
+    expect(await screen.findByRole("button", { name: `從正片移除 ${video.fileName}` })).toBeInTheDocument();
   });
 
   it("blocks Main output when exclusions consume every effective frame while keeping the source card", async () => {
@@ -3082,7 +3100,7 @@ describe("App source workflow", () => {
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<App />);
     await chooseMoreItem(/AI 精彩片頭/);
-    const studio = await screen.findByRole("dialog", { name: "AI 精彩片頭建議" });
+    const studio = await screen.findByRole("region", { name: "片頭" });
     fireEvent.click(within(studio).getByRole("checkbox", { name: /看片頭時套用配樂/ }));
     await waitFor(() => expect(api.buildSubtitleIntroPreview).toHaveBeenCalledWith(true));
     expect(await within(studio).findByLabelText("片頭配樂同步 480P 預覽")).toHaveAttribute(
@@ -4047,7 +4065,7 @@ describe("App source workflow", () => {
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<App />);
     await chooseMoreItem(/AI 精彩片頭/);
-    const studio = await screen.findByRole("dialog", { name: "AI 精彩片頭建議" });
+    const studio = await screen.findByRole("region", { name: "片頭" });
     const player = await within(studio).findByLabelText(`片頭素材預覽 ${video.fileName}`);
     expect(player).toHaveAttribute("src", `source-media://asset/${video.id}?key=${video.previewCacheKey}`);
     expect(within(studio).getByRole("radio", { name: "整體循環" })).toBeChecked();
@@ -4092,7 +4110,7 @@ describe("App source workflow", () => {
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<App />);
     await chooseMoreItem(/AI 精彩片頭/);
-    const studio = await screen.findByRole("dialog", { name: "AI 精彩片頭建議" });
+    const studio = await screen.findByRole("region", { name: "片頭" });
     expect(within(studio).getByRole("radio", { name: "整體循環" })).toBeChecked();
     const firstPlayer = await within(studio).findByLabelText(`片頭素材預覽 ${video.fileName}`);
     fireEvent.play(firstPlayer);
@@ -4131,7 +4149,7 @@ describe("App source workflow", () => {
     Object.defineProperty(window, "sourceApp", { configurable: true, value: mockApi(longIntroProject) });
     render(<App />);
     await chooseMoreItem(/AI 精彩片頭/);
-    const studio = await screen.findByRole("dialog", { name: "AI 精彩片頭建議" });
+    const studio = await screen.findByRole("region", { name: "片頭" });
     expect(within(studio).getByRole("alert")).toHaveTextContent("已超過 3 分鐘，仍可繼續使用");
     expect(within(studio).getByRole("button", { name: "輸出片頭預覽" })).toBeEnabled();
     expect(studio.querySelector(".is-duration-warning")).not.toBeNull();
@@ -4157,7 +4175,7 @@ describe("App source workflow", () => {
     Object.defineProperty(window, "sourceApp", { configurable: true, value: mockApi(introProject) });
     render(<App />);
     await chooseMoreItem(/AI 精彩片頭/);
-    const studio = await screen.findByRole("dialog", { name: "AI 精彩片頭建議" });
+    const studio = await screen.findByRole("region", { name: "片頭" });
     expect(within(studio).getByText(/目前為 0:18，超出建議範圍/)).toBeInTheDocument();
     expect(studio.querySelector(".is-over-duration-limit")).not.toBeNull();
     fireEvent.click(within(studio).getByRole("button", { name: "輸出片頭預覽" }));
@@ -4206,7 +4224,7 @@ describe("App source workflow", () => {
     expect(added).toHaveTextContent("片頭目標時間 3:00 都保持不變");
     expect(await screen.findByRole("dialog", { name: "輸出最高 4K 時間段" })).toBeInTheDocument();
     fireEvent.click(within(added).getByRole("button", { name: "前往片頭確認" }));
-    const studio = await screen.findByRole("dialog", { name: "AI 精彩片頭建議" });
+    const studio = await screen.findByRole("region", { name: "片頭" });
     expect(within(studio).getAllByRole("button", { name: /從片頭移除/ })).toHaveLength(2);
   });
 
@@ -4337,7 +4355,7 @@ describe("App source workflow", () => {
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "08 AI 發布素材" }));
-    const dialog = await screen.findByRole("dialog", { name: "AI 發布素材" });
+    const dialog = await screen.findByRole("region", { name: "AI 發布素材" });
     fireEvent.click(within(dialog).getByRole("button", { name: /產生／重跑/ }));
     const result = await within(dialog).findByLabelText("AI 標題與縮圖產生結果");
     expect(result).toHaveTextContent("已產生 3 個標題＋3 張縮圖");

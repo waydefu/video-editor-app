@@ -137,8 +137,8 @@ describe("IntroStudio characterization", () => {
     it("reorders with the move menu and persists the new order", async () => {
       const { api } = setup(makeProject([segment("s1", videoA), segment("s2", videoB)]));
       fireEvent.click(screen.getByRole("button", { name: "片頭第 1 段更多設定" }));
-      expect(screen.getByRole("menuitem", { name: "↑ 往前一個順位" })).toBeDisabled();
-      fireEvent.click(screen.getByRole("menuitem", { name: "↓ 往後一個順位" }));
+      expect(screen.getByRole("menuitem", { name: "往前一個順位" })).toBeDisabled();
+      fireEvent.click(screen.getByRole("menuitem", { name: "往後一個順位" }));
       await waitFor(() => expect(api.setIntroSegments).toHaveBeenCalledTimes(1));
       expect((api.setIntroSegments.mock.calls[0][0] as unknown as IntroSuggestion[]).map((item) => item.id)).toEqual([
         "s2",
@@ -175,7 +175,7 @@ describe("IntroStudio characterization", () => {
       );
       setup(initial, { setIntroSegments });
       fireEvent.click(screen.getByRole("button", { name: "片頭第 1 段更多設定" }));
-      fireEvent.click(screen.getByRole("menuitem", { name: "↓ 往後一個順位" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "往後一個順位" }));
       expect(setIntroSegments).toHaveBeenCalledTimes(1);
       await act(async () => finish({ ...initial, introSegments: [segment("s2", videoB), segment("s1", videoA)] }));
     });
