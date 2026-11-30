@@ -56,7 +56,7 @@ export function ProjectHero({ project, totalBytes, busy, onImport, onCancelImpor
   return (
     <section className="project-hero project-hero--loaded">
       <div className="project-hero-main">
-        <h1>{project.name || "素材專案"}</h1>
+        <h1>素材庫</h1>
         <p className="stats-line">
           <span>{project.sources.length} 個素材</span>
           <span>影片 {videoCount}</span>
@@ -65,11 +65,11 @@ export function ProjectHero({ project, totalBytes, busy, onImport, onCancelImpor
         </p>
       </div>
       <div className="hero-actions">
-        <button className="btn btn--secondary btn--md" type="button" disabled={busy} onClick={() => onImport("FILES")}>
+        <button className="btn btn--secondary btn--sm" type="button" disabled={busy} onClick={() => onImport("FILES")}>
           <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
           選擇多個檔案
         </button>
-        <button className="btn btn--quiet btn--md" type="button" disabled={busy} onClick={() => onImport("FOLDER")}>
+        <button className="btn btn--quiet btn--sm" type="button" disabled={busy} onClick={() => onImport("FOLDER")}>
           <FolderOpen size={16} strokeWidth={1.5} aria-hidden="true" />
           選擇來源資料夾
         </button>

@@ -79,10 +79,9 @@ export function SourcesToolbar({
 
   return (
     <div className="library-toolbar">
-      <h2>素材清單</h2>
       <div className="toolbar-actions">
         <label className="sort-control">
-          <span>排序</span>
+          <span className="sr-only">排序</span>
           <select value={sortMode} onChange={(event) => onSortChange(event.target.value as SortMode)}>
             {Object.entries(SORT_LABELS).map(([value, label]) => (
               <option key={value} value={value}>
@@ -96,19 +95,21 @@ export function SourcesToolbar({
             type="button"
             className={viewMode === "GRID" ? "active" : ""}
             aria-pressed={viewMode === "GRID"}
+            aria-label="網格"
+            title="網格"
             onClick={() => onViewModeChange("GRID")}
           >
             <LayoutGrid {...ICON} />
-            網格
           </button>
           <button
             type="button"
             className={viewMode === "LIST" ? "active" : ""}
             aria-pressed={viewMode === "LIST"}
+            aria-label="清單"
+            title="清單"
             onClick={() => onViewModeChange("LIST")}
           >
             <List {...ICON} />
-            清單
           </button>
         </div>
         <button className="btn btn--secondary btn--md" type="button" disabled={!hasMainClips} onClick={onOpenPlaylist}>

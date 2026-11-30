@@ -1,7 +1,7 @@
+import type { KeyboardEvent } from "react";
 import type { ProjectManifest, SourceAsset, ViewMode } from "../../shared/domain";
 import { AssetCard } from "../components/AssetCard";
 import { NO_CARD_INSERTIONS, type AssetInsertionData } from "./selectors";
-import type { AssetOutputRange } from "./types";
 
 /**
  * Every callback here must stay referentially stable across renders for
@@ -11,22 +11,18 @@ export interface AssetGridProps {
   project: ProjectManifest;
   assets: SourceAsset[];
   viewMode: ViewMode;
+  selectedAssetId?: string;
   externalOpeningId?: string;
   draggingAssetId?: string;
   dragTargetAssetId?: string;
   insertionDataByAsset: Map<string, AssetInsertionData>;
-  outputRangesByAsset: Map<string, AssetOutputRange[]>;
-  gridOutputIncludeIntro: boolean;
-  onOpen: AssetCardHandler<"onOpen">;
+  subtitleCountByAsset: Map<string, number>;
+  onSelect(assetId: string): void;
+  onPlay(assetId: string): void;
   onOpenExternalDirect: AssetCardHandler<"onOpenExternalDirect">;
   onOpenExternalOptions: AssetCardHandler<"onOpenExternalOptions">;
-  onOpenVolume: AssetCardHandler<"onOpenVolume">;
-  onOpenMaterialAnalysis: AssetCardHandler<"onOpenMaterialAnalysis">;
-  onOpenMediaInsertion: AssetCardHandler<"onOpenMediaInsertion">;
   onRemove: AssetCardHandler<"onRemove">;
   onAssetUpdated: AssetCardHandler<"onAssetUpdated">;
-  onProjectUpdated: AssetCardHandler<"onProjectUpdated">;
-  onMove: AssetCardHandler<"onMove">;
   onGridDragStart: AssetCardHandler<"onGridDragStart">;
   onGridDragEnter: AssetCardHandler<"onGridDragEnter">;
   onGridDragEnd: AssetCardHandler<"onGridDragEnd">;
@@ -36,35 +32,76 @@ type AssetCardHandler<K extends keyof import("react").ComponentProps<typeof Asse
   import("react").ComponentProps<typeof AssetCard>[K]
 >;
 
+const ARROW_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"]);
+
+/** Index the arrow key moves to; Up/Down jump one visual row in the grid (columns read from the CSS grid). */
+export function nextSelectionIndex(key: string, current: number, count: number, columns: number): number {
+  const last = count - 1;
+  const step = key === "ArrowUp" || key === "ArrowDown" ? Math.max(1, columns) : 1;
+  switch (key) {
+    case "Home":
+      return 0;
+    case "End":
+      return last;
+    case "ArrowLeft":
+    case "ArrowUp":
+      return Math.max(0, current - step);
+    default:
+      return Math.min(last, current + step);
+  }
+}
+
 export function AssetGrid({
   project,
   assets,
   viewMode,
+  selectedAssetId,
   externalOpeningId,
   draggingAssetId,
   dragTargetAssetId,
   insertionDataByAsset,
-  outputRangesByAsset,
-  gridOutputIncludeIntro,
-  onOpen,
+  subtitleCountByAsset,
+  onSelect,
+  onPlay,
   onOpenExternalDirect,
   onOpenExternalOptions,
-  onOpenVolume,
-  onOpenMaterialAnalysis,
-  onOpenMediaInsertion,
   onRemove,
   onAssetUpdated,
-  onProjectUpdated,
-  onMove,
   onGridDragStart,
   onGridDragEnter,
   onGridDragEnd,
 }: AssetGridProps) {
+  const selectedIndex = assets.findIndex((asset) => asset.id === selectedAssetId);
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const target = event.target as HTMLElement;
+    // React portals (the ⋯ menu) bubble here too; inputs keep their own arrow keys.
+    if (
+      !ARROW_KEYS.has(event.key) ||
+      !event.currentTarget.contains(target) ||
+      target.closest("input, select, textarea")
+    )
+      return;
+    if (target.closest("[role='menu']") || assets.length === 0) return;
+    event.preventDefault();
+    const columns =
+      viewMode === "LIST"
+        ? 1
+        : getComputedStyle(event.currentTarget).gridTemplateColumns.split(" ").filter(Boolean).length || 1;
+    const next = assets[nextSelectionIndex(event.key, Math.max(0, selectedIndex), assets.length, columns)];
+    onSelect(next.id);
+    const card = Array.from(event.currentTarget.querySelectorAll<HTMLElement>("[data-asset-id]")).find(
+      (element) => element.dataset.assetId === next.id,
+    );
+    card?.focus();
+    card?.scrollIntoView?.({ block: "nearest" });
+  };
+
   return (
     <>
       {viewMode === "GRID" && assets.length > 1 && (
         <p className="grid-reorder-help">
-          長按卡片或縮圖後拖曳，即時調整前後順序；放開後自動保存。也可使用卡片下方的上移／下移。
+          拖曳卡片左上角的把手即可調整串連順序，放開後自動儲存；也可在右側片段設定使用上移／下移。
         </p>
       )}
 
@@ -77,7 +114,12 @@ export function AssetGrid({
           </div>
         )
       ) : (
-        <div className={`asset-collection ${viewMode === "LIST" ? "list-view" : "grid-view"}`}>
+        <div
+          className={`asset-collection ${viewMode === "LIST" ? "list-view" : "grid-view"}`}
+          role="group"
+          aria-label="素材清單"
+          onKeyDown={handleKeyDown}
+        >
           {assets.map((asset, index) => (
             <AssetCard
               key={asset.id}
@@ -86,33 +128,22 @@ export function AssetGrid({
               previousFileName={assets[index - 1]?.fileName}
               nextFileName={assets[index + 1]?.fileName}
               viewMode={viewMode}
-              onOpen={onOpen}
+              selected={asset.id === selectedAssetId}
+              tabbable={selectedIndex < 0 ? index === 0 : index === selectedIndex}
+              insertionCount={(insertionDataByAsset.get(asset.id)?.insertions ?? NO_CARD_INSERTIONS).length}
+              subtitleCount={subtitleCountByAsset.get(asset.id) ?? 0}
+              onSelect={onSelect}
+              onPlay={onPlay}
               onOpenExternalDirect={onOpenExternalDirect}
               onOpenExternalOptions={onOpenExternalOptions}
               externalOpening={externalOpeningId === asset.id}
-              onOpenVolume={onOpenVolume}
-              onOpenMaterialAnalysis={onOpenMaterialAnalysis}
-              onOpenMediaInsertion={onOpenMediaInsertion}
-              mediaInsertions={insertionDataByAsset.get(asset.id)?.insertions ?? NO_CARD_INSERTIONS}
-              availableMediaCount={Math.max(0, project.timelineOrder.length + project.pendingAssetIds.length - 1)}
-              insertionOccurrenceCount={insertionDataByAsset.get(asset.id)?.occurrences ?? 0}
               onRemove={onRemove}
               onAssetUpdated={onAssetUpdated}
-              onProjectUpdated={onProjectUpdated}
-              canMoveUp={index > 0}
-              canMoveDown={index < assets.length - 1}
-              onMove={onMove}
               dragging={draggingAssetId === asset.id}
               dragTarget={Boolean(draggingAssetId && dragTargetAssetId === asset.id && draggingAssetId !== asset.id)}
               onGridDragStart={onGridDragStart}
               onGridDragEnter={onGridDragEnter}
               onGridDragEnd={onGridDragEnd}
-              outputRanges={outputRangesByAsset.get(asset.id)}
-              outputRangeScopeLabel={
-                gridOutputIncludeIntro
-                  ? "串聯成品時間（含片頭＋即將開始提示頁，依目前轉出預設估算）"
-                  : "串聯成品時間（正片內相對時間，不含片頭＋提示頁）"
-              }
             />
           ))}
         </div>

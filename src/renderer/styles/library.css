@@ -208,7 +208,6 @@
 .inline-expand-button,
 .remove-button,
 .external-open-button,
-.card-tool-row button,
 .precision-transport button,
 .exclusion-heading > button,
 .exclusion-row button,
@@ -248,7 +247,6 @@
   font-weight: 600;
   line-height: 1.2;
 }
-.card-tool-row .card-icon-button,
 .image-duration-row .card-icon-button {
   width: var(--btn-h-sm);
   min-width: var(--btn-h-sm);
