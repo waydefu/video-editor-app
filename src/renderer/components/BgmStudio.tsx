@@ -130,32 +130,6 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated }: Pro
       setBusy(false);
     }
   };
-  const save = async (track: BgmTrack) => {
-    setBusy(true);
-    setError(undefined);
-    try {
-      onProjectUpdated(await window.sourceApp.updateBgmTrack(track));
-      clearTrackDraft(track.id);
-      setNotice(`已保存 ${track.fileName} 的混音設定。`);
-    } catch (reason) {
-      report(reason);
-    } finally {
-      setBusy(false);
-    }
-  };
-  const saveSourceVolume = async () => {
-    setBusy(true);
-    setError(undefined);
-    try {
-      onProjectUpdated(await window.sourceApp.setSourceAudioVolume(sourceVolume));
-      setSourceVolumeDraft(undefined);
-      setNotice(`素材原音預設已設為 ${sourceVolume}%。`);
-    } catch (reason) {
-      report(reason);
-    } finally {
-      setBusy(false);
-    }
-  };
   const sequence = async () => {
     setBusy(true);
     setError(undefined);
@@ -351,9 +325,6 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated }: Pro
             />
             <span>%</span>
           </label>
-          <button className="btn btn--secondary btn--md" disabled={busy} onClick={() => void saveSourceVolume()}>
-            保存原音
-          </button>
         </div>
         <p>
           新專案素材原音預設 100%、新配樂預設 35%；兩者可在 0–300% 調整。舊專案有效的 80% 等設定會保留。混合後仍套用
@@ -667,13 +638,6 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated }: Pro
                     />
                     <span>%</span>
                   </label>
-                  <button
-                    className="btn btn--secondary btn--md save-track-button"
-                    disabled={busy}
-                    onClick={() => void save(track)}
-                  >
-                    保存此曲
-                  </button>
                 </div>
               )}
             </article>
