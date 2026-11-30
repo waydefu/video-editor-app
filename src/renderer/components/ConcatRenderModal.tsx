@@ -69,130 +69,45 @@ interface ConcatRenderModalProps {
   onClose: () => void;
 }
 
-const TRANSITIONS: TransitionDurationSec[] = [0.3, 0.5, 0.7];
-const GIB = 1024 ** 3;
-
-function defaultTempReserveBytes(location: Pick<RenderTempLocationConfig, "path">): number {
-  return location.path.toUpperCase().startsWith("C:") ? 2 * GIB : GIB;
-}
-
-type RenderTempApi = typeof window.sourceApp & {
-  listRenderTempLocations(): Promise<RenderTempLocationStatus[]>;
-  chooseRenderTempLocation(): Promise<{
-    path: string;
-    volume: string;
-    freeBytes: number;
-    capacityBytes: number;
-  } | null>;
-  setRenderTempLocations(locations: RenderTempLocationConfig[]): Promise<RenderTempLocationConfig[]>;
-};
-
-type V083StorageApi = typeof window.sourceApp & {
-  analyzeConcatRenderStorage?(checkpointId: string): Promise<ResumeStorageAnalysis>;
-  executeConcatRenderStoragePlan?(request: {
-    checkpointId: string;
-    planId: string;
-    artifactIds: string[];
-  }): Promise<ResumeStorageExecutionResult>;
-  scanAndRemapConcatRenderArtifacts?(
-    checkpointId: string,
-  ): Promise<import("../../shared/domain").ResumeArtifactRecoveryResult>;
-  analyzeTemporaryArtifacts?(): Promise<TemporaryArtifactInventory>;
-  executeTemporaryArtifactActions?(request: {
-    inventoryCapturedAt: string;
-    artifactIds: string[];
-    action: "DELETE" | "MOVE";
-    destinationRoot?: string;
-  }): Promise<TemporaryArtifactActionResult>;
-  revealRegisteredRenderTempPath?(targetPath: string): Promise<void>;
-};
-
-function largestDiskContributors(breakdown: RenderDiskEstimateBreakdown): Array<{ label: string; bytes: number }> {
-  return [
-    { label: "Final-ready 中繼片段", bytes: breakdown.remainingIntermediatePeakBytes },
-    { label: "平行工作 partial", bytes: breakdown.concurrentPartialPeakBytes },
-    { label: "畫面／Base Audio Master", bytes: breakdown.reusableBaseMasterBytes ?? 0 },
-    { label: "最終成品", bytes: breakdown.estimatedFinalOutputBytes },
-    { label: "音訊 TEMP", bytes: breakdown.audioTemporaryBytes },
-    { label: "Mux 暫存與容器開銷", bytes: breakdown.muxOverheadBytes },
-  ]
-    .filter((item) => item.bytes > 0)
-    .sort((left, right) => right.bytes - left.bytes)
-    .slice(0, 3);
-}
-
-function combinedTempCapacity(statuses: readonly RenderTempLocationStatus[]): number {
-  const byVolume = new Map<string, number>();
-  for (const item of statuses) {
-    if (!item.available) continue;
-    byVolume.set(item.volume, Math.max(byVolume.get(item.volume) ?? 0, item.schedulableBytes));
-  }
-  return [...byVolume.values()].reduce((sum, bytes) => sum + bytes, 0);
-}
-const RESOLUTIONS: Array<{
-  value: PreviewResolution;
-  label: string;
-  detail: string;
-}> = [
-  { value: "360P", label: "360p", detail: "640 × 360 · 較快、檔案較小" },
-  { value: "480P", label: "480p", detail: "854 × 480 · 畫面較清楚" },
-  { value: "720P", label: "720p", detail: "1280 × 720 · HD 預覽" },
-  { value: "1080P", label: "1080p", detail: "1920 × 1080 · 建議預設" },
-  { value: "1440P", label: "1440p（2K）", detail: "2560 × 1440 · 細節較高" },
-  { value: "4K", label: "4K", detail: "3840 × 2160 · 最慢、檔案最大" },
-];
-const RESOLUTION_LABELS = Object.fromEntries(
-  RESOLUTIONS.map(({ value }) => {
-    const dimensions = outputDimensions(value);
-    return [value, `${dimensions.width} × ${dimensions.height}`];
-  }),
-) as Record<PreviewResolution, string>;
-const SUBTITLE_LANGUAGES: Array<{
-  value: SubtitleRenderLanguage;
-  label: string;
-}> = [
-  { value: "zh-TW", label: "繁體中文（原文）" },
-  { value: "en", label: "English" },
-  { value: "zh-CN", label: "简体中文" },
-  { value: "ja", label: "日本語" },
-  { value: "ko", label: "한국어" },
-];
-const SUBTITLE_POSITIONS: Array<{
-  value: SubtitleRenderPosition;
-  label: string;
-}> = [
-  { value: "TOP", label: "上方" },
-  { value: "MIDDLE", label: "中央" },
-  { value: "BOTTOM", label: "下方" },
-];
-const DEFAULT_SUBTITLE_STYLE_PROFILE = {
-  verticalPositionPercent: 82,
-  fontSizePx: 28,
-  textColor: "#FFFFFF",
-  shadowEnabled: true,
-  outlineWidthPx: 2,
-} as const;
-
-function suggestedFileName(purpose: PreviewRenderPurpose): string {
-  const now = new Date();
-  const stamp = [
-    now.getFullYear(),
-    String(now.getMonth() + 1).padStart(2, "0"),
-    String(now.getDate()).padStart(2, "0"),
-    "_",
-    String(now.getHours()).padStart(2, "0"),
-    String(now.getMinutes()).padStart(2, "0"),
-  ].join("");
-  return `SceneryWalker_${purpose === "INTRO" ? "intro" : purpose === "CLIP" ? "4K_clip" : "preview"}_${stamp}.mp4`;
-}
-
-function progressLabel(progress?: ConcatRenderProgress): string {
-  if (!progress || progress.phase === "PREPARING") return "正在檢查來源與媒體資訊…";
-  if (progress.phase === "TRANSLATING_SUBTITLES") return "正在翻譯並排版已確認字幕…";
-  if (progress.phase === "WAITING_FOR_MEMORY") return "可用記憶體偏低，暫停送入下一個片段…";
-  if (progress.phase === "FINALIZING") return "正在驗證並完成 MP4…";
-  return "正在編碼串連預覽…";
-}
+import {
+  GIB,
+  RESOLUTIONS,
+  RESOLUTION_LABELS,
+  SUBTITLE_LANGUAGES,
+  SUBTITLE_POSITIONS,
+  TRANSITIONS,
+  DEFAULT_SUBTITLE_STYLE_PROFILE,
+} from "./concat-render/constants";
+import type { RenderTempApi, V083StorageApi } from "./concat-render/api-types";
+import {
+  combinedTempCapacity,
+  compatibilityStatusLabel,
+  defaultTempReserveBytes,
+  largestDiskContributors,
+  progressLabel,
+  suggestedFileName,
+} from "./concat-render/render-format";
+import {
+  buildEstimateRequest,
+  buildRenderItems,
+  estimateItemsDurationMs,
+  estimateTotalDurationMs,
+  errorMessage,
+  remoteModeWarnings,
+  remoteWarningPrompt,
+  renderFailureMessage,
+  resourceProfileFor,
+  resourceWarningPrompt,
+  selectedModeEstimate,
+  toClipSelections,
+} from "./concat-render/render-plan";
+import {
+  isRegisteredTempPath as isRegisteredTempPathIn,
+  projectedFreeAfter as projectedFreeAfterIn,
+  selectWizardMoves,
+  summarizePreflightTemps,
+  totalMoveBytes,
+} from "./concat-render/storage-derivations";
 
 export function ConcatRenderModal({
   project,
@@ -273,7 +188,7 @@ export function ConcatRenderModal({
   const isClip = purpose === "CLIP";
   const isMain = purpose === "CONCAT";
   const isYoutubeEligible = isMain || isIntro;
-  const resourceProfile = lowMemorySegmented ? "LOW_DISK" : highSpeedMode ? "HIGH_SPEED" : "BALANCED";
+  const resourceProfile = resourceProfileFor(lowMemorySegmented, highSpeedMode);
   const purposeTitle = isIntro ? "產出 Intro 預覽" : isClip ? "輸出最高 4K 時間段" : "產出串連預覽";
   const historyTitle = isIntro ? "曾經輸出的片頭預覽" : isClip ? "曾經輸出的 4K 時間段" : "曾經輸出的正片預覽";
   const [prependIntro, setPrependIntro] = useState(() => isMain && Boolean(introClips?.length));
@@ -322,39 +237,7 @@ export function ConcatRenderModal({
     [introClips, introSegmentMaxDurationMs],
   );
   const renderItems = useMemo(
-    () =>
-      isIntro
-        ? effectiveIntroClips.map((clip) => ({
-            key: clip.id,
-            assetId: clip.assetId,
-            fileName: clip.fileName,
-            inMs: clip.inMs,
-            outMs: clip.outMs,
-            mediaInsertionId: undefined as string | undefined,
-            section: "INTRO" as const,
-          }))
-        : [
-            ...(isMain && prependIntro
-              ? effectiveIntroClips.map((clip) => ({
-                  key: `intro:${clip.id}`,
-                  assetId: clip.assetId,
-                  fileName: clip.fileName,
-                  inMs: clip.inMs,
-                  outMs: clip.outMs,
-                  mediaInsertionId: undefined as string | undefined,
-                  section: "INTRO" as const,
-                }))
-              : []),
-            ...(mainClips ?? []).map((clip, index) => ({
-              key: `${clip.assetId}:${clip.inMs}:${clip.outMs}:${clip.mediaInsertionId ?? "main"}:${index}`,
-              assetId: clip.assetId,
-              fileName: assets.find((asset) => asset.id === clip.assetId)?.fileName ?? clip.assetId,
-              inMs: clip.inMs,
-              outMs: clip.outMs,
-              mediaInsertionId: clip.mediaInsertionId,
-              section: "MAIN" as const,
-            })),
-          ],
+    () => buildRenderItems({ assets, effectiveIntroClips, isIntro, isMain, mainClips, prependIntro }),
     [assets, effectiveIntroClips, isIntro, isMain, mainClips, prependIntro],
   );
   const insertionAudioPlan = useMemo(
@@ -680,27 +563,23 @@ export function ConcatRenderModal({
     return () => window.clearTimeout(timer);
   }, [autoUploadStatus, uploadCountdownSeconds, youtubeFullAutoUploadEnabled, youtubeHandoffMode]);
 
-  const estimatedDurationMs = useMemo(() => {
-    if (renderItems.some((item) => item.outMs <= item.inMs)) return undefined;
-    return Math.max(
-      0,
-      renderItems.reduce((sum, item) => sum + item.outMs - item.inMs, 0) -
-        transitionSeconds * 1000 * Math.max(0, renderItems.length - 1),
-    );
-  }, [renderItems, transitionSeconds]);
+  const estimatedDurationMs = useMemo(
+    () => estimateItemsDurationMs(renderItems, transitionSeconds),
+    [renderItems, transitionSeconds],
+  );
 
   const totalEstimatedDurationMs = useMemo(
     () =>
-      estimatedDurationMs === undefined
-        ? undefined
-        : Math.max(
-            0,
-            estimatedDurationMs +
-              (isMain && prependIntro
-                ? mainStartCard.durationSeconds * 1000 +
-                  (mainStartCard.transitionStyle === "HARD_CUT" ? transitionSeconds * 1000 : -transitionSeconds * 1000)
-                : 0),
-          ),
+      estimateTotalDurationMs({
+        itemsDurationMs: estimatedDurationMs,
+        isMain,
+        prependIntro,
+        mainStartCard: {
+          durationSeconds: mainStartCard.durationSeconds,
+          transitionStyle: mainStartCard.transitionStyle,
+        },
+        transitionSeconds,
+      }),
     [
       estimatedDurationMs,
       isMain,
@@ -721,27 +600,24 @@ export function ConcatRenderModal({
     let active = true;
     setEstimateBusy(true);
     void window.sourceApp
-      .estimateConcatRender({
-        outputToken: output.token,
-        expectedDurationMs: totalEstimatedDurationMs,
-        resolution,
-        videoCodec,
-        lowMemorySegmented,
-        highSpeedMode,
-        resourceProfile,
-        maximumRenderRamGiB,
-        maximumRenderTempGiB,
-        ...(tempLocations.length ? { tempLocations, tempLocationSelection } : {}),
-        orderedAssetIds: renderItems.map((item) => item.assetId),
-        clipSelections: renderItems.map((item) => ({
-          assetId: item.assetId,
-          inMs: item.inMs,
-          outMs: item.outMs,
-          ...(item.mediaInsertionId ? { mediaInsertionId: item.mediaInsertionId } : {}),
-        })),
-        transitionSeconds,
-        generatedInputCount: isMain && prependIntro ? 1 : 0,
-      })
+      .estimateConcatRender(
+        buildEstimateRequest({
+          outputToken: output.token,
+          expectedDurationMs: totalEstimatedDurationMs,
+          resolution,
+          videoCodec,
+          lowMemorySegmented,
+          highSpeedMode,
+          resourceProfile,
+          maximumRenderRamGiB,
+          maximumRenderTempGiB,
+          tempLocations,
+          tempLocationSelection,
+          renderItems,
+          transitionSeconds,
+          generatesStartCard: isMain && prependIntro,
+        }),
+      )
       .then((estimate) => {
         if (active) {
           setRenderEstimate(estimate);
@@ -893,12 +769,7 @@ export function ConcatRenderModal({
   const currentRenderRequest = (resourceWarningAcknowledged = false): ConcatRenderRequest => ({
     outputToken: output?.token ?? "",
     orderedAssetIds: renderItems.map((item) => item.assetId),
-    clipSelections: renderItems.map((item) => ({
-      assetId: item.assetId,
-      inMs: item.inMs,
-      outMs: item.outMs,
-      ...(item.mediaInsertionId ? { mediaInsertionId: item.mediaInsertionId } : {}),
-    })),
+    clipSelections: toClipSelections(renderItems),
     transitionSeconds,
     resolution,
     videoCodec,
@@ -932,24 +803,8 @@ export function ConcatRenderModal({
       setShowMainStartCard(true);
       return;
     }
-    const warnings =
-      resourceProfile === "LOW_DISK"
-        ? renderEstimate?.modeEstimates.lowDisk?.warnings
-        : resourceProfile === "HIGH_SPEED"
-          ? renderEstimate?.modeEstimates.highSpeed?.warnings
-          : renderEstimate?.modeEstimates.balanced?.warnings;
-    if (
-      warnings?.length &&
-      !window.confirm(
-        [
-          "遠端開始仍會執行最新系統預檢。當前有以下提醒：",
-          ...warnings.map((item) => `• ${item}`),
-          "",
-          "仍要準備給 iPhone 啟動嗎？",
-        ].join("\n"),
-      )
-    )
-      return;
+    const warnings = remoteModeWarnings(renderEstimate, resourceProfile);
+    if (warnings?.length && !window.confirm(remoteWarningPrompt(warnings))) return;
     try {
       const prepared = await window.sourceApp.prepareRemoteRender(currentRenderRequest(true));
       setRemotePreparedAt(prepared.preparedAt);
@@ -988,49 +843,33 @@ export function ConcatRenderModal({
     let resourceWarningAcknowledged = false;
     if (window.sourceApp.estimateConcatRender && totalEstimatedDurationMs !== undefined) {
       try {
-        const latestEstimate = await window.sourceApp.estimateConcatRender({
-          outputToken: output.token,
-          expectedDurationMs: totalEstimatedDurationMs,
-          resolution,
-          videoCodec,
-          lowMemorySegmented,
-          highSpeedMode,
-          resourceProfile,
-          maximumRenderRamGiB,
-          maximumRenderTempGiB,
-          ...(tempLocations.length ? { tempLocations, tempLocationSelection } : {}),
-          orderedAssetIds: renderItems.map((item) => item.assetId),
-          clipSelections: renderItems.map((item) => ({
-            assetId: item.assetId,
-            inMs: item.inMs,
-            outMs: item.outMs,
-            ...(item.mediaInsertionId ? { mediaInsertionId: item.mediaInsertionId } : {}),
-          })),
-          transitionSeconds,
-          generatedInputCount: isMain && prependIntro ? 1 : 0,
-        });
+        const latestEstimate = await window.sourceApp.estimateConcatRender(
+          buildEstimateRequest({
+            outputToken: output.token,
+            expectedDurationMs: totalEstimatedDurationMs,
+            resolution,
+            videoCodec,
+            lowMemorySegmented,
+            highSpeedMode,
+            resourceProfile,
+            maximumRenderRamGiB,
+            maximumRenderTempGiB,
+            tempLocations,
+            tempLocationSelection,
+            renderItems,
+            transitionSeconds,
+            generatesStartCard: isMain && prependIntro,
+          }),
+        );
         setRenderEstimate(latestEstimate);
         setEstimateError(latestEstimate.canRender ? undefined : latestEstimate.warning);
         if (!latestEstimate.canRender) {
           setError(latestEstimate.warning ?? "磁碟空間不足，本次不會開始轉檔。");
           return;
         }
-        const selectedMode =
-          resourceProfile === "LOW_DISK"
-            ? (latestEstimate.modeEstimates.lowDisk ?? latestEstimate.modeEstimates.lowMemory)
-            : resourceProfile === "HIGH_SPEED"
-              ? (latestEstimate.modeEstimates.highSpeed ?? latestEstimate.modeEstimates.normal)
-              : (latestEstimate.modeEstimates.balanced ?? latestEstimate.modeEstimates.normal);
+        const selectedMode = selectedModeEstimate(latestEstimate, resourceProfile);
         if (selectedMode.warnings.length) {
-          resourceWarningAcknowledged = window.confirm(
-            [
-              "目前系統資源有以下提醒：",
-              "",
-              ...selectedMode.warnings.map((warning) => `• ${warning}`),
-              "",
-              "按『確定』仍繼續；按『取消』先返回並關閉其他大型程式。",
-            ].join("\n"),
-          );
+          resourceWarningAcknowledged = window.confirm(resourceWarningPrompt(selectedMode.warnings));
           if (!resourceWarningAcknowledged) return;
         }
       } catch (reason) {
@@ -1071,10 +910,10 @@ export function ConcatRenderModal({
         expectedDurationMs: completed.expectedDurationMs,
       }));
     } catch (reason) {
-      const message = reason instanceof Error ? reason.message : String(reason);
+      const failure = renderFailureMessage(reason);
       if (!mountedRef.current) return;
-      setError(message.includes("取消") ? "已取消產出；未留下不完整的輸出檔。" : message);
-      if (!message.includes("取消") && window.sourceApp.getConcatRenderResumeOffer) {
+      setError(failure.message);
+      if (!failure.cancelled && window.sourceApp.getConcatRenderResumeOffer) {
         try {
           setResumeOffer(await window.sourceApp.getConcatRenderResumeOffer());
         } catch {
@@ -1310,21 +1149,6 @@ export function ConcatRenderModal({
     }
   };
 
-  const compatibilityStatusLabel = (domain: ResumeCompatibilityReport["video"], name: string) => {
-    const changed = domain.status === "CHANGED" || (domain.status === "IGNORED" && domain.oldValue !== domain.newValue);
-    const value =
-      domain.status === "SAME"
-        ? "相同"
-        : domain.status === "UNKNOWN"
-          ? "待確認"
-          : domain.renderAffecting
-            ? "已變更"
-            : changed
-              ? "已變更，不影響轉檔"
-              : "不影響轉檔";
-    return `${name}：${value}`;
-  };
-
   const remapMissingResumeSegments = async () => {
     if (!resumeOffer || !window.sourceApp.remapConcatRenderResume) return;
     const fromRoot = remapFromRoot || resumeOffer.missingTempRoots?.[0];
@@ -1421,31 +1245,16 @@ export function ConcatRenderModal({
     }
   };
 
-  const storageWizardMoves =
-    resumeStorageAnalysis?.plan.moveItems.filter((item) => storageWizardArtifactIds.includes(item.artifactId)) ?? [];
-  const storageWizardTotalBytes = storageWizardMoves.reduce((sum, item) => sum + item.sizeBytes, 0);
+  const storageWizardMoves = selectWizardMoves(resumeStorageAnalysis, storageWizardArtifactIds);
+  const storageWizardTotalBytes = totalMoveBytes(storageWizardMoves);
   const storageWizardPrimary = resumeStorageAnalysis?.volumes.find((volume) => volume.role === "PRIMARY");
   const storageWizardFallback = resumeStorageAnalysis?.volumes.find((volume) => volume.role === "FALLBACK");
   const clipboardWriteAvailable =
     typeof (navigator as unknown as { clipboard?: { writeText?: unknown } }).clipboard?.writeText === "function";
-  const projectedFreeAfter = (locationId: string) => {
-    const location = resumeStorageAnalysis?.volumes.find((volume) => volume.locationId === locationId);
-    if (!location) return undefined;
-    const movedOut = storageWizardMoves
-      .filter((item) => item.sourceLocationId === locationId)
-      .reduce((sum, item) => sum + item.sizeBytes, 0);
-    const movedIn = storageWizardMoves
-      .filter((item) => item.destinationLocationId === locationId)
-      .reduce((sum, item) => sum + item.sizeBytes, 0);
-    return location.freeBytes + movedOut - movedIn;
-  };
-  const isRegisteredTempPath = (targetPath: string) => {
-    const normalized = targetPath.replaceAll("\\", "/").toLocaleLowerCase();
-    return [...tempLocations, ...tempLocationStatuses].some((location) => {
-      const root = location.path.replaceAll("\\", "/").replace(/\/$/, "").toLocaleLowerCase();
-      return normalized === root || normalized.startsWith(`${root}/`);
-    });
-  };
+  const projectedFreeAfter = (locationId: string) =>
+    projectedFreeAfterIn(resumeStorageAnalysis, storageWizardMoves, locationId);
+  const isRegisteredTempPath = (targetPath: string) =>
+    isRegisteredTempPathIn(targetPath, [...tempLocations, ...tempLocationStatuses]);
   const copyStoragePath = async (targetPath: string) => {
     try {
       await navigator.clipboard.writeText(targetPath);
@@ -1515,16 +1324,8 @@ export function ConcatRenderModal({
     if (await chooseRecoveryDestination()) await scanManualMoveAndContinue(false);
   };
 
-  const preflightTemps = renderEstimate?.tempLocationStatuses ?? tempLocationStatuses;
-  const preflightPrimary = preflightTemps.find((item) => item.role === "PRIMARY");
-  const preflightFallback = preflightTemps.find(
-    (item) => item.role === "FALLBACK" && item.volume !== preflightPrimary?.volume,
-  );
-  const roughPrimaryTempBytes = Math.min(
-    renderEstimate?.estimatedTemporaryBytes ?? 0,
-    preflightPrimary?.schedulableBytes ?? 0,
-  );
-  const roughFallbackTempBytes = Math.max(0, (renderEstimate?.estimatedTemporaryBytes ?? 0) - roughPrimaryTempBytes);
+  const { preflightTemps, preflightPrimary, preflightFallback, roughPrimaryTempBytes, roughFallbackTempBytes } =
+    summarizePreflightTemps(renderEstimate, tempLocationStatuses);
 
   return (
     <div className="modal-backdrop" role="presentation">
