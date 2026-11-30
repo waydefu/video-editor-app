@@ -1,14 +1,57 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { BrowserUploadPlatform, PreviewOutputRecord } from "../../shared/domain";
 import { formatBytes, formatDate, formatDuration } from "../format";
 import { YoutubeUploadModal } from "./YoutubeUploadModal";
 import { OutputRecordActions, useOutputLibrary } from "./OutputLibrary";
 import { SafeDefaultButton } from "./SafeDefaultButton";
 import { userErrorMessage } from "../user-error";
+import {
+  IconCircleAlert,
+  IconCircleCheck,
+  IconClapperboard,
+  IconFilm,
+  IconPlus,
+  IconRefresh,
+  IconTrash,
+  IconWarning,
+} from "../ui/icons";
+import { WorkspacePage } from "../workspace/WorkspacePage";
+import { YoutubeSettingsModal } from "./YoutubeSettingsModal";
 
 interface Props {
-  onClose(): void;
-  onOpenYoutubeSettings(): void;
+  /** Defaults to opening the platform settings as a dialog over this page. */
+  onOpenYoutubeSettings?(): void;
+}
+
+type OutputFilter = "ALL" | "MAIN" | "INTRO" | "SHORTS";
+const FILTERS: { id: OutputFilter; label: string }[] = [
+  { id: "ALL", label: "全部" },
+  { id: "MAIN", label: "正片" },
+  { id: "INTRO", label: "片頭" },
+  { id: "SHORTS", label: "Shorts" },
+];
+const matchesFilter = (output: PreviewOutputRecord, filter: OutputFilter) =>
+  filter === "ALL" ||
+  (filter === "INTRO"
+    ? output.purpose === "INTRO"
+    : filter === "SHORTS"
+      ? output.purpose === "SHORTS"
+      : output.purpose !== "INTRO" && output.purpose !== "SHORTS");
+
+/** Neutral stand-in until outputs carry thumbnails: type icon on the surface colour, Shorts drawn portrait. */
+function OutputThumb({ output, large = false }: { output: PreviewOutputRecord; large?: boolean }) {
+  const portrait = output.purpose === "SHORTS" || output.aspectRatio === "PORTRAIT_9_16";
+  const Icon = output.purpose === "INTRO" ? IconClapperboard : IconFilm;
+  return (
+    <div className={`output-thumb${large ? " is-large" : ""}${output.exists ? "" : " is-offline"}`}>
+      <span className={`output-thumb__frame${portrait ? " is-portrait" : ""}`}>
+        <Icon size={large ? 28 : 24} />
+      </span>
+      {output.durationMs !== undefined && (
+        <span className="output-thumb__duration">{formatDuration(output.durationMs)}</span>
+      )}
+    </div>
+  );
 }
 
 function identityLabel(output: PreviewOutputRecord): { text: string; tone: "ready" | "offline" } | undefined {
@@ -27,7 +70,7 @@ function purposeLabel(output: PreviewOutputRecord): string {
   return "手動加入的既有 MP4";
 }
 
-export function OutputHistoryModal({ onClose, onOpenYoutubeSettings }: Props) {
+export function OutputHistoryModal({ onOpenYoutubeSettings }: Props) {
   const { outputs, loading, error, refresh, setOutputs, setError } = useOutputLibrary();
   const [busyId, setBusyId] = useState<string>();
   const [confirmRemoveId, setConfirmRemoveId] = useState<string>();
@@ -35,6 +78,15 @@ export function OutputHistoryModal({ onClose, onOpenYoutubeSettings }: Props) {
   const [youtubeOutput, setYoutubeOutput] = useState<PreviewOutputRecord>();
   const [notice, setNotice] = useState<string>();
   const [importing, setImporting] = useState(false);
+  const [filter, setFilter] = useState<OutputFilter>("ALL");
+  const [selectedId, setSelectedId] = useState<string>();
+  const [showSettings, setShowSettings] = useState(false);
+  const visible = outputs.filter((item) => matchesFilter(item, filter));
+  const selected = visible.find((item) => item.jobId === selectedId) ?? visible[0];
+  useEffect(() => {
+    setConfirmIdentityId(undefined);
+    setConfirmRemoveId(undefined);
+  }, [selected?.jobId]);
   const addExisting = async () => {
     setImporting(true);
     setError(undefined);
@@ -114,211 +166,264 @@ export function OutputHistoryModal({ onClose, onOpenYoutubeSettings }: Props) {
     }
   };
 
-  return (
-    <div className="modal-backdrop output-history-backdrop" role="presentation">
-      <section className="output-history-modal" role="dialog" aria-modal="true" aria-label="預覽成品紀錄">
-        <header className="modal-header">
-          <div>
-            <span className="eyebrow">預覽輸出庫</span>
-            <h2>以前轉出的預覽檔案</h2>
-            <p>自動保存 App 輸出的正片、片頭與取消後有效短片；重新開啟 App 後仍可播放、找出或上傳。</p>
+  const identity = selected ? identityLabel(selected) : undefined;
+  const canPublish = selected ? selected.purpose !== "INTRO" && selected.purpose !== "CLIP" : false;
+  // Upload buttons only appear for fully verified files; the main process enforces the same rule.
+  const uploadReady = selected?.identityState === "VERIFIED";
+  const needsConfirm = (item: PreviewOutputRecord) =>
+    item.identityState === "UNVERIFIED" || item.identityState === "CHANGED";
+
+  const panel = selected && (
+    <>
+      <OutputThumb output={selected} large />
+      <div className="output-detail__name">
+        <strong title={selected.fileName}>{selected.fileName}</strong>
+        <div className="output-chips">
+          <span className="output-chip">{purposeLabel(selected)}</span>
+          <span className={`output-chip ${selected.exists ? "is-ok" : "is-bad"}`}>
+            {selected.exists ? "檔案可用" : "找不到檔案"}
+          </span>
+        </div>
+      </div>
+      {identity && (
+        <p className={`output-identity ${identity.tone === "ready" ? "is-ok" : "is-warn"}`}>{identity.text}</p>
+      )}
+      {selected.identityState === "CHANGED" && (
+        <p className="ws-note">
+          此檔案的大小、修改時間或內容與登錄時不同，可能已被替換；紀錄中的專案與時長不再代表此檔。已停用上傳與投稿。若確認目前這個檔案就是此成品，請按「確認此檔案」。
+        </p>
+      )}
+      {selected.identityState === "UNVERIFIED" && (
+        <p className="ws-note">
+          此紀錄由舊版 App
+          建立，尚未核對檔案身分。可播放與找出檔案，但已停用上傳與投稿；按「確認此檔案」即可核對並保留原有紀錄資料。
+        </p>
+      )}
+      {needsConfirm(selected) &&
+        selected.exists &&
+        (confirmIdentityId === selected.jobId ? (
+          <div className="history-remove-confirm" role="alert">
+            <span>
+              {selected.identityState === "CHANGED"
+                ? "確認後，代表你接受目前這個檔案就是此筆成品；專案、片長等原紀錄欄位會保留，並允許上傳。"
+                : "確認後，代表你核對過目前這個檔案就是此筆成品；原紀錄欄位會保留，並允許上傳。"}
+            </span>
+            <SafeDefaultButton
+              className="btn btn--secondary btn--md"
+              type="button"
+              onClick={() => setConfirmIdentityId(undefined)}
+            >
+              取消
+            </SafeDefaultButton>
+            <button
+              className="btn btn--primary btn--md"
+              type="button"
+              disabled={busyId === selected.jobId}
+              onClick={() => void confirmIdentity(selected.jobId)}
+            >
+              確認此檔案
+            </button>
           </div>
-          <button className="icon-button" type="button" onClick={onClose} aria-label="關閉">
-            ×
-          </button>
-        </header>
-        <div className="output-history-toolbar">
+        ) : (
           <button
-            className="secondary-button"
+            className="btn btn--secondary btn--md"
+            type="button"
+            disabled={busyId !== undefined}
+            onClick={() => setConfirmIdentityId(selected.jobId)}
+          >
+            確認此檔案
+          </button>
+        ))}
+      <h2 className="output-detail__heading">詳細資料</h2>
+      <dl className="output-detail__facts">
+        <dt>建立時間</dt>
+        <dd>{formatDate(selected.createdAt)}</dd>
+        <dt>片長</dt>
+        <dd>{formatDuration(selected.durationMs)}</dd>
+        <dt>解析度</dt>
+        <dd>{selected.resolution ?? "原檔規格"}</dd>
+        <dt>大小</dt>
+        <dd>{formatBytes(selected.sizeBytes)}</dd>
+        <dt>來源</dt>
+        <dd>
+          {selected.origin === "APP_RENDERED" ? "本 App 輸出" : "使用者手動加入"}
+          {selected.cancelled ? " · 取消後有效短片" : ""}
+        </dd>
+        <dt>專案</dt>
+        <dd>{selected.projectName ?? "未記錄"}</dd>
+      </dl>
+      <p className="output-detail__path" title={selected.outputPath}>
+        {selected.outputPath}
+      </p>
+      <OutputRecordActions
+        output={selected}
+        showPublish={canPublish && uploadReady}
+        onError={setError}
+        onCopySuccess={() => setNotice("已複製完整檔案路徑。")}
+        onYoutube={() => void youtubeChromeHandoff(selected)}
+        onYoutubeApi={() => setYoutubeOutput(selected)}
+        onPlatform={(platform) => handoff(selected, platform)}
+      />
+      {confirmRemoveId === selected.jobId ? (
+        <div className="history-remove-confirm" role="alert">
+          <span>只移除歷史紀錄，磁碟 MP4 不會刪除。</span>
+          <button
+            className="btn btn--secondary btn--md"
+            type="button"
+            autoFocus
+            onClick={() => setConfirmRemoveId(undefined)}
+          >
+            取消
+          </button>
+          <button
+            className="btn btn--danger btn--md"
+            type="button"
+            disabled={busyId === selected.jobId}
+            onClick={() => void removeRecord(selected.jobId)}
+          >
+            確認移除紀錄
+          </button>
+        </div>
+      ) : (
+        <button
+          className="btn btn--quiet btn--danger btn--md"
+          type="button"
+          onClick={() => setConfirmRemoveId(selected.jobId)}
+        >
+          <IconTrash /> 從清單移除紀錄
+        </button>
+      )}
+    </>
+  );
+
+  return (
+    <WorkspacePage
+      className="outputs-page"
+      title="成品庫"
+      subtitle="自動保存 App 輸出的正片、片頭與 Shorts。加入只建立索引，不複製、不移動、不刪除影片。"
+      aside={panel || undefined}
+      asideLabel="成品詳細資料"
+      actions={
+        <>
+          <div className="output-filter" role="group" aria-label="成品類型">
+            {FILTERS.map(({ id, label }) => (
+              <button
+                key={id}
+                type="button"
+                className={`btn btn--sm ${filter === id ? "btn--secondary is-active" : "btn--quiet"}`}
+                aria-pressed={filter === id}
+                onClick={() => setFilter(id)}
+              >
+                {label}
+                {id === "ALL" ? ` ${outputs.length}` : ""}
+              </button>
+            ))}
+          </div>
+          <button
+            className="btn btn--secondary btn--md"
             type="button"
             disabled={loading || importing}
             aria-busy={importing}
             onClick={() => void addExisting()}
           >
-            {importing ? "正在加入 MP4…" : "＋ 加入以前的 MP4…"}
+            <IconPlus /> {importing ? "正在加入 MP4…" : "加入以前的 MP4…"}
           </button>
-          <button type="button" disabled={loading || importing} onClick={() => void refresh()}>
-            重新檢查檔案
+          <button
+            className="btn btn--quiet btn--md"
+            type="button"
+            disabled={loading || importing}
+            onClick={() => void refresh()}
+          >
+            <IconRefresh /> 重新檢查檔案
           </button>
-          <span>加入只建立索引，不複製、不移動、不刪除影片。</span>
-        </div>
-        <div className="output-history-body" aria-busy={loading || importing}>
-          {loading && !outputs.length ? (
-            <div className="loading-shell" role="status">
-              <span className="spinner" />
-              <p>正在讀取預覽成品紀錄…</p>
-            </div>
-          ) : outputs.length ? (
-            <div className="output-history-list">
-              {outputs.map((output) => {
-                const canPublish = output.purpose !== "INTRO" && output.purpose !== "CLIP";
-                // Upload buttons only appear for fully verified files; the main process enforces the same rule.
-                const uploadReady = output.identityState === "VERIFIED";
-                const identity = identityLabel(output);
-                return (
-                  <article key={output.jobId} className={!output.exists ? "is-offline" : ""}>
-                    <header>
-                      <div>
-                        <span className="kind-badge video">{purposeLabel(output)}</span>
-                        <h3 title={output.fileName}>{output.fileName}</h3>
-                      </div>
-                      <span className={output.exists ? "history-file-ready" : "history-file-offline"}>
-                        {output.exists ? "✓ 檔案可用" : "檔案已移動／離線"}
-                      </span>
-                    </header>
-                    {identity && (
-                      <p className={identity.tone === "ready" ? "history-file-ready" : "history-file-offline"}>
-                        {identity.text}
-                      </p>
-                    )}
-                    {output.identityState === "CHANGED" && (
-                      <p className="source-path">
-                        此檔案的大小、修改時間或內容與登錄時不同，可能已被替換；紀錄中的專案與時長不再代表此檔。已停用上傳與投稿。若確認目前這個檔案就是此成品，請按「確認此檔案」。
-                      </p>
-                    )}
-                    {output.identityState === "UNVERIFIED" && (
-                      <p className="source-path">
-                        此紀錄由舊版 App
-                        建立，尚未核對檔案身分。可播放與找出檔案，但已停用上傳與投稿；按「確認此檔案」即可核對並保留原有紀錄資料。
-                      </p>
-                    )}
-                    {(output.identityState === "UNVERIFIED" || output.identityState === "CHANGED") &&
-                      output.exists &&
-                      (confirmIdentityId === output.jobId ? (
-                        <div className="history-remove-confirm" role="alert">
-                          <span>
-                            {output.identityState === "CHANGED"
-                              ? "確認後，代表你接受目前這個檔案就是此筆成品；專案、片長等原紀錄欄位會保留，並允許上傳。"
-                              : "確認後，代表你核對過目前這個檔案就是此筆成品；原紀錄欄位會保留，並允許上傳。"}
-                          </span>
-                          <SafeDefaultButton type="button" onClick={() => setConfirmIdentityId(undefined)}>
-                            取消
-                          </SafeDefaultButton>
-                          <button
-                            className="primary-button"
-                            type="button"
-                            disabled={busyId === output.jobId}
-                            onClick={() => void confirmIdentity(output.jobId)}
-                          >
-                            確認此檔案
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          className="secondary-button"
-                          type="button"
-                          disabled={busyId !== undefined}
-                          onClick={() => setConfirmIdentityId(output.jobId)}
-                        >
-                          確認此檔案
-                        </button>
-                      ))}
-                    <p className="source-path" title={output.outputPath}>
-                      {output.outputPath}
-                    </p>
-                    <dl>
-                      <div>
-                        <dt>建立時間</dt>
-                        <dd>{formatDate(output.createdAt)}</dd>
-                      </div>
-                      <div>
-                        <dt>片長</dt>
-                        <dd>{formatDuration(output.durationMs)}</dd>
-                      </div>
-                      <div>
-                        <dt>大小</dt>
-                        <dd>{formatBytes(output.sizeBytes)}</dd>
-                      </div>
-                      <div>
-                        <dt>解析度</dt>
-                        <dd>{output.resolution ?? "原檔規格"}</dd>
-                      </div>
-                      <div>
-                        <dt>來源</dt>
-                        <dd>
-                          {output.origin === "APP_RENDERED" ? "本 App 輸出" : "使用者手動加入"}
-                          {output.cancelled ? " · 取消後有效短片" : ""}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt>專案</dt>
-                        <dd>{output.projectName ?? "未記錄"}</dd>
-                      </div>
-                    </dl>
-                    <OutputRecordActions
-                      output={output}
-                      showPublish={canPublish && uploadReady}
-                      onError={setError}
-                      onCopySuccess={() => setNotice("已複製完整檔案路徑。")}
-                      onYoutube={() => void youtubeChromeHandoff(output)}
-                      onYoutubeApi={() => setYoutubeOutput(output)}
-                      onPlatform={(platform) => handoff(output, platform)}
-                    />
-                    {confirmRemoveId === output.jobId ? (
-                      <div className="history-remove-confirm" role="alert">
-                        <span>只移除歷史紀錄，磁碟 MP4 不會刪除。</span>
-                        <button type="button" autoFocus onClick={() => setConfirmRemoveId(undefined)}>
-                          取消
-                        </button>
-                        <button
-                          className="danger-secondary-button"
-                          type="button"
-                          disabled={busyId === output.jobId}
-                          onClick={() => void removeRecord(output.jobId)}
-                        >
-                          確認移除紀錄
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        className="history-remove-button"
-                        type="button"
-                        onClick={() => setConfirmRemoveId(output.jobId)}
-                      >
-                        從清單移除紀錄
-                      </button>
-                    )}
-                  </article>
-                );
-              })}
-            </div>
-          ) : error ? (
-            <div className="empty-state">
-              <h2>無法讀取預覽成品紀錄</h2>
-              <p>請重新檢查檔案，或確認磁碟與資料存取權限。</p>
-            </div>
-          ) : (
-            <div className="empty-state">
-              <h2>尚無預覽成品紀錄</h2>
-              <p>下一次輸出會自動出現在這裡；也可按「加入以前的 MP4」找回舊檔。</p>
-            </div>
-          )}
-          {notice && (
-            <p className="inline-notice" role="status">
-              {notice}
-            </p>
-          )}
-          {error && (
-            <p className="inline-error" role="alert">
-              {error}
-            </p>
-          )}
-        </div>
-        <footer className="settings-footer">
-          <p>歷史頁只保存檔案位置與基本資料；移除紀錄不會刪除 MP4。片頭單獨預覽不提供正片上傳按鈕。</p>
-          <button className="primary-button" type="button" onClick={onClose}>
-            完成
-          </button>
-        </footer>
-      </section>
+        </>
+      }
+    >
+      {notice && (
+        <p className="inline-notice" role="status">
+          {notice}
+        </p>
+      )}
+      {error && (
+        <p className="inline-error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="output-grid-panel" aria-busy={loading || importing}>
+        {loading && !outputs.length ? (
+          <div className="loading-shell" role="status">
+            <span className="spinner" />
+            <p>正在讀取預覽成品紀錄…</p>
+          </div>
+        ) : visible.length ? (
+          <div className="output-grid">
+            {visible.map((output) => (
+              <article
+                key={output.jobId}
+                className={`output-card${output.exists ? "" : " is-offline"}${output.jobId === selected?.jobId ? " is-selected" : ""}`}
+                onClick={() => setSelectedId(output.jobId)}
+              >
+                <OutputThumb output={output} />
+                <span className="output-card__tag">{purposeLabel(output)}</span>
+                <h3>
+                  <button
+                    type="button"
+                    title={output.fileName}
+                    aria-pressed={output.jobId === selected?.jobId}
+                    onClick={() => setSelectedId(output.jobId)}
+                  >
+                    {output.fileName}
+                  </button>
+                </h3>
+                <p className="output-card__meta">
+                  {output.resolution ?? "原檔規格"} · {formatBytes(output.sizeBytes)} · {formatDate(output.createdAt)}
+                </p>
+                <div className="output-chips">
+                  {output.exists ? (
+                    <span className="output-chip is-ok">
+                      <IconCircleCheck size={12} /> 檔案可用
+                    </span>
+                  ) : (
+                    <span className="output-chip is-bad">
+                      <IconCircleAlert size={12} /> 找不到檔案
+                    </span>
+                  )}
+                  {needsConfirm(output) && (
+                    <span className="output-chip is-warn">
+                      <IconWarning size={12} /> 需確認
+                    </span>
+                  )}
+                </div>
+              </article>
+            ))}
+          </div>
+        ) : outputs.length ? (
+          <div className="empty-state">
+            <h2>這個類型目前沒有成品</h2>
+            <p>切換上方的類型篩選，或回到「全部」。</p>
+          </div>
+        ) : error ? (
+          <div className="empty-state">
+            <h2>無法讀取預覽成品紀錄</h2>
+            <p>請重新檢查檔案，或確認磁碟與資料存取權限。</p>
+          </div>
+        ) : (
+          <div className="empty-state">
+            <h2>尚無預覽成品紀錄</h2>
+            <p>下一次輸出會自動出現在這裡；也可按「加入以前的 MP4」找回舊檔。</p>
+          </div>
+        )}
+      </div>
+      <p className="ws-note">歷史頁只保存檔案位置與基本資料；移除紀錄不會刪除 MP4。片頭單獨預覽不提供正片上傳按鈕。</p>
       {youtubeOutput && (
         <YoutubeUploadModal
           renderResult={youtubeOutput}
           loadCurrentPublishAssets={false}
-          onOpenSettings={onOpenYoutubeSettings}
+          onOpenSettings={onOpenYoutubeSettings ?? (() => setShowSettings(true))}
           onClose={() => setYoutubeOutput(undefined)}
         />
       )}
-    </div>
+      {showSettings && <YoutubeSettingsModal onClose={() => setShowSettings(false)} />}
+    </WorkspacePage>
   );
 }
