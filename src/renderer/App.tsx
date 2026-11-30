@@ -21,7 +21,11 @@ import { useProjectViews } from "./app/useProjectViews";
 import { useSourceListControls } from "./app/useSourceListControls";
 import { useUiPreferences } from "./app/useUiPreferences";
 import { useUndoRedo } from "./app/useUndoRedo";
-import type { MainWorkspace } from "./app/types";
+import { currentWorkspace, WORKSPACE_REGISTRY } from "./workspace/registry";
+import { ConcatTimeline } from "./workspace/ConcatTimeline";
+import { locateAssetCard } from "./workspace/locate-asset";
+import { WorkspaceHost } from "./workspace/WorkspaceHost";
+import type { WorkspaceContext } from "./workspace/types";
 
 /**
  * Composition root of the window: wires the state hooks in `./app` together
@@ -79,7 +83,6 @@ function AppShell() {
       setError(undefined);
       views.closeProjectViews();
       files.setLeaveAction(undefined);
-      views.setActiveWorkspace("SOURCES");
       views.setShowFileMenu(false);
       closeGuard.setShowCloseConfirmation(false);
       grid.resetGridDrag();
@@ -109,22 +112,17 @@ function AppShell() {
       ? views.lastRemovedMainId
       : undefined;
 
-  // The step bar marks only a workspace whose view is open right now; closing it leaves no step selected.
-  const openWorkspace: MainWorkspace | undefined = views.showIntroStudio
-    ? "INTRO"
-    : views.showBgm
-      ? "BGM"
-      : views.showSubtitles
-        ? "SUBTITLES"
-        : views.showWatermarkSettings
-          ? "WATERMARK"
-          : views.showOutputHistory
-            ? "OUTPUTS"
-            : views.showYoutubeSettings
-              ? "PUBLISH"
-              : views.showAiPublish
-                ? "AI_PUBLISH"
-                : undefined;
+  const workspace: WorkspaceContext = {
+    project,
+    timelineDurationMs: derived.timelineDurationMs,
+    sortedVideos: derived.sortedVideos,
+    views,
+    onProjectUpdated: setProject,
+    close: views.closePage,
+    openWorkspace: (id) => void views.openWorkspace(id),
+  };
+  // 01 素材 is the default home; a page replaces it, a legacy dialog opens over it.
+  const showHome = WORKSPACE_REGISTRY[views.activeWorkspace].kind !== "page";
 
   return (
     <main className="app-shell">
@@ -149,9 +147,9 @@ function AppShell() {
         uiZoom={ui.uiZoom}
         saveState={store.saveState}
         savedAt={store.savedAt}
-        activeWorkspace={openWorkspace}
+        activeWorkspace={currentWorkspace(views.activeWorkspace, views)}
         hasMainClips={mainClips.length > 0}
-        onOpenWorkspace={views.openWorkspace}
+        onOpenWorkspace={(id) => void views.openWorkspace(id)}
         onOpenConcatRender={() => {
           views.setConcatRenderPurpose("CONCAT");
           views.setShowConcatRender(true);
@@ -164,87 +162,95 @@ function AppShell() {
         onOpenRemoteControl={() => views.setShowRemoteControl(true)}
       />
 
-      <div className="app-content">
-        <ProjectHero
-          project={project}
-          totalBytes={derived.totalBytes}
-          busy={imports.busy}
-          onImport={(mode) => void imports.runImport(mode)}
-          onCancelImport={() => void window.sourceApp.cancelImport()}
-        />
-
-        <ImportProgressBanner busy={imports.busy} progress={imports.progress} />
-        <BackgroundJobsBanner jobs={backgroundJobs} renderInProgress={renderInProgress} />
-        <NoticeArea
-          notice={notice}
-          error={error}
-          restorableAssetId={restorableAssetId}
-          onRestore={(assetId) => void actions.restoreMainAsset(assetId)}
-        />
-
-        <section className="library-section">
-          {/* Nothing to sort or preview yet: the import zone above is the only control. */}
-          {project.sources.length > 0 && (
-            <SourcesToolbar
-              sortMode={project.sortMode}
-              viewMode={list.viewMode}
-              hasAssets={sortedAssets.length > 0}
-              hasMainClips={mainClips.length > 0}
-              bgmTrackCount={project.bgmTracks.length}
-              subtitleCueCount={project.subtitleCues.length}
-              onSortChange={(sortMode) => void list.changeSort(sortMode)}
-              onViewModeChange={(mode) => void list.changeViewMode(mode)}
-              onOpenMaterialWorkspace={() => {
-                views.setMaterialEditorAsset(sortedAssets[0]);
-                views.setMaterialEditorSection("CLIP");
-              }}
-              onOpenPlaylist={() => views.setShowPlaylist(true)}
-              onOpenConcatRender={() => {
-                views.setConcatRenderPurpose("CONCAT");
-                views.setShowConcatRender(true);
-              }}
-              onOpenIntroStudio={() => views.setShowIntroStudio(true)}
-              onOpenBgm={() => views.setShowBgm(true)}
-              onOpenSubtitles={() => views.setShowSubtitles(true)}
-            />
-          )}
-          <AssetGrid
+      {!showHome && <WorkspaceHost id={views.activeWorkspace} ctx={workspace} />}
+      {showHome && (
+        <div className="app-content">
+          <ProjectHero
             project={project}
-            assets={sortedAssets}
-            viewMode={list.viewMode}
-            externalOpeningId={views.externalOpeningId}
-            draggingAssetId={grid.draggingAssetId}
-            dragTargetAssetId={grid.dragTargetAssetId}
-            insertionDataByAsset={derived.insertionDataByAsset}
-            outputRangesByAsset={derived.assetOutputRanges}
-            gridOutputIncludeIntro={ui.gridOutputIncludeIntro}
-            onOpen={views.setSelectedAsset}
-            onOpenExternalDirect={grid.handleCardOpenExternalDirect}
-            onOpenExternalOptions={views.setExternalAsset}
-            onOpenVolume={views.setVolumeAsset}
-            onOpenMaterialAnalysis={views.handleCardOpenMaterialAnalysis}
-            onOpenMediaInsertion={views.setMediaInsertionVideo}
-            onRemove={views.setConfirmRemoveAsset}
-            onAssetUpdated={actions.updateAsset}
-            onProjectUpdated={actions.replaceProject}
-            onMove={grid.handleCardMove}
-            onGridDragStart={grid.handleCardGridDragStart}
-            onGridDragEnter={grid.handleCardGridDragEnter}
-            onGridDragEnd={grid.handleCardGridDragEnd}
+            totalBytes={derived.totalBytes}
+            busy={imports.busy}
+            onImport={(mode) => void imports.runImport(mode)}
+            onCancelImport={() => void window.sourceApp.cancelImport()}
           />
-          <PendingPlacementSection
-            assets={derived.pendingAssets}
-            onDecidePlacement={(assetId) =>
-              views.setPlacementQueue((current) => [assetId, ...current.filter((id) => id !== assetId)])
-            }
-            onRemove={views.setConfirmRemoveAsset}
-          />
-          <RecentRemovalsSection project={project} onRestore={(assetId) => void actions.restoreMainAsset(assetId)} />
-          <SubtitleReviewBanner project={project} onOpen={() => views.setShowSubtitles(true)} />
-        </section>
 
-        <AppFooter project={project} projectFilePath={store.projectFilePath} />
-      </div>
+          <ImportProgressBanner busy={imports.busy} progress={imports.progress} />
+          <BackgroundJobsBanner jobs={backgroundJobs} renderInProgress={renderInProgress} />
+          <NoticeArea
+            notice={notice}
+            error={error}
+            restorableAssetId={restorableAssetId}
+            onRestore={(assetId) => void actions.restoreMainAsset(assetId)}
+          />
+
+          <section className="library-section">
+            {/* Nothing to sort or preview yet: the import zone above is the only control. */}
+            {project.sources.length > 0 && (
+              <SourcesToolbar
+                sortMode={project.sortMode}
+                viewMode={list.viewMode}
+                hasAssets={sortedAssets.length > 0}
+                hasMainClips={mainClips.length > 0}
+                bgmTrackCount={project.bgmTracks.length}
+                subtitleCueCount={project.subtitleCues.length}
+                onSortChange={(sortMode) => void list.changeSort(sortMode)}
+                onViewModeChange={(mode) => void list.changeViewMode(mode)}
+                onOpenMaterialWorkspace={() => {
+                  views.setMaterialEditorAsset(sortedAssets[0]);
+                  views.setMaterialEditorSection("CLIP");
+                }}
+                onOpenPlaylist={() => views.setShowPlaylist(true)}
+                onOpenConcatRender={() => {
+                  views.setConcatRenderPurpose("CONCAT");
+                  views.setShowConcatRender(true);
+                }}
+                onOpenIntroStudio={() => views.setShowIntroStudio(true)}
+                onOpenBgm={() => void views.openWorkspace("BGM")}
+                onOpenSubtitles={() => views.setShowSubtitles(true)}
+              />
+            )}
+            <AssetGrid
+              project={project}
+              assets={sortedAssets}
+              viewMode={list.viewMode}
+              externalOpeningId={views.externalOpeningId}
+              draggingAssetId={grid.draggingAssetId}
+              dragTargetAssetId={grid.dragTargetAssetId}
+              insertionDataByAsset={derived.insertionDataByAsset}
+              outputRangesByAsset={derived.assetOutputRanges}
+              gridOutputIncludeIntro={ui.gridOutputIncludeIntro}
+              onOpen={views.setSelectedAsset}
+              onOpenExternalDirect={grid.handleCardOpenExternalDirect}
+              onOpenExternalOptions={views.setExternalAsset}
+              onOpenVolume={views.setVolumeAsset}
+              onOpenMaterialAnalysis={views.handleCardOpenMaterialAnalysis}
+              onOpenMediaInsertion={views.setMediaInsertionVideo}
+              onRemove={views.setConfirmRemoveAsset}
+              onAssetUpdated={actions.updateAsset}
+              onProjectUpdated={actions.replaceProject}
+              onMove={grid.handleCardMove}
+              onGridDragStart={grid.handleCardGridDragStart}
+              onGridDragEnter={grid.handleCardGridDragEnter}
+              onGridDragEnd={grid.handleCardGridDragEnd}
+            />
+            <PendingPlacementSection
+              assets={derived.pendingAssets}
+              onDecidePlacement={(assetId) =>
+                views.setPlacementQueue((current) => [assetId, ...current.filter((id) => id !== assetId)])
+              }
+              onRemove={views.setConfirmRemoveAsset}
+            />
+            <RecentRemovalsSection project={project} onRestore={(assetId) => void actions.restoreMainAsset(assetId)} />
+            <SubtitleReviewBanner project={project} onOpen={() => views.setShowSubtitles(true)} />
+          </section>
+
+          <ConcatTimeline
+            project={project}
+            onSelectAsset={locateAssetCard}
+            onOpenCue={() => void views.openWorkspace("SUBTITLES")}
+          />
+          <AppFooter project={project} projectFilePath={store.projectFilePath} />
+        </div>
+      )}
 
       <ModalHost
         project={project}
@@ -252,9 +258,8 @@ function AppShell() {
         ui={ui}
         renderDefaults={list.renderDefaults}
         sortedAssets={sortedAssets}
-        sortedVideos={derived.sortedVideos}
         mainClips={mainClips}
-        timelineDurationMs={derived.timelineDurationMs}
+        workspace={workspace}
         isCurrent={isCurrent}
         setNotice={setNotice}
         setProject={setProject}

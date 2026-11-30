@@ -2,12 +2,14 @@ import { useMemo, useState } from "react";
 import type { CSSProperties } from "react";
 import type { ProjectManifest, WatermarkCorner, WatermarkSettings, WatermarkTextLayout } from "../../shared/domain";
 import { DEFAULT_WATERMARK_SETTINGS, normalizeWatermarkSettings, watermarkRenderedText } from "../../shared/watermark";
+import { useConfirm } from "../ui/ConfirmProvider";
 import { userErrorMessage } from "../user-error";
+import { useWorkspaceLeaveGuard } from "../workspace/leave-guard";
+import { WorkspacePage } from "../workspace/WorkspacePage";
 
 interface Props {
   project: ProjectManifest;
   onProjectUpdated(project: ProjectManifest): void;
-  onClose(): void;
 }
 
 function cornerLabel(position: WatermarkCorner): string {
@@ -41,7 +43,8 @@ function WatermarkPreview({ settings }: { settings: WatermarkSettings }) {
   );
 }
 
-export function WatermarkSettingsModal({ project, onProjectUpdated, onClose }: Props) {
+export function WatermarkSettingsModal({ project, onProjectUpdated }: Props) {
+  const confirm = useConfirm();
   const [draft, setDraft] = useState<WatermarkSettings>(() => normalizeWatermarkSettings(project.watermarkSettings));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -49,6 +52,19 @@ export function WatermarkSettingsModal({ project, onProjectUpdated, onClose }: P
   const hiddenSeconds = useMemo(
     () => Math.max(0, draft.intervalSeconds - draft.visibleDurationSeconds),
     [draft.intervalSeconds, draft.visibleDurationSeconds],
+  );
+  const savedSettings = normalizeWatermarkSettings(project.watermarkSettings);
+  const dirty = JSON.stringify(normalizeWatermarkSettings(draft)) !== JSON.stringify(savedSettings);
+  useWorkspaceLeaveGuard(
+    () =>
+      !dirty ||
+      confirm({
+        title: "浮水印設定尚未保存",
+        message: "切換步驟會放棄本次未保存的浮水印修改。",
+        confirmLabel: "放棄並離開",
+        cancelLabel: "返回編輯",
+        tone: "danger",
+      }),
   );
   const patch = <K extends keyof WatermarkSettings>(key: K, value: WatermarkSettings[K]) =>
     setDraft((current) => ({ ...current, [key]: value }));
@@ -76,19 +92,17 @@ export function WatermarkSettingsModal({ project, onProjectUpdated, onClose }: P
   };
 
   return (
-    <div className="modal-backdrop" role="presentation">
-      <section className="watermark-settings-modal" role="dialog" aria-modal="true" aria-label="浮水印設定">
-        <header className="modal-header">
-          <div>
-            <span className="eyebrow">品牌浮水印 · 專案設定</span>
-            <h2>浮水印設定</h2>
-            <p>參照「草漯沙丘地質公園」已驗證版式；設定只保存到目前專案，輸出時才寫入新 MP4。</p>
-          </div>
-          <button className="icon-button" type="button" aria-label="關閉" onClick={onClose}>
-            ×
-          </button>
-        </header>
-        <div className="watermark-settings-body">
+    <WorkspacePage
+      className="watermark-page"
+      title="浮水印設定"
+      subtitle="只保存到目前專案，輸出時才寫入新 MP4"
+      actions={
+        <button type="button" className="btn btn--primary btn--md" disabled={busy} onClick={() => void save()}>
+          {busy ? "保存中…" : "保存浮水印設定"}
+        </button>
+      }
+      aside={
+        <>
           <WatermarkPreview settings={draft} />
           <section className="watermark-reference-card">
             <div>
@@ -107,252 +121,240 @@ export function WatermarkSettingsModal({ project, onProjectUpdated, onClose }: P
               套用草漯沙丘預設
             </button>
           </section>
-          <fieldset className="watermark-enable">
-            <legend>使用範圍</legend>
-            <label>
-              <input
-                type="checkbox"
-                checked={draft.enabled}
-                onChange={(event) => patch("enabled", event.target.checked)}
-              />{" "}
-              啟用週期浮水印
-            </label>
-            <label>
-              <input
-                type="checkbox"
-                checked={draft.applyToMain}
-                disabled={!draft.enabled}
-                onChange={(event) => patch("applyToMain", event.target.checked)}
-              />{" "}
-              正片完成輸出（含已串連片頭）
-            </label>
-            <label>
-              <input
-                type="checkbox"
-                checked={draft.applyToIntro}
-                disabled={!draft.enabled}
-                onChange={(event) => patch("applyToIntro", event.target.checked)}
-              />{" "}
-              獨立片頭輸出
-            </label>
-            <label>
-              <input
-                type="checkbox"
-                checked={draft.applyToShorts}
-                disabled={!draft.enabled}
-                onChange={(event) => patch("applyToShorts", event.target.checked)}
-              />{" "}
-              Shorts 9:16
-            </label>
-          </fieldset>
-          <div className="watermark-text-grid">
-            {(["chinese", "english"] as const).map((key) => {
-              const item = draft[key];
-              const label = key === "chinese" ? "中文浮水印" : "英文浮水印";
-              return (
-                <fieldset key={key}>
-                  <legend>{label}</legend>
-                  <label>
-                    顯示文字
-                    <textarea
-                      aria-label={`${label}文字`}
-                      rows={2}
-                      maxLength={80}
-                      value={item.text}
-                      onChange={(event) => patchText(key, { text: event.target.value })}
+        </>
+      }
+      asideLabel="浮水印預覽"
+    >
+      <fieldset className="watermark-enable">
+        <legend>使用範圍</legend>
+        <label>
+          <input type="checkbox" checked={draft.enabled} onChange={(event) => patch("enabled", event.target.checked)} />{" "}
+          啟用週期浮水印
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={draft.applyToMain}
+            disabled={!draft.enabled}
+            onChange={(event) => patch("applyToMain", event.target.checked)}
+          />{" "}
+          正片完成輸出（含已串連片頭）
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={draft.applyToIntro}
+            disabled={!draft.enabled}
+            onChange={(event) => patch("applyToIntro", event.target.checked)}
+          />{" "}
+          獨立片頭輸出
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={draft.applyToShorts}
+            disabled={!draft.enabled}
+            onChange={(event) => patch("applyToShorts", event.target.checked)}
+          />{" "}
+          Shorts 9:16
+        </label>
+      </fieldset>
+      <div className="watermark-text-grid">
+        {(["chinese", "english"] as const).map((key) => {
+          const item = draft[key];
+          const label = key === "chinese" ? "中文浮水印" : "英文浮水印";
+          return (
+            <fieldset key={key}>
+              <legend>{label}</legend>
+              <label>
+                顯示文字
+                <textarea
+                  aria-label={`${label}文字`}
+                  rows={2}
+                  maxLength={80}
+                  value={item.text}
+                  onChange={(event) => patchText(key, { text: event.target.value })}
+                />
+              </label>
+              <div>
+                <label>
+                  優先位置
+                  <select
+                    aria-label={`${label}位置`}
+                    value={item.position}
+                    onChange={(event) =>
+                      patchText(key, {
+                        position: event.target.value as WatermarkCorner,
+                      })
+                    }
+                  >
+                    <option value="LOWER_LEFT">左下角</option>
+                    <option value="LOWER_RIGHT">右下角</option>
+                  </select>
+                </label>
+                <label>
+                  排列方式
+                  <select
+                    aria-label={`${label}排列方式`}
+                    value={item.layout}
+                    onChange={(event) =>
+                      patchText(key, {
+                        layout: event.target.value as WatermarkTextLayout,
+                      })
+                    }
+                  >
+                    <option value="STACKED_TWO_LINES">上下兩行</option>
+                    <option value="SINGLE_LINE">單行橫排</option>
+                  </select>
+                </label>
+                <label>
+                  文字大小（1080p）
+                  <span className="number-with-unit">
+                    <input
+                      aria-label={`${label}文字大小`}
+                      type="number"
+                      min="12"
+                      max="180"
+                      value={item.fontSize1080p}
+                      onChange={(event) =>
+                        patchText(key, {
+                          fontSize1080p: Number(event.target.value),
+                        })
+                      }
                     />
-                  </label>
-                  <div>
-                    <label>
-                      優先位置
-                      <select
-                        aria-label={`${label}位置`}
-                        value={item.position}
-                        onChange={(event) =>
-                          patchText(key, {
-                            position: event.target.value as WatermarkCorner,
-                          })
-                        }
-                      >
-                        <option value="LOWER_LEFT">左下角</option>
-                        <option value="LOWER_RIGHT">右下角</option>
-                      </select>
-                    </label>
-                    <label>
-                      排列方式
-                      <select
-                        aria-label={`${label}排列方式`}
-                        value={item.layout}
-                        onChange={(event) =>
-                          patchText(key, {
-                            layout: event.target.value as WatermarkTextLayout,
-                          })
-                        }
-                      >
-                        <option value="STACKED_TWO_LINES">上下兩行</option>
-                        <option value="SINGLE_LINE">單行橫排</option>
-                      </select>
-                    </label>
-                    <label>
-                      文字大小（1080p）
-                      <span className="number-with-unit">
-                        <input
-                          aria-label={`${label}文字大小`}
-                          type="number"
-                          min="12"
-                          max="180"
-                          value={item.fontSize1080p}
-                          onChange={(event) =>
-                            patchText(key, {
-                              fontSize1080p: Number(event.target.value),
-                            })
-                          }
-                        />
-                        <em>px</em>
-                      </span>
-                    </label>
-                  </div>
-                  <small>
-                    目前：{cornerLabel(item.position)} · {item.layout === "STACKED_TWO_LINES" ? "上下兩行" : "單行橫排"}
-                  </small>
-                </fieldset>
-              );
-            })}
-          </div>
-          <fieldset className="watermark-schedule">
-            <legend>顯示排程</legend>
-            <label>
-              首次顯示
-              <input
-                aria-label="浮水印首次顯示秒數"
-                type="number"
-                min="0"
-                max="86400"
-                step="1"
-                value={draft.startSeconds}
-                onChange={(event) => patch("startSeconds", Number(event.target.value))}
-              />
-              <span>秒</span>
-            </label>
-            <label>
-              每次開始間隔
-              <input
-                aria-label="浮水印顯示週期秒數"
-                type="number"
-                min="5"
-                max="86400"
-                step="1"
-                value={draft.intervalSeconds}
-                onChange={(event) => patch("intervalSeconds", Number(event.target.value))}
-              />
-              <span>秒</span>
-            </label>
-            <label>
-              每次顯示多久
-              <input
-                aria-label="浮水印顯示時間秒數"
-                type="number"
-                min="1"
-                max={Math.max(1, draft.intervalSeconds)}
-                step="1"
-                value={draft.visibleDurationSeconds}
-                onChange={(event) => patch("visibleDurationSeconds", Number(event.target.value))}
-              />
-              <span>秒</span>
-            </label>
-            <label>
-              淡入
-              <input
-                aria-label="浮水印淡入秒數"
-                type="number"
-                min="0"
-                max="60"
-                step="0.1"
-                value={draft.fadeInSeconds}
-                onChange={(event) => patch("fadeInSeconds", Number(event.target.value))}
-              />
-              <span>秒</span>
-            </label>
-            <label>
-              淡出
-              <input
-                aria-label="浮水印淡出秒數"
-                type="number"
-                min="0"
-                max="60"
-                step="0.1"
-                value={draft.fadeOutSeconds}
-                onChange={(event) => patch("fadeOutSeconds", Number(event.target.value))}
-              />
-              <span>秒</span>
-            </label>
-            <p>
-              以目前設定：每 {draft.intervalSeconds || 0} 秒開始顯示一次，顯示 {draft.visibleDurationSeconds || 0}{" "}
-              秒，兩次之間約空白 {hiddenSeconds} 秒。
-            </p>
-          </fieldset>
-          <fieldset className="watermark-appearance">
-            <legend>外觀與安全邊距</legend>
-            <label>
-              文字不透明度
-              <input
-                aria-label="浮水印文字不透明度"
-                type="range"
-                min="0"
-                max="100"
-                value={draft.textOpacityPercent}
-                onChange={(event) => patch("textOpacityPercent", Number(event.target.value))}
-              />
-              <strong>{draft.textOpacityPercent}%</strong>
-            </label>
-            <label>
-              黑色底框不透明度
-              <input
-                aria-label="浮水印底框不透明度"
-                type="range"
-                min="0"
-                max="100"
-                value={draft.boxOpacityPercent}
-                onChange={(event) => patch("boxOpacityPercent", Number(event.target.value))}
-              />
-              <strong>{draft.boxOpacityPercent}%</strong>
-            </label>
-            <label>
-              安全邊距（1080p）
-              <input
-                aria-label="浮水印安全邊距"
-                type="number"
-                min="12"
-                max="300"
-                value={draft.safeMargin1080p}
-                onChange={(event) => patch("safeMargin1080p", Number(event.target.value))}
-              />
-              <span>px</span>
-            </label>
-          </fieldset>
-          {error && (
-            <p className="inline-error" role="alert">
-              {error}
-            </p>
-          )}
-          {notice && (
-            <p className="watermark-notice" role="status">
-              {notice}
-            </p>
-          )}
-        </div>
-        <footer className="settings-footer">
-          <p>輸出採來源唯讀、唯一 partial 成功後才完成 MP4；浮水印變更只影響之後的新輸出。</p>
-          <div>
-            <button className="secondary-button" type="button" disabled={busy} onClick={onClose}>
-              完成
-            </button>
-            <button className="primary-button" type="button" disabled={busy} onClick={() => void save()}>
-              {busy ? "保存中…" : "保存浮水印設定"}
-            </button>
-          </div>
-        </footer>
-      </section>
-    </div>
+                    <em>px</em>
+                  </span>
+                </label>
+              </div>
+              <small>
+                目前：{cornerLabel(item.position)} · {item.layout === "STACKED_TWO_LINES" ? "上下兩行" : "單行橫排"}
+              </small>
+            </fieldset>
+          );
+        })}
+      </div>
+      <fieldset className="watermark-schedule">
+        <legend>顯示排程</legend>
+        <label>
+          首次顯示
+          <input
+            aria-label="浮水印首次顯示秒數"
+            type="number"
+            min="0"
+            max="86400"
+            step="1"
+            value={draft.startSeconds}
+            onChange={(event) => patch("startSeconds", Number(event.target.value))}
+          />
+          <span>秒</span>
+        </label>
+        <label>
+          每次開始間隔
+          <input
+            aria-label="浮水印顯示週期秒數"
+            type="number"
+            min="5"
+            max="86400"
+            step="1"
+            value={draft.intervalSeconds}
+            onChange={(event) => patch("intervalSeconds", Number(event.target.value))}
+          />
+          <span>秒</span>
+        </label>
+        <label>
+          每次顯示多久
+          <input
+            aria-label="浮水印顯示時間秒數"
+            type="number"
+            min="1"
+            max={Math.max(1, draft.intervalSeconds)}
+            step="1"
+            value={draft.visibleDurationSeconds}
+            onChange={(event) => patch("visibleDurationSeconds", Number(event.target.value))}
+          />
+          <span>秒</span>
+        </label>
+        <label>
+          淡入
+          <input
+            aria-label="浮水印淡入秒數"
+            type="number"
+            min="0"
+            max="60"
+            step="0.1"
+            value={draft.fadeInSeconds}
+            onChange={(event) => patch("fadeInSeconds", Number(event.target.value))}
+          />
+          <span>秒</span>
+        </label>
+        <label>
+          淡出
+          <input
+            aria-label="浮水印淡出秒數"
+            type="number"
+            min="0"
+            max="60"
+            step="0.1"
+            value={draft.fadeOutSeconds}
+            onChange={(event) => patch("fadeOutSeconds", Number(event.target.value))}
+          />
+          <span>秒</span>
+        </label>
+        <p>
+          以目前設定：每 {draft.intervalSeconds || 0} 秒開始顯示一次，顯示 {draft.visibleDurationSeconds || 0}{" "}
+          秒，兩次之間約空白 {hiddenSeconds} 秒。
+        </p>
+      </fieldset>
+      <fieldset className="watermark-appearance">
+        <legend>外觀與安全邊距</legend>
+        <label>
+          文字不透明度
+          <input
+            aria-label="浮水印文字不透明度"
+            type="range"
+            min="0"
+            max="100"
+            value={draft.textOpacityPercent}
+            onChange={(event) => patch("textOpacityPercent", Number(event.target.value))}
+          />
+          <strong>{draft.textOpacityPercent}%</strong>
+        </label>
+        <label>
+          黑色底框不透明度
+          <input
+            aria-label="浮水印底框不透明度"
+            type="range"
+            min="0"
+            max="100"
+            value={draft.boxOpacityPercent}
+            onChange={(event) => patch("boxOpacityPercent", Number(event.target.value))}
+          />
+          <strong>{draft.boxOpacityPercent}%</strong>
+        </label>
+        <label>
+          安全邊距（1080p）
+          <input
+            aria-label="浮水印安全邊距"
+            type="number"
+            min="12"
+            max="300"
+            value={draft.safeMargin1080p}
+            onChange={(event) => patch("safeMargin1080p", Number(event.target.value))}
+          />
+          <span>px</span>
+        </label>
+      </fieldset>
+      {error && (
+        <p className="inline-error" role="alert">
+          {error}
+        </p>
+      )}
+      {notice && (
+        <p className="watermark-notice" role="status">
+          {notice}
+        </p>
+      )}
+      <p className="ws-note">輸出採來源唯讀、唯一 partial 成功後才完成 MP4；浮水印變更只影響之後的新輸出。</p>
+    </WorkspacePage>
   );
 }

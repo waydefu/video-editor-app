@@ -1,6 +1,7 @@
 import { userErrorMessage } from "../user-error";
-export type MainWorkspace =
-  "SOURCES" | "INTRO" | "BGM" | "SUBTITLES" | "WATERMARK" | "OUTPUTS" | "PUBLISH" | "AI_PUBLISH";
+import type { WorkspaceId } from "../workspace/types";
+
+export type MainWorkspace = WorkspaceId;
 
 export type SaveState = "SAVED" | "SAVING" | "ERROR";
 

@@ -21,5 +21,6 @@
 @import "./styles/subtitle-studio.css";
 @import "./styles/material-render.css";
 @import "./styles/workspace.css";
+@import "./styles/ws-page.css";
 @import "./styles/responsive-overrides.css";
 @import "./styles/modal.css";
