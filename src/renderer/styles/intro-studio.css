@@ -356,7 +356,6 @@
   border-radius: var(--r-control);
   color: var(--t1);
   background: var(--s2);
-  font: inherit;
   font-variant-numeric: tabular-nums;
 }
 
@@ -500,8 +499,6 @@
   border: 1px solid var(--line-strong);
   border-radius: var(--r-control);
   color: var(--t1);
-  background: var(--s1);
-  font: inherit;
   font-size: var(--fs-sm);
 }
 .intro-brief textarea {

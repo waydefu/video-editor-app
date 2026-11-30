@@ -19,15 +19,14 @@
   color: var(--muted);
   font-size: var(--fs-sm);
 }
-.subtitle-track-row input,
+.subtitle-track-row input:where(:not([type="checkbox"], [type="radio"])),
 .subtitle-track-row select,
-.translation-provider-form input {
+.translation-provider-form input:where(:not([type="checkbox"], [type="radio"])) {
   min-width: 0;
   padding: var(--space-2) var(--space-3);
   color: var(--text);
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 8px;
-  background: #101820;
 }
 .subtitle-track-row label:last-of-type {
   grid-template-columns: 1fr auto;

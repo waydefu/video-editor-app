@@ -450,9 +450,6 @@
   border-radius: var(--card-radius);
   background: rgba(120, 215, 221, 0.05);
 }
-.subtitle-burn-toggle input {
-  margin-top: 3px;
-}
 .subtitle-burn-toggle span {
   display: grid;
   gap: 4px;

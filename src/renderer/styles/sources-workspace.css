@@ -403,7 +403,7 @@
   margin: 0;
   position: relative;
   appearance: none;
-  border: 0 !important;
+  border: 0;
   border-radius: 8px;
   background-color: var(--s4);
   background-image: none;
@@ -438,7 +438,6 @@
   cursor: pointer;
 }
 .sw-check input {
-  margin-top: 3px;
   accent-color: var(--primary-color);
 }
 .sw-check span {

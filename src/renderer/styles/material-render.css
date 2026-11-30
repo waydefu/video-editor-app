@@ -20,15 +20,13 @@
   color: #cbd8dc;
 }
 .material-analysis-controls select,
-.material-analysis-controls input,
+.material-analysis-controls input:where(:not([type="checkbox"], [type="radio"])),
 .material-analysis-controls textarea {
   min-width: 0;
   padding: 8px 9px;
   border: 1px solid var(--line);
   border-radius: 7px;
   color: #edf2f4;
-  background: #0b141a;
-  font: inherit;
 }
 .material-analysis-controls textarea {
   min-height: 70px;
@@ -128,7 +126,7 @@
   color: #81939d;
   font-size: var(--fs-xs);
 }
-.material-analysis-draft input,
+.material-analysis-draft input:where(:not([type="checkbox"], [type="radio"])),
 .material-analysis-draft textarea {
   width: 100%;
   min-width: 0;
@@ -137,7 +135,6 @@
   border-radius: 7px;
   color: #edf2f4;
   background: #0b141a;
-  font: inherit;
 }
 .material-analysis-draft textarea {
   min-height: 60px;

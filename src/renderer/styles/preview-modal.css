@@ -198,7 +198,6 @@
 .image-duration-row button {
   border: 1px solid var(--line);
   color: #c9d5da;
-  background: #14212a;
 }
 .image-duration-row select {
   min-height: var(--btn-h-sm);
@@ -609,7 +608,7 @@
   color: #82949e;
   font-size: var(--fs-xs);
 }
-.zoom-segment-rows input,
+.zoom-segment-rows input:where(:not([type="checkbox"], [type="radio"])),
 .zoom-segment-rows select,
 .fixed-clip-export input {
   min-width: 0;
@@ -618,7 +617,6 @@
   border: 1px solid var(--line);
   border-radius: 7px;
   color: #edf2f4;
-  background: #0b141a;
 }
 .zoom-segment-rows .range-remove-button {
   color: #ffaaa0;
@@ -657,7 +655,6 @@
   border: 1px solid var(--line);
   border-radius: 7px;
   color: var(--text);
-  background: #0b141a;
 }
 .fixed-clip-export {
   display: grid;
