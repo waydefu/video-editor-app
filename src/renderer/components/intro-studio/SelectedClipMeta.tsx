@@ -1,4 +1,5 @@
 import { formatDuration } from "../../format";
+import { formatClockTenths } from "./helpers";
 import type { IntroStudioModel } from "./useIntroStudioModel";
 
 /** Metadata of the selected clip. */
@@ -16,7 +17,7 @@ export function SelectedClipMeta({
         <p>
           {selectedAsset?.kind === "IMAGE"
             ? `顯示 ${formatDuration(selected.outMs - selected.inMs)}`
-            : `${formatDuration(selected.inMs)} → ${formatDuration(selected.outMs)}`}{" "}
+            : `${formatClockTenths(selected.inMs)} → ${formatClockTenths(selected.outMs)}`}{" "}
           · {selected.reasons.join("／")}
         </p>
         {selected.eventSummary && <p className="semantic-summary">事件：{selected.eventSummary}</p>}

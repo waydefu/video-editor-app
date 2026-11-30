@@ -363,10 +363,12 @@
 /* body: segment list is the hero */
 .intro-main {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 .intro-segments {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   padding: 16px;
   border: 1px solid var(--line);
@@ -990,6 +992,7 @@
 /* aside: preview + colour grade */
 .intro-aside {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
 }
 .intro-preview-panel {
@@ -1175,4 +1178,17 @@
   color: var(--t2);
   font-size: var(--fs-sm);
   cursor: pointer;
+}
+.intro-page .ws-page__body {
+  overflow-x: hidden;
+}
+/* the last button's tooltip hangs to its left so it never widens the scroll area */
+.intro-more-menu-wrap .intro-icon-action[data-tooltip]::after {
+  left: auto;
+  right: 0;
+  transform: translate(0, 3px);
+}
+.intro-more-menu-wrap .intro-icon-action[data-tooltip]:hover::after,
+.intro-more-menu-wrap .intro-icon-action[data-tooltip]:focus-visible::after {
+  transform: translate(0, 0);
 }
