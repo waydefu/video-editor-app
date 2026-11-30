@@ -6,7 +6,7 @@ import {
   projectClockToSourceMs,
   sourceTimeToProjectClockMs,
 } from "../src/renderer/subtitle-playback";
-import type { ProjectManifest, SourceAsset, SubtitleCue } from "../src/shared/domain";
+import type { ProjectManifest, SourceAsset, SubtitleCue, TransitionDurationSec } from "../src/shared/domain";
 
 const asset = (id: string): SourceAsset =>
   ({
@@ -45,7 +45,8 @@ describe("subtitle project playback clock", () => {
   });
 
   it("uses next-clip ownership at an overlap and maps the same monotonic clock to its source offset", () => {
-    const withOverlap = { ...project, timelineTransitionSeconds: 1 } as ProjectManifest;
+    // 1s is deliberately outside TransitionDurationSec to get a 1s overlap.
+    const withOverlap = { ...project, timelineTransitionSeconds: 1 as unknown as TransitionDurationSec };
     const segments = buildSubtitlePlaybackSegments(withOverlap, "MAIN");
     expect(segments[0].ownershipEndMs).toBe(9_000);
     expect(playbackSegmentAt(segments, 9_000)?.asset.id).toBe("b");

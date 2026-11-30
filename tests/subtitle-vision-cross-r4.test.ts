@@ -21,7 +21,7 @@ const frame = (index: number): SubtitleVisionFrame => ({
 const provider: SubtitleVisionProvider = {
   kind: "OPENAI",
   version: "fixture",
-  analyzeBatch: vi.fn(async (frames) => ({
+  analyzeBatch: vi.fn(async (frames: readonly SubtitleVisionFrame[]) => ({
     drafts: frames.map((item) => ({
       frameId: item.id,
       startMs: item.timestampMs,

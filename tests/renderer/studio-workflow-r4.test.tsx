@@ -38,32 +38,35 @@ const install = (api: object) => Object.defineProperty(window, "sourceApp", { co
 const bgmPrefs = async () => ({ musicSuggestionDefaults: { includeTikTokTrending: false, royaltyFreeOnly: false } });
 
 describe("studio workflow regression", () => {
-  it("retains unsaved edits to other BGM tracks when saving one track", async () => {
+  it("saves every edited track and the source volume with one page-level save, without per-track buttons", async () => {
     let saved = project([track("one"), track("two")]);
     const updateBgmTrack = vi.fn(async (changed: BgmTrack) => {
       saved = { ...saved, bgmTracks: saved.bgmTracks.map((t) => (t.id === changed.id ? changed : t)) };
       return saved;
     });
-    install({ getUserPreferences: bgmPrefs, updateBgmTrack });
+    const setSourceAudioVolume = vi.fn(async (n: number) => ({ ...saved, sourceAudioVolumePercent: n }));
+    install({ getUserPreferences: bgmPrefs, updateBgmTrack, setSourceAudioVolume });
     function Harness() {
       const [p, setP] = useState(saved);
       return <BgmStudio project={p} timelineDurationMs={20000} onProjectUpdated={setP} />;
     }
     render(<Harness />);
+    expect(screen.queryByRole("button", { name: "保存此曲" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "保存原音" })).toBeNull();
+    expect(screen.queryByText("未保存")).toBeNull();
     const first = screen.getByText("01 · one.mp3").closest("article")!;
     const second = screen.getByText("02 · two.mp3").closest("article")!;
     fireEvent.change(within(first).getAllByRole("spinbutton").at(-1)!, { target: { value: "111" } });
     fireEvent.change(within(second).getAllByRole("spinbutton").at(-1)!, { target: { value: "222" } });
-    fireEvent.click(within(first).getByRole("button", { name: "保存此曲" }));
-    await waitFor(() => expect(updateBgmTrack).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(within(first).getByRole("button", { name: "保存此曲" })).toBeEnabled());
-    expect(within(second).getAllByRole("spinbutton").at(-1)).toHaveValue(222);
+    fireEvent.change(screen.getByLabelText("素材原音音量"), { target: { value: "150" } });
+    expect(screen.getByText("未保存")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
-    await waitFor(() => expect(updateBgmTrack).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(setSourceAudioVolume).toHaveBeenCalledWith(150));
     expect(updateBgmTrack.mock.calls.map(([t]) => [t.id, t.volumePercent])).toEqual([
       ["one", 111],
       ["two", 222],
     ]);
+    await waitFor(() => expect(screen.queryByText("未保存")).toBeNull());
   });
 
   it("protects source volume edits from background changes and saves only dirty ready tracks", async () => {

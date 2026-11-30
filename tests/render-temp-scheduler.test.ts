@@ -9,7 +9,7 @@ import {
 describe.runIf(process.platform === "win32")("multi-volume render TEMP scheduler", () => {
   it("defaults C to a 2 GiB soft reserve without treating 10 GiB free as fatal", () => {
     const status = describeRenderTempLocation({
-      config: { id: "secondary", path: "C:\\Render TEMP", role: "FALLBACK", enabled: true },
+      config: { id: "secondary", path: "C:\\Render TEMP", role: "FALLBACK" as const, enabled: true },
       freeBytes: 10 * GIB,
       capacityBytes: 512 * GIB,
       writable: true,
@@ -28,7 +28,7 @@ describe.runIf(process.platform === "win32")("multi-volume render TEMP scheduler
       capacityBytes: 500 * GIB,
     });
     const c = describeRenderTempLocation({
-      config: { id: "fallback", path: "C:\\Temp", role: "FALLBACK", enabled: true },
+      config: { id: "fallback", path: "C:\\Temp", role: "FALLBACK" as const, enabled: true },
       freeBytes: 75 * GIB,
       capacityBytes: 500 * GIB,
     });
@@ -46,7 +46,7 @@ describe.runIf(process.platform === "win32")("multi-volume render TEMP scheduler
           committedBytes: 3 * GIB,
         },
         {
-          config: { id: "secondary", path: "D:\\Render TEMP", role: "FALLBACK", enabled: true },
+          config: { id: "secondary", path: "D:\\Render TEMP", role: "FALLBACK" as const, enabled: true },
           freeBytes: 80 * GIB,
           capacityBytes: 500 * GIB,
           committedBytes: 10 * GIB,
@@ -80,7 +80,7 @@ describe.runIf(process.platform === "win32")("multi-volume render TEMP scheduler
         config: {
           id: "secondary",
           path: "D:\\Render TEMP",
-          role: "FALLBACK",
+          role: "FALLBACK" as const,
           enabled: true,
           allowFallback: false,
         },
@@ -117,7 +117,7 @@ describe.runIf(process.platform === "win32")("multi-volume render TEMP scheduler
         capacityBytes: 500 * GIB,
       }),
       describeRenderTempLocation({
-        config: { id: "secondary", path: "C:\\Temp", role: "FALLBACK", enabled: true },
+        config: { id: "secondary", path: "C:\\Temp", role: "FALLBACK" as const, enabled: true },
         freeBytes: 75 * GIB,
         capacityBytes: 500 * GIB,
       }),
@@ -151,7 +151,7 @@ describe.runIf(process.platform === "win32")("multi-volume render TEMP scheduler
 
   it("does not double-spend free space when TEMP and final output share C", () => {
     const status = describeRenderTempLocation({
-      config: { id: "secondary", path: "C:\\Temp", role: "FALLBACK", enabled: true },
+      config: { id: "secondary", path: "C:\\Temp", role: "FALLBACK" as const, enabled: true },
       freeBytes: 75 * GIB,
       capacityBytes: 500 * GIB,
     });

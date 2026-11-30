@@ -300,12 +300,6 @@
 .bgm-fields label:last-of-type input {
   grid-column: 1;
 }
-.save-track-button {
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  color: var(--t1);
-  background: var(--s3);
-  cursor: pointer;
-}
 .bgm-summary {
   grid-template-columns: auto minmax(250px, auto) minmax(260px, 1fr) !important;
 }

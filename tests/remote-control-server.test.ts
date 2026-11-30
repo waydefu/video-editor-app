@@ -2,7 +2,7 @@ import { request as httpRequest, type ClientRequest, type IncomingMessage } from
 import { Script } from "node:vm";
 import QRCode from "qrcode";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ConcatRenderRequest } from "../src/shared/domain";
+import type { ConcatRenderRequest, ConcatRenderResult } from "../src/shared/domain";
 import { RemoteControlServer } from "../src/main/services/remote-control-server";
 import { RenderCommandState } from "../src/main/services/render-command-state";
 
@@ -235,7 +235,9 @@ describe("RemoteControlServer", () => {
 
   it("R2-01: an authenticated command whose body completes after stop is rejected before dispatch", async () => {
     const state = new RenderCommandState("LAN Project");
-    const startPrepared = vi.fn(async () => undefined);
+    const startPrepared = vi.fn(async (): Promise<ConcatRenderResult> => {
+      throw new Error("must not dispatch");
+    });
     state.setHandlers({ startPrepared, resumeCheckpoint: vi.fn(), cancel: vi.fn() });
     state.prepare(
       {

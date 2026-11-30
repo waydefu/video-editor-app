@@ -30,14 +30,14 @@ describe("subtitle vision orchestration", () => {
     const provider: SubtitleVisionProvider = {
       kind: "OPENAI",
       version: "mock-v1",
-      analyzeBatch: vi.fn(async (frames) => ({
+      analyzeBatch: vi.fn(async (frames: readonly SubtitleVisionFrame[]) => ({
         drafts: frames.map((item) => ({
           frameId: item.id,
           startMs: item.timestampMs,
           endMs: item.timestampMs + 900,
           text: `畫面 ${item.id}`,
           confidence: 0.8,
-          provenance: ["VISIBLE"],
+          provenance: ["VISIBLE" as const],
         })),
         inputTokens: 10,
         outputTokens: 5,

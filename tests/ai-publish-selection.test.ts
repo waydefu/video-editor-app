@@ -32,7 +32,7 @@ function projectFixture() {
   const introA = source("a", "片頭人物.mp4");
   const introB = source("b", "片頭景觀.mp4");
   const main = source("c", "正片內容.mp4");
-  const project = {
+  const project: ProjectManifest = {
     schemaVersion: 16,
     id: "publish-selection",
     name: "AI 發布候選",
@@ -44,6 +44,7 @@ function projectFixture() {
     updatedAt: "2026-09-01T00:00:00.000Z",
     sources: [introA, introB, main],
     timelineOrder: [main.id],
+    timelineTransitionSeconds: 0.3,
     pendingAssetIds: [],
     excludedMainAssetIds: [],
     recentMainRemovals: [],
@@ -73,13 +74,32 @@ function projectFixture() {
     recentIntroRemovals: [],
     placementDecisions: [],
     mediaInsertions: [],
+    colorSettings: { introPresetId: "NATURAL", applyToMain: false },
+    mainStartCue: { enabled: true, durationMs: 650 },
+    photoSoundEffect: {
+      id: "DUNES_CAMERA_SHUTTER_CLICK_14671",
+      displayName: "相機快門效果音（SFX）",
+      sourceProject: "licensed",
+      sourceUrl: "",
+      licenseUrl: "",
+      sha256: "0AC71ECABF302784F5FFB9483C2939C46B1784AA0D016A322CB6D1A0ECA07B93",
+      volumePercent: 70,
+    },
+    aiStoryContext: {
+      topic: "",
+      locations: [],
+      people: [],
+      storySummary: "",
+      audiencePromise: "",
+      subtitleLanguage: "zh",
+    },
     bgmTracks: [],
     sourceAudioVolumePercent: 100,
     subtitleCues: [],
     timelineRevision: 1,
     subtitleTimelineRevision: 1,
     audioMixPolicy: "ORIGINAL_PLUS_BGM_LIMITED_0_95",
-  } as ProjectManifest;
+  };
   return { project, introA, introB, main };
 }
 describe("AI publish visual candidate selection", () => {
