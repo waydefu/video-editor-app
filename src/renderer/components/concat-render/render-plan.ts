@@ -192,10 +192,6 @@ export function renderFailureMessage(reason: unknown): { message: string; cancel
   return { message: cancelled ? "已取消產出；未留下不完整的輸出檔。" : message, cancelled };
 }
 
-export function errorMessage(reason: unknown): string {
-  return reason instanceof Error ? reason.message : String(reason);
-}
-
 export interface RenderRequestSettings {
   outputToken: string | undefined;
   renderItems: readonly RenderItem[];
