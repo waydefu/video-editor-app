@@ -363,7 +363,7 @@ export function YoutubeUploadModal({
               複製連結
             </button>
             <button
-              className="youtube-connect-button"
+              className="btn btn--secondary btn--md"
               type="button"
               onClick={() => void window.sourceApp.openYoutubeVideo(result.videoId)}
             >
@@ -502,7 +502,7 @@ export function YoutubeUploadModal({
                   返回修改
                 </button>
                 <button
-                  className="youtube-connect-button"
+                  className="btn btn--secondary btn--md"
                   type="button"
                   disabled={!reviewConfirmed || !uploadReady}
                   onClick={() => void startUpload()}

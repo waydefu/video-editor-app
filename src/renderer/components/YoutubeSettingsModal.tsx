@@ -171,7 +171,7 @@ export function YoutubeSettingsModal({ onClose, onSettingsChanged }: Props) {
               ) : (
                 <>
                   <button
-                    className="youtube-connect-button"
+                    className="btn btn--secondary btn--md"
                     type="button"
                     disabled={!snapshot.clientConfigured || connecting || busy}
                     onClick={() => void connect()}
@@ -272,7 +272,7 @@ export function YoutubeSettingsModal({ onClose, onSettingsChanged }: Props) {
                 MP4，仍由您確認分區、標題、版權與發布。
               </p>
               <button
-                className="bilibili-upload-button"
+                className="btn btn--secondary btn--md"
                 type="button"
                 disabled={Boolean(portalBusy)}
                 onClick={() => void openPortal("BILIBILI")}
@@ -287,7 +287,7 @@ export function YoutubeSettingsModal({ onClose, onSettingsChanged }: Props) {
                 與核准的發布權限，本版維持官方頁面人工確認。
               </p>
               <button
-                className="tiktok-upload-button"
+                className="btn btn--secondary btn--md"
                 type="button"
                 disabled={Boolean(portalBusy)}
                 onClick={() => void openPortal("TIKTOK")}
