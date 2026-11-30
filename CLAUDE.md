@@ -38,7 +38,7 @@ CI：`.github/workflows/ci.yml`（job `verify`，矩陣 ffmpeg `8.1.2` 與 `late
 - `tests/`：vitest 測試（約 88 個項目）；`tests/renderer/` 是 React 元件測試、`tests/shared/` 是共用函式測試。
 - `docs/`：文件（見下）。
 - `scripts/`：開發、清理、冒煙、截圖、打包與各版本驗證用腳本（`.mjs`／`.cjs`／`.ps1`）。
-- 根目錄：`README.md`、`CURRENT_PRODUCT_SPEC.md`（產品規格入口）、`vite.config.mts`、`vitest.config.mts`、`tsconfig.main.json`、`tsconfig.renderer.json`、`tsconfig.tests.json`（只做型別檢查，涵蓋 `tests/`）。
+- 根目錄：`README.md`（產品簡介）、`CURRENT_PRODUCT_SPEC.md`（產品規格入口）、`vite.config.mts`、`vitest.config.mts`、`tsconfig.main.json`、`tsconfig.renderer.json`、`tsconfig.tests.json`（只做型別檢查，涵蓋 `tests/`）。
 
 ## 不要整份讀（先 Grep 定位，再用 offset/limit 分段讀）
 
@@ -49,13 +49,13 @@ CI：`.github/workflows/ci.yml`（job `verify`，矩陣 ffmpeg `8.1.2` 與 `late
 | `src/main/services/concat-render.ts`      | 4146              |
 | `src/main/ipc.ts`                         | 3448              |
 | `src/shared/domain.ts`                    | 2556              |
-| `README.md`                               | 629 行（約 90KB） |
 | `CURRENT_PRODUCT_SPEC.md`                 | 347 行（約 58KB） |
 
 （行數為 2026-11-23 以 `wc -l` 實測，之後會變動。）
 
 ## docs/ 簡述
 
+- `README_HISTORY.md`：2026-11-30 以前的舊版 README（各版本發布紀錄，含 v0.78 之前的歷史）。
 - `adr/`：架構決策紀錄（`0001-…` 起編號，另有一份 `ADR-011-…`）。
 - `*_REPORT.md`（`V080_`～`V088_` 等）：各版本的復原／驗證報告。
 - `*WORKING_NOTES*.md`（`PERF_`、`RESOURCE_…_V077`、`V088_SUBTITLE_REVIEW_`）：特定版本的工作筆記，內容多半綁定舊版本；是否完全過時：未確認。
