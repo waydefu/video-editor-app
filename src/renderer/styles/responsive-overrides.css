@@ -40,7 +40,7 @@
 }
 .hero--loaded h1 {
   margin: 0 0 8px;
-  font-size: 1.333rem;
+  font-size: 20px;
   overflow-wrap: anywhere;
 }
 .hero--loaded .hero-actions {
@@ -61,7 +61,7 @@
   box-shadow: none;
 }
 .hero--loaded .hero-summary strong {
-  font-size: 1rem;
+  font-size: 18px;
   overflow-wrap: anywhere;
 }
 .library-section {
@@ -89,7 +89,7 @@
   padding: 8px 12px;
 }
 .subtitle-review-modal > .modal-header h2 {
-  font-size: 1.168rem;
+  font-size: var(--fs-xl);
 }
 .subtitle-review-modal > .modal-header .eyebrow {
   display: none;
@@ -123,7 +123,7 @@
   line-height: 1.5;
 }
 .standalone-subtitle-review__shortcuts {
-  font-size: 0.778rem;
+  font-size: 14px;
   line-height: 1.5;
 }
 .standalone-subtitle-review :is(time, .standalone-subtitle-review__list, .standalone-subtitle-review__playback) {

@@ -165,11 +165,9 @@ export function ModalHost({
       {showRemoteControl && <RemoteControlModal onClose={() => setShowRemoteControl(false)} />}
       {showDisplaySettings && (
         <DisplaySettingsModal
-          textSize={ui.uiTextSize}
           zoomPercent={ui.uiZoom}
           showGridOutputTimes={ui.showGridOutputTimes}
           gridOutputIncludeIntro={ui.gridOutputIncludeIntro}
-          onTextSizeChange={ui.setUiTextSize}
           onZoomChange={ui.setUiZoom}
           onShowGridOutputTimesChange={ui.changeShowGridOutputTimes}
           onGridOutputIncludeIntroChange={ui.changeGridOutputIncludeIntro}
