@@ -13,7 +13,7 @@ import {
   type SourceAsset,
 } from "../../src/shared/domain";
 import { App } from "../../src/renderer/App";
-import { UI_TEXT_SIZE_STORAGE_KEY, UI_ZOOM_STORAGE_KEY } from "../../src/renderer/ui-preferences";
+import { UI_ZOOM_STORAGE_KEY } from "../../src/renderer/ui-preferences";
 
 const video: SourceAsset = {
   id: "a".repeat(64),
@@ -749,9 +749,7 @@ function mockApi(initialProject: ProjectManifest = project): AppApi {
 beforeEach(() => {
   vi.restoreAllMocks();
   window.localStorage.clear();
-  document.documentElement.style.removeProperty("font-size");
   document.documentElement.style.removeProperty("zoom");
-  delete document.documentElement.dataset.uiTextSize;
   vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
   Object.defineProperty(window, "IntersectionObserver", { configurable: true, value: ImmediateIntersectionObserver });
@@ -959,20 +957,14 @@ describe("App source workflow", () => {
     expect(redo).toHaveAttribute("title", "重做下一步（Ctrl+Y）");
   });
 
-  it("changes text and overall UI zoom from Settings, supports Ctrl shortcuts, and restores both", async () => {
+  it("changes the overall UI zoom from Settings, supports Ctrl shortcuts, and restores it", async () => {
     render(<App />);
     await screen.findByRole("heading", { level: 1, name: project.name });
-    expect(document.documentElement).toHaveStyle({ fontSize: "18px" });
+    expect(document.documentElement).toHaveStyle({ zoom: "1" });
 
     fireEvent.click(screen.getByRole("button", { name: "Aa 設定" }));
     const dialog = await screen.findByRole("dialog", { name: "介面顯示設定" });
-    expect(within(dialog).getByRole("radio", { name: /超大/ })).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole("radio", { name: /特大/ }));
-    expect(document.documentElement).toHaveStyle({ fontSize: "26px" });
-    expect(window.localStorage.getItem(UI_TEXT_SIZE_STORAGE_KEY)).toBe("26");
-    fireEvent.click(within(dialog).getByRole("radio", { name: /清楚/ }));
-    expect(document.documentElement).toHaveStyle({ fontSize: "20px" });
-    expect(window.localStorage.getItem(UI_TEXT_SIZE_STORAGE_KEY)).toBe("20");
+    expect(within(dialog).queryByRole("radio", { name: /超大/ })).not.toBeInTheDocument();
     expect(within(dialog).getByText("河內旅行影片_001.MOV")).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "放大介面" }));
     expect(document.documentElement).toHaveStyle({ zoom: "1.1" });
@@ -985,7 +977,6 @@ describe("App source workflow", () => {
     cleanup();
     render(<App />);
     await screen.findByRole("heading", { level: 1, name: project.name });
-    expect(document.documentElement).toHaveStyle({ fontSize: "20px" });
     expect(document.documentElement).toHaveStyle({ zoom: "1.1" });
   });
 

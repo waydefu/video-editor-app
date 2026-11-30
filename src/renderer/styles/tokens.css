@@ -1,23 +1,30 @@
 /*
- * Design tokens (all declared on :root; this file loads first).
+ * Design tokens (all declared on :root; this file loads first). Spec: DESIGN_DIRECTION.md
  *
- * Color
- *   --bg, --panel, --panel-soft, --surface-raised   surfaces, darkest to lightest
- *   --line, --border-color                          hairline borders (0.09 / 0.12 white alpha)
- *   --text-primary                                  main text
- *   --muted                                         secondary text (canonical)
- *   --text-muted                                    deprecated alias of --muted
- *   --accent, --accent-dark                         lime brand accent and its dark ink
- *   --cyan, --accent-purple, --accent-pink          secondary accents
- *   --primary-color/-hover/-pressed                 blue primary button states
- *   --secondary-color                               secondary button fill
- *   --warning-color, --danger, --danger-color       status colors (--danger and --danger-color
- *                                                   have different values; do not merge
- *                                                   without a visual review)
- *   --disabled-color, --focus-ring, --shadow
- * Shape / size
- *   --button-radius(-sm), --card-radius, --btn-h-{lg,md,sm}, --btn-px-{lg,md,sm}
- * Spacing (--space-1..6) and font size (--fs-xs..2xl)
+ * Surfaces (dark, darkest to lightest)
+ *   --s0 app background  --s1 panel  --s2 card / input  --s3 hover / popover / secondary button
+ *   --s4 modal (+ 1px --line-strong)  --s-media video well (#000)
+ *   Legacy aliases: --bg=s0, --panel=s1, --panel-soft=s2, --surface-raised=s3
+ * Lines: --line (divider), --line-strong (emphasis border), --border-color (control border)
+ * Text:  --t1 primary, --t2 secondary, --t3 helper (= --muted), --t4 disabled only
+ *   Legacy aliases: --text-primary=t1, --muted=t3, --text-muted=muted, --disabled-color=t4
+ * Primary action: --primary-color / -hover / -pressed (blue, white text). Only one action color.
+ * Brand / selection: --accent (lime) for logo, selection frame, playhead, progress, focus highlight.
+ *   NEVER as a button fill. --accent-dark is the ink for text on lime.
+ * Semantic: --success/-bg, --warning/-bg (--warning-color alias), --danger-text (--danger alias) /
+ *   --danger-solid (--danger-color alias) / --danger-bg, --info/-bg
+ * Media type (3px bars, 8px dots, tags only): --media-video, --media-photo, --media-bgm,
+ *   --media-sfx, --media-subtitle   (--cyan / --accent-purple / --accent-pink are legacy accents)
+ * Type scale (px, html base is 14px at 100% zoom): --fs-xs 12 caption, --fs-sm 13 label/body,
+ *   --fs-md 13 body, --fs-lg 14 body-lg / section title, --fs-xl 16 panel/modal title,
+ *   --fs-2xl 20 page title, --fs-stat 18 tabular figures. Line heights: --lh-caption 16,
+ *   --lh-body 20, --lh-body-lg 22, --lh-title 24, --lh-page 28. Use .tabular for numbers/timecodes.
+ * Spacing: --sp-0..--sp-9 = 2,4,8,12,16,20,24,32,40 (legacy --space-1..6 = 4,8,12,16,24,32)
+ * Radius: --r-chip 4, --r-control 6 (= --button-radius), --r-card 8 (= --card-radius), --r-modal 12,
+ *   --r-pill 999 (status pills only)
+ * Elevation: --e1 border only, --e2 popover, --e3 modal (= --shadow); --scrim modal overlay
+ * Controls: --control-h 32 (input/select/btn-md), --btn-h-{lg 40, md 32, sm 28}
+ * Focus: --focus-color #60a5fa; --focus-ring is a box-shadow (2px ring with 2px offset)
  *
  * Not defined here (runtime or inline-style variables): --preview-aspect, --range-in, --range-out.
  * Referenced without a definition (resolves to the inherited value): --text, --primary, --surface.
@@ -26,55 +33,114 @@
   color-scheme: dark;
   font-family: "Segoe UI", "Microsoft JhengHei UI", "Microsoft JhengHei", "微軟正黑體", sans-serif;
   color: #edf2f6;
-  background: #081016;
+  background: #0a1118;
   font-synthesis: weight;
-  --bg: #081016;
-  --panel: #101a22;
-  --panel-soft: #14212b;
-  --line: rgba(255, 255, 255, 0.09);
-  --muted: #92a2af;
+
+  /* surfaces */
+  --s0: #0a1118;
+  --s1: #101a22;
+  --s2: #14212b;
+  --s3: #1b2a34;
+  --s4: #1f2f3a;
+  --s-media: #000;
+  --line: rgba(255, 255, 255, 0.08);
+  --line-strong: rgba(255, 255, 255, 0.14);
+  --border-color: rgba(255, 255, 255, 0.12);
+  /* text */
+  --t1: #edf2f6;
+  --t2: #b4c1cb;
+  --t3: #92a2af;
+  --t4: #667680;
+  /* brand / action */
   --accent: #c6f36b;
   --accent-dark: #17220d;
+  --primary-color: #2f6feb;
+  --primary-hover: #3d7cf5;
+  --primary-pressed: #1f5ad1;
+  --focus-color: #60a5fa;
+  /* semantic */
+  --success: #3fcf8e;
+  --success-bg: rgba(63, 207, 142, 0.12);
+  --warning: #f5a524;
+  --warning-bg: rgba(245, 165, 36, 0.12);
+  --danger-text: #ff7a70;
+  --danger-solid: #d93f3a;
+  --danger-bg: rgba(239, 83, 80, 0.12);
+  --info: #60a5fa;
+  --info-bg: rgba(96, 165, 250, 0.12);
+  /* media type */
+  --media-video: #5cc8d0;
+  --media-photo: #9b7cf6;
+  --media-bgm: #d9a44a;
+  --media-sfx: #e06ba0;
+  --media-subtitle: #a3b8ff;
+  /* type scale */
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs-md: 13px;
+  --fs-lg: 14px;
+  --fs-xl: 16px;
+  --fs-2xl: 20px;
+  --fs-stat: 18px;
+  --lh-caption: 16px;
+  --lh-body: 20px;
+  --lh-body-lg: 22px;
+  --lh-title: 24px;
+  --lh-page: 28px;
+  /* spacing */
+  --sp-0: 2px;
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-7: 32px;
+  --sp-8: 40px;
+  /* radius */
+  --r-chip: 4px;
+  --r-control: 6px;
+  --r-card: 8px;
+  --r-modal: 12px;
+  --r-pill: 999px;
+  /* elevation */
+  --e1: 0 0 0 1px var(--line);
+  --e2: 0 8px 24px rgba(0, 0, 0, 0.45), 0 0 0 1px var(--line-strong);
+  --e3: 0 24px 64px rgba(0, 0, 0, 0.55), 0 0 0 1px var(--line-strong);
+  --scrim: rgba(4, 8, 12, 0.72);
+
+  /* legacy names (kept working) */
+  --bg: var(--s0);
+  --panel: var(--s1);
+  --panel-soft: var(--s2);
+  --surface-raised: var(--s3);
+  --text-primary: var(--t1);
+  --muted: var(--t3);
+  --text-muted: var(--muted); /* deprecated alias, use --muted */
+  --disabled-color: var(--t4);
+  --secondary-color: var(--s3);
   --cyan: #78d7dd;
-  --primary-color: #2563eb;
-  --primary-hover: #1d4ed8;
-  --primary-pressed: #1e40af;
-  --secondary-color: #233341;
   --accent-purple: #9b7cf6;
   --accent-pink: #ec6aa6;
-  --warning-color: #f5a524;
-  --danger: #ff746a;
-  --danger-color: #ef5350;
-  --disabled-color: #667680;
-  --text-primary: #edf2f6;
-  --text-muted: var(--muted); /* deprecated alias, use --muted */
-  --surface-raised: #1b2a34;
-  --border-color: rgba(255, 255, 255, 0.12);
-  --button-radius: 8px;
-  --button-radius-sm: 6px;
+  --warning-color: var(--warning);
+  --danger: var(--danger-text);
+  --danger-color: var(--danger-solid);
+  --button-radius: var(--r-control);
+  --button-radius-sm: var(--r-control);
+  --card-radius: var(--r-card);
+  --control-h: 32px;
   --btn-h-lg: 40px;
-  --btn-h-md: 34px;
+  --btn-h-md: 32px;
   --btn-h-sm: 28px;
-  --btn-px-lg: 18px;
-  --btn-px-md: 14px;
+  --btn-px-lg: 16px;
+  --btn-px-md: 12px;
   --btn-px-sm: 10px;
-  --card-radius: 12px;
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
   --space-4: 16px;
   --space-5: 24px;
   --space-6: 32px;
-  --fs-xs: 0.6875rem;
-  --fs-sm: 0.75rem;
-  --fs-md: 0.8125rem;
-  --fs-lg: 0.9375rem;
-  --fs-xl: 1.125rem;
-  --fs-2xl: 1.5rem;
-  --focus-ring: 0 0 0 3px rgba(96, 165, 250, 0.42);
-  --shadow: 0 26px 70px rgba(0, 0, 0, 0.36);
-}
-
-* {
-  box-sizing: border-box;
+  --focus-ring: 0 0 0 2px var(--s0), 0 0 0 4px var(--focus-color);
+  --shadow: var(--e3);
 }

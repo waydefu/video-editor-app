@@ -1,0 +1,140 @@
+/*
+ * Form controls: one 32px look for input / select / textarea / checkbox / radio.
+ * Applied by element selectors scoped to #root (specificity beats legacy per-component looks on
+ * colour, border, radius and font only; width, margin and grid placement stay with the component).
+ * Excluded: range, color, file, hidden and button-like inputs.
+ */
+#root
+  :is(input, select, textarea):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(
+    [type="file"]
+  ):not([type="hidden"]):not([type="button"]):not([type="submit"]):not([type="reset"]) {
+  min-height: var(--control-h);
+  padding: 0 10px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--r-control);
+  background-color: var(--s2);
+  color: var(--t1);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-body);
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease;
+}
+#root textarea {
+  min-height: 64px;
+  padding: 6px 10px;
+  resize: vertical;
+}
+#root :is(input, select, textarea)::placeholder {
+  color: var(--t3);
+  opacity: 1;
+}
+#root input[type="number"],
+#root input[type="time"],
+#root input[type="date"] {
+  font-variant-numeric: tabular-nums;
+}
+#root
+  :is(input, select, textarea):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(
+    [type="file"]
+  ):not([type="hidden"]):hover:not(:disabled):not(:focus) {
+  border-color: rgba(255, 255, 255, 0.22);
+}
+#root
+  :is(input, select, textarea):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(
+    [type="file"]
+  ):not([type="hidden"]):focus {
+  outline: none;
+  border-color: var(--focus-color);
+  box-shadow: 0 0 0 2px rgba(96, 165, 250, 0.35);
+}
+
+/* Select: custom arrow, no native chrome */
+#root select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 0 28px 0 10px;
+  background-color: var(--s2);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23b4c1cb' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  background-size: 16px 16px;
+  cursor: pointer;
+  text-overflow: ellipsis;
+}
+#root select[multiple],
+#root select[size]:not([size="1"]) {
+  padding: 4px;
+  background-image: none;
+}
+#root select option,
+#root select optgroup {
+  background: var(--s3);
+  color: var(--t1);
+}
+
+/* Disabled */
+#root :is(input, select, textarea):disabled {
+  border-color: var(--line);
+  background-color: var(--s3);
+  color: var(--t4);
+  cursor: not-allowed;
+  opacity: 1;
+}
+#root select:disabled {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23667680' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+
+/* Checkbox / radio */
+#root input[type="checkbox"],
+#root input[type="radio"] {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  min-width: 16px;
+  min-height: 16px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: var(--r-chip);
+  background: var(--s2) center / 12px 12px no-repeat;
+  vertical-align: middle;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease;
+}
+#root input[type="radio"] {
+  border-radius: 50%;
+}
+#root input[type="checkbox"]:hover:not(:disabled),
+#root input[type="radio"]:hover:not(:disabled) {
+  border-color: rgba(255, 255, 255, 0.5);
+}
+#root input[type="checkbox"]:checked {
+  border-color: var(--primary-color);
+  background-color: var(--primary-color);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E");
+}
+#root input[type="radio"]:checked {
+  border-color: var(--primary-color);
+  background-color: var(--primary-color);
+  background-image: radial-gradient(circle, #fff 0 3px, transparent 3.5px);
+}
+#root input[type="checkbox"]:focus-visible,
+#root input[type="radio"]:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+#root input[type="checkbox"]:disabled,
+#root input[type="radio"]:disabled {
+  border-color: var(--line);
+  background-color: var(--s3);
+  cursor: not-allowed;
+}
+#root input[type="checkbox"]:disabled:checked,
+#root input[type="radio"]:disabled:checked {
+  background-color: #3a4a56;
+}
