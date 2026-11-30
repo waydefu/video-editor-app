@@ -33,7 +33,7 @@ CI：`.github/workflows/ci.yml`（job `verify`，矩陣 ffmpeg `8.1.2` 與 `late
 ## 目錄地圖
 
 - `src/main/`：Electron 主程序。`main.ts` 啟動、`preload.ts` 橋接 API、`ipc.ts` 所有 IPC handler、`services/` 約 74 個檔案（轉檔、字幕、AI、偏好設定、專案儲存等）。
-- `src/renderer/`：React UI。`App.tsx`、`styles.css`、`components/`（約 36 個元件）。
+- `src/renderer/`：React UI。`App.tsx`、`styles.css`（只是依序 `@import` `styles/` 下 22 個分區 CSS 的入口；改樣式請改對應分區檔，色彩變數在 `styles/tokens.css`）、`components/`（約 36 個元件）。
 - `src/shared/`：main 與 renderer 共用的型別（`domain.ts`）與純函式規則（排序、時間軸、字幕文字、輸出畫布等）。
 - `tests/`：vitest 測試（約 88 個項目）；`tests/renderer/` 是 React 元件測試、`tests/shared/` 是共用函式測試。
 - `docs/`：文件（見下）。
@@ -44,7 +44,8 @@ CI：`.github/workflows/ci.yml`（job `verify`，矩陣 ffmpeg `8.1.2` 與 `late
 
 | 檔案                                            | 行數              |
 | ----------------------------------------------- | ----------------- |
-| `src/renderer/styles.css`                       | 9869              |
+| `src/renderer/styles/subtitle-studio.css`       | 1292              |
+| `src/renderer/styles/intro-studio.css`          | 1123              |
 | `src/renderer/components/ConcatRenderModal.tsx` | 4212              |
 | `src/main/services/concat-render.ts`            | 4146              |
 | `src/renderer/components/SubtitleStudio.tsx`    | 3014              |
