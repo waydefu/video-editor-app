@@ -32,8 +32,11 @@ function exportText(text: string): void {
   const a = document.createElement("a");
   a.href = url;
   a.download = "youtube-description.txt";
+  document.body.append(a);
   a.click();
-  URL.revokeObjectURL(url);
+  a.remove();
+  // Revoke after the browser has had a chance to start the download.
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function AiPublishStudio({ project, onProjectUpdated, onClose }: Props) {
