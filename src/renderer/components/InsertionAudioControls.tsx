@@ -7,6 +7,7 @@ import {
   type SourceAsset,
 } from "../../shared/domain";
 import { normalizeInsertionAudioSettings } from "../../shared/insertion-audio-plan";
+import { userErrorMessage } from "../user-error";
 
 interface Props {
   project: ProjectManifest;
@@ -44,7 +45,7 @@ export function InsertionAudioControls({
       if (onSave) await onSave(next);
       else onProjectUpdated(await window.sourceApp.setInsertionAudio(scope, instanceId, next));
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setBusy(false);
     }

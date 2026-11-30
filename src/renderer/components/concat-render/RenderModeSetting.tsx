@@ -113,7 +113,7 @@ export function RenderModeSetting({
             <small>
               依實際啟動測試與本機效能資料優先 H.264 硬體編碼；目前選擇
               {hardwareCapabilities ? ` ${hardwareCapabilities.recommendedVideoCodec}` : "會在探測完成後決定"}
-              。依 CPU、GPU、RAM、 Commit 與 SSD 餘量動態調整 2–4 個工作，不會為提高速度犧牲 OOM 安全保留。
+              。依 CPU、GPU、RAM、 Commit 與 SSD 餘量動態調整 2–4 個工作，不會為提高速度犧牲記憶體不足的安全保留。
             </small>
           </span>
         </label>

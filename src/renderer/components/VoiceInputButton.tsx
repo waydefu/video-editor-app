@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { VoiceInputLanguage } from "../../shared/domain";
+import { userErrorMessage } from "../user-error";
 
 interface Props {
   language: VoiceInputLanguage;
@@ -95,7 +96,7 @@ export function VoiceInputButton({ language, disabled, onTranscript, onError }: 
             });
             onTranscript(result.text);
           } catch (reason) {
-            onError(reason instanceof Error ? reason.message : String(reason));
+            onError(userErrorMessage(reason));
           } finally {
             setRecognizing(false);
           }
@@ -113,9 +114,7 @@ export function VoiceInputButton({ language, disabled, onTranscript, onError }: 
       onError(
         name === "NotAllowedError"
           ? "Windows 或 App 尚未允許使用麥克風；請在隱私權設定開啟權限後重試。"
-          : reason instanceof Error
-            ? reason.message
-            : String(reason),
+          : userErrorMessage(reason),
       );
     } finally {
       startingRef.current = false;

@@ -249,15 +249,18 @@ export function VisualAnalysisPanel({
             原始 {visualProgress.rawFrames} · 場景 {visualProgress.sceneFrames} · 去重{" "}
             {visualProgress.deduplicatedFrames} · 已送出 {visualProgress.sentFrames} 張
           </span>
-          <span>
-            請求 {visualProgress.requests} · 經過 {formatDuration(visualProgress.elapsedMs)} · Token{" "}
-            {visualProgress.tokens} · 快取命中 {visualProgress.cacheHits}
-          </span>
-          <span>暫存 {visualProgress.temporaryBytes.toLocaleString()} bytes</span>
-          <span>
-            {visualProgress.phase} {visualProgress.mode}{" "}
-            {visualProgress.modelId ? `模型 ${visualProgress.modelId}` : ""}
-          </span>
+          <span>經過 {formatDuration(visualProgress.elapsedMs)}</span>
+          <details>
+            <summary>詳細資訊</summary>
+            <span>
+              請求 {visualProgress.requests} · Token {visualProgress.tokens} · 快取命中 {visualProgress.cacheHits}
+            </span>
+            <span>暫存 {visualProgress.temporaryBytes.toLocaleString()} bytes</span>
+            <span>
+              {visualProgress.phase} {visualProgress.mode}{" "}
+              {visualProgress.modelId ? `模型 ${visualProgress.modelId}` : ""}
+            </span>
+          </details>
           <button
             type="button"
             className="secondary-button"

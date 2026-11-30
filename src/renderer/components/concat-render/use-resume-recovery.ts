@@ -19,6 +19,7 @@ import {
   selectWizardMoves,
   totalMoveBytes,
 } from "./storage-derivations";
+import { userErrorMessage } from "../../user-error";
 
 /**
  * Unfinished-render recovery: the resume offer, its compatibility/storage analysis, the TEMP space
@@ -87,9 +88,9 @@ export function useResumeRecovery({
         ? `紀錄中有 ${resumeOffer.recordedCompletedSegmentCount ?? resumeOffer.completedSegmentCount} 個完成片段，但其中 ${missingRecorded} 個實體檔案已遺失；續轉時會重新建立缺失片段。`
         : `可沿用 ${resumeOffer.completedSegmentCount}/${resumeOffer.totalSegmentCount} 個目前存在的片段；正式使用前仍會逐檔驗證。`;
     const recoveryNotice = resumeOffer.legacyRecoveryProtected
-      ? "舊 checkpoint 與片段會作為唯讀復原來源，先驗證再建立 v0.82 的獨立工作狀態。"
+      ? "舊 checkpoint 與片段會作為唯讀復原來源，先驗證再建立獨立的工作狀態。"
       : resumeOffer.recoverySourcePreserved
-        ? "v0.79 原始復原資料會保留不變。"
+        ? "原始復原資料會保留不變。"
         : "";
     if (
       confirmBeforeResume &&
@@ -111,7 +112,7 @@ export function useResumeRecovery({
       setHistoryRefreshKey((value) => value + 1);
     } catch (reason) {
       if (!mountedRef.current) return;
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
       setResumeOffer(await window.sourceApp.getConcatRenderResumeOffer?.());
     } finally {
       if (mountedRef.current) setRendering(false);
@@ -140,7 +141,7 @@ export function useResumeRecovery({
     } catch (reason) {
       if (mountedRef.current) {
         setResumeCompatibility(undefined);
-        setError(reason instanceof Error ? reason.message : String(reason));
+        setError(userErrorMessage(reason));
       }
     } finally {
       if (mountedRef.current) setResumeAnalysisBusy(false);
@@ -177,7 +178,7 @@ export function useResumeRecovery({
       });
       applyArtifactActionResult(result);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setStorageActionBusy(false);
     }
@@ -190,7 +191,7 @@ export function useResumeRecovery({
     if (resumeOffer && analyzeStorage) {
       void analyzeStorage(resumeOffer.checkpointId)
         .then(setResumeStorageAnalysis)
-        .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
+        .catch((reason: unknown) => setError(userErrorMessage(reason)));
     }
     setBackgroundNotice(
       result.action === "DELETE"
@@ -240,7 +241,7 @@ export function useResumeRecovery({
       if (allowAutoResume && storageWizardAutoResume && analysis.canResumeWithoutCleanup)
         await resumeRender(false, remap.checkpointId, refreshedCompatibility);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setStorageActionBusy(false);
     }
@@ -279,7 +280,7 @@ export function useResumeRecovery({
         await resumeRender(false, result.checkpointId, refreshedCompatibility);
       }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setStorageActionBusy(false);
     }
@@ -306,7 +307,7 @@ export function useResumeRecovery({
       setRemapFromRoot("");
       setBackgroundNotice(`已驗證並重新對應 ${remapped.remappedSegmentCount} 個完成片段；原始資料未搬移。`);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setRemapBusy(false);
     }
@@ -315,7 +316,7 @@ export function useResumeRecovery({
   const discardResume = async () => {
     if (!resumeOffer || !window.sourceApp.discardConcatRenderResume) return;
     if (resumeOffer.legacyRecoveryProtected) {
-      setError("v0.79 原始續轉資料受保護，不能在此刪除。請先選擇接續上次轉檔，由 v0.80 驗證後建立獨立工作狀態。");
+      setError("原始續轉資料受保護，不能在此刪除。請先選擇接續上次轉檔，驗證後會建立獨立的工作狀態。");
       return;
     }
     if (!window.confirm("捨棄後會刪除可重建的轉檔中繼片段與診斷 checkpoint，不會刪除來源或既有成品。是否捨棄？"))
@@ -324,7 +325,7 @@ export function useResumeRecovery({
       await window.sourceApp.discardConcatRenderResume(resumeOffer.checkpointId);
       setResumeOffer(undefined);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     }
   };
 
@@ -339,7 +340,7 @@ export function useResumeRecovery({
     try {
       await window.sourceApp.discardConcatVideoMaster();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     }
   };
 
@@ -358,7 +359,7 @@ export function useResumeRecovery({
       await navigator.clipboard.writeText(targetPath);
       setBackgroundNotice(`已複製路徑：${targetPath}`);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "無法存取剪貼簿。請手動選取並複製路徑。");
+      setError(reason instanceof Error ? userErrorMessage(reason) : "無法存取剪貼簿。請手動選取並複製路徑。");
     }
   };
   const revealStoragePath = async (targetPath: string) => {
@@ -367,7 +368,7 @@ export function useResumeRecovery({
     try {
       await reveal(targetPath);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     }
   };
   const chooseRecoveryDestination = async (): Promise<boolean> => {
@@ -411,7 +412,7 @@ export function useResumeRecovery({
       setBackgroundNotice(`已登錄次要 TEMP：${selected.path}；空間方案已重新分析。`);
       return true;
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
       return false;
     } finally {
       setStorageActionBusy(false);

@@ -3,6 +3,7 @@ import { formatMinuteSecondInput } from "../../format";
 import { DEFAULT_INTRO_SEGMENT_MAX_DURATION_MS, DEFAULT_INTRO_TARGET_DURATION_MS } from "../../../shared/domain";
 import type { useIntroState } from "./useIntroState";
 import type { IntroStudioProps } from "./types";
+import { userErrorMessage } from "../../user-error";
 
 type FromIntroState = ReturnType<typeof useIntroState>;
 
@@ -102,7 +103,7 @@ export function useIntroOperations(
       applyProject(updated);
       if (notice) setNotice(notice);
     } catch (reason) {
-      if (operation.isCurrent()) setError(reason instanceof Error ? reason.message : String(reason));
+      if (operation.isCurrent()) setError(userErrorMessage(reason));
     } finally {
       operation.finish();
     }

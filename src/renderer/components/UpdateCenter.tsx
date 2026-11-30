@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { AppUpdateStatus } from "../../shared/domain";
 import { SafeDefaultButton } from "./SafeDefaultButton";
+import { userErrorMessage } from "../user-error";
 
 interface UpdateCenterProps {
   version?: string;
@@ -34,7 +35,7 @@ export function UpdateCenter({ version, open, onOpenChange, hideTrigger, onAvail
           if (active) setStatus(next);
         })
         .catch((reason: unknown) => {
-          if (active) setError(reason instanceof Error ? reason.message : String(reason));
+          if (active) setError(userErrorMessage(reason));
         })
         .finally(() => {
           if (active) setBusy(false);
@@ -68,7 +69,7 @@ export function UpdateCenter({ version, open, onOpenChange, hideTrigger, onAvail
       } else if (action === "SHOW") await window.sourceApp.showAppUpdateArchive?.();
       else await window.sourceApp.openAppUpdateRelease?.();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setBusy(false);
     }
@@ -103,7 +104,7 @@ export function UpdateCenter({ version, open, onOpenChange, hideTrigger, onAvail
           >
             <header>
               <div>
-                <span className="eyebrow">SCENERYWALKER</span>
+                <span className="eyebrow">SceneryWalker</span>
                 <h2 id="update-title">版本與更新</h2>
               </div>
               <SafeDefaultButton

@@ -55,7 +55,7 @@ export function SourcesToolbar({
     },
     {
       id: "concat",
-      label: "產出串連預覽",
+      label: "輸出串連預覽",
       icon: <ArrowLeftRight {...ICON} />,
       disabled: !hasMainClips,
       title: hasMainClips ? undefined : "正片沒有可供輸出的保留影片片段",

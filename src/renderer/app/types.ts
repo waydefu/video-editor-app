@@ -1,3 +1,4 @@
+import { userErrorMessage } from "../user-error";
 export type MainWorkspace =
   "SOURCES" | "INTRO" | "BGM" | "SUBTITLES" | "WATERMARK" | "OUTPUTS" | "PUBLISH" | "AI_PUBLISH";
 
@@ -14,5 +15,5 @@ export interface AssetOutputRange {
 }
 
 export function errorMessage(reason: unknown): string {
-  return reason instanceof Error ? reason.message : String(reason);
+  return userErrorMessage(reason);
 }

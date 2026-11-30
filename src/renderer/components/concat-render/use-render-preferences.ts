@@ -8,6 +8,7 @@ import type {
   SubtitleBurnInOptions,
 } from "../../../shared/domain";
 import { DEFAULT_SUBTITLE_STYLE_PROFILE } from "./constants";
+import { userErrorMessage } from "../../user-error";
 
 /**
  * User edits that are also remembered as the next default. Any edit flips `preferencesTouchedRef`,
@@ -50,7 +51,7 @@ export function useRenderPreferenceActions({
     preferencesTouchedRef.current = true;
     void window.sourceApp
       .updateUserPreferences({ renderDefaults: update })
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
+      .catch((reason: unknown) => setError(userErrorMessage(reason)));
   };
 
   const updateSubtitleBurnIn = (next: SubtitleBurnInOptions) => {
@@ -58,7 +59,7 @@ export function useRenderPreferenceActions({
     setSubtitleBurnIn(next);
     void window.sourceApp
       .updateUserPreferences({ subtitleBurnInDefaults: next })
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
+      .catch((reason: unknown) => setError(userErrorMessage(reason)));
   };
 
   // The checkbox must always remain usable for turning permanent subtitle burn-in
@@ -132,7 +133,7 @@ export function useRenderPreferenceActions({
         subtitleBurnInDefaults: next,
         subtitlePreviewStyle: styleProfile,
       })
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
+      .catch((reason: unknown) => setError(userErrorMessage(reason)));
   };
 
   return {

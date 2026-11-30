@@ -35,7 +35,7 @@ export function TempLocationList({
         );
         const reason =
           status?.unavailableReason === "BELOW_RESERVE"
-            ? "低於 Soft Reserve（警告）"
+            ? "低於預留空間（警告）"
             : status?.unavailableReason === "UNWRITABLE"
               ? "資料夾無法寫入"
               : status?.unavailableReason === "DISABLED"
@@ -58,9 +58,9 @@ export function TempLocationList({
             <div className="render-temp-location-stats">
               <span>磁碟可用 {status ? formatBytes(status.freeBytes) : "—"}</span>
               <label className="render-temp-reserve">
-                Soft Reserve
+                預留空間
                 <input
-                  aria-label={`${status?.volume ?? (location.path.toUpperCase().startsWith("C:") ? "C:" : location.role === "PRIMARY" ? "主要 TEMP" : "備援 TEMP")} Soft Reserve GB`}
+                  aria-label={`${status?.volume ?? (location.path.toUpperCase().startsWith("C:") ? "C:" : location.role === "PRIMARY" ? "主要 TEMP" : "備援 TEMP")} 預留空間 GB`}
                   type="number"
                   min="0"
                   max="1024"

@@ -13,7 +13,7 @@ async function openMenu(trigger: string): Promise<HTMLElement> {
   return screen.findByRole("menu");
 }
 
-/** 素材清單工具列的「更多」選單（素材工作區／產出串連預覽／AI 精彩片頭／配樂／CC 字幕）。 */
+/** 素材清單工具列的「更多」選單（素材工作區／輸出串連預覽／AI 精彩片頭／配樂／CC 字幕）。 */
 export const chooseMoreItem = (item: string | RegExp) => chooseMenuItem("更多", item);
 export const openMoreMenu = () => openMenu("更多");
 

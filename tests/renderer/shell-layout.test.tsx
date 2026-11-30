@@ -108,13 +108,13 @@ describe("SourcesToolbar", () => {
     );
     expect(screen.getByRole("button", { name: "總體預覽" })).toHaveClass("btn--secondary");
     expect(document.querySelectorAll(".library-toolbar .btn--primary")).toHaveLength(0);
-    expect(screen.queryByRole("button", { name: /AI 精彩片頭|CC 字幕|配樂|產出串連預覽|素材工作區/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /AI 精彩片頭|CC 字幕|配樂|輸出串連預覽|素材工作區/ })).toBeNull();
     expect(screen.getByRole("button", { name: "網格" })).toHaveAttribute("aria-pressed", "true");
 
     fireEvent.click(screen.getByRole("button", { name: "更多" }));
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
       "素材工作區",
-      "產出串連預覽",
+      "輸出串連預覽",
       "AI 精彩片頭",
       "配樂 (2)",
       "CC 字幕 (5)",

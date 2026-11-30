@@ -22,7 +22,7 @@ export function PurposeSelector({ isMain, rendering, onPurposeChange, isIntro, i
         />
         <span>
           <strong>正片預覽</strong>
-          <small>依目前正片順序輸出；可選擇在前方串接片頭。</small>
+          <small>依目前正片順序輸出；可選擇在前方串連片頭。</small>
         </span>
       </label>
       <label className={isIntro ? "is-selected" : !introClips?.length ? "is-disabled" : ""}>
