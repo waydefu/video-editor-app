@@ -147,7 +147,6 @@ export const IconCheckCheck = withDefaults(CheckCheck, "IconCheckCheck");
 export const IconLocateFixed = withDefaults(LocateFixed, "IconLocateFixed");
 export const IconMove = withDefaults(Move, "IconMove");
 export const IconRepeat = withDefaults(Repeat, "IconRepeat");
-export const IconGrip = withDefaults(GripVertical, "IconGrip");
 export const IconImagePlus = withDefaults(ImagePlus, "IconImagePlus");
 export const IconLayoutGrid = withDefaults(LayoutGrid, "IconLayoutGrid");
 export const IconList = withDefaults(List, "IconList");
