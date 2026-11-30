@@ -1,4 +1,5 @@
 import { formatDuration } from "../format";
+import { Modal } from "../ui/Modal";
 import { SharedIntroPreviewHistory } from "./SharedIntroPreviewHistory";
 import { ConcatRenderModal } from "./ConcatRenderModal";
 import { ShortsStudio } from "./ShortsStudio";
@@ -135,14 +136,40 @@ export function IntroStudio(props: IntroStudioProps) {
   } = useIntroStudioModel(props);
 
   return (
-    <div className="intro-studio-backdrop">
-      <section className="intro-studio" role="dialog" aria-modal="true" aria-label="AI 精彩片頭建議">
+    <>
+      <Modal
+        size="sheet"
+        className="intro-sheet"
+        bodyClassName="ui-modal__body--flush intro-sheet-body"
+        ariaLabel="AI 精彩片頭建議"
+        title="AI 精彩片頭建議"
+        subtitle="本機先挑候選；只有顯示「OpenAI 人物／事件／故事比對」才代表雲端 AI 成功。"
+        onClose={onClose}
+        closeDisabled={busy}
+        footer={
+          analyzing ? undefined : (
+            <OutputBar
+              busy={busy}
+              effectiveTargetDurationMs={effectiveTargetDurationMs}
+              hasInvalidSegmentDuration={hasInvalidSegmentDuration}
+              introDurationWarning={introDurationWarning}
+              introLimitExceeded={introLimitExceeded}
+              outputSegmentMaxMs={outputSegmentMaxMs}
+              outputTotalDurationMs={outputTotalDurationMs}
+              parsedTargetDurationMs={parsedTargetDurationMs}
+              setShowOutput={setShowOutput}
+              setShowShorts={setShowShorts}
+              suggestions={suggestions}
+              warningSuggestions={warningSuggestions}
+            />
+          )
+        }
+      >
         <IntroHeader
           analyzing={analyzing}
           applyDurationPlan={applyDurationPlan}
           busy={busy}
           loopMode={loopMode}
-          onClose={onClose}
           runAnalysis={runAnalysis}
           segmentMaxSecondsText={segmentMaxSecondsText}
           setLoopMode={setLoopMode}
@@ -327,20 +354,6 @@ export function IntroStudio(props: IntroStudioProps) {
                 includeBgmPreview={includeBgmPreview}
               />
               {selected && <SelectedClipMeta selected={selected} selectedAsset={selectedAsset} />}
-              <OutputBar
-                busy={busy}
-                effectiveTargetDurationMs={effectiveTargetDurationMs}
-                hasInvalidSegmentDuration={hasInvalidSegmentDuration}
-                introDurationWarning={introDurationWarning}
-                introLimitExceeded={introLimitExceeded}
-                outputSegmentMaxMs={outputSegmentMaxMs}
-                outputTotalDurationMs={outputTotalDurationMs}
-                parsedTargetDurationMs={parsedTargetDurationMs}
-                setShowOutput={setShowOutput}
-                setShowShorts={setShowShorts}
-                suggestions={suggestions}
-                warningSuggestions={warningSuggestions}
-              />
               <SharedIntroPreviewHistory refreshKey={previewHistoryRevision} title="字幕頁／片頭頁共用預覽" />
               <p className="local-ai-disclaimer">
                 「本機畫面統計備援」不等於已連上 ChatGPT/OpenAI。只有 OpenAI API project
@@ -349,7 +362,7 @@ export function IntroStudio(props: IntroStudioProps) {
             </main>
           </div>
         )}
-      </section>
+      </Modal>
       {showOutput && (
         <ConcatRenderModal
           project={projectRef.current}
@@ -370,6 +383,6 @@ export function IntroStudio(props: IntroStudioProps) {
           onClose={() => setShowShorts(false)}
         />
       )}
-    </div>
+    </>
   );
 }

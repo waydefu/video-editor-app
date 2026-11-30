@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { AppUpdateStatus } from "../../shared/domain";
+import { Modal } from "../ui/Modal";
 import { SafeDefaultButton } from "./SafeDefaultButton";
 import { userErrorMessage } from "../user-error";
 
@@ -76,6 +77,7 @@ export function UpdateCenter({ version, open, onOpenChange, hideTrigger, onAvail
   };
 
   const message = status?.message ?? "尚未檢查更新。";
+  const primaryAction = status && ["AVAILABLE", "READY", "PREPARED"].includes(status.state);
   const available = status && ["AVAILABLE", "MANUAL", "READY", "PREPARED", "ARMED"].includes(status.state);
   useEffect(() => {
     onAvailableChange?.(Boolean(available));
@@ -95,73 +97,95 @@ export function UpdateCenter({ version, open, onOpenChange, hideTrigger, onAvail
         </button>
       )}
       {visible && (
-        <div className="modal-backdrop" role="presentation">
-          <section
-            className="modal remote-control-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="update-title"
-          >
-            <header>
-              <div>
-                <span className="eyebrow">SceneryWalker</span>
-                <h2 id="update-title">版本與更新</h2>
-              </div>
-              <SafeDefaultButton
+        <Modal
+          size="medium"
+          title="版本與更新"
+          onClose={() => setVisible(false)}
+          onEscape={() => setVisible(false)}
+          busy={busy}
+          footer={
+            <>
+              <button
+                className="btn btn--secondary btn--md"
                 type="button"
-                className="close-button"
-                onClick={() => setVisible(false)}
-                aria-label="關閉更新"
+                disabled={busy}
+                onClick={() => void run("RELEASE")}
               >
-                ×
-              </SafeDefaultButton>
-            </header>
-            <div className="remote-security-note" aria-live="polite">
-              <strong>目前版本 v{version ?? "…"}</strong>
-              {status?.latestVersion && <p>正式發布版本 v{status.latestVersion}</p>}
-              <p>{busy ? "正在處理更新，請勿關閉程式。" : message}</p>
-              {busy && <progress aria-label="更新作業進行中" />}
-              {error && <p role="alert">{error}</p>}
-              <p>
-                新版會解壓至獨立目錄並以隔離資料測試啟動。請先保存所有編輯，完成轉檔與上傳，再正常關閉舊版切換。
-                舊程式保留；若新版已修改資料格式，不能保證直接降版相容。
-              </p>
-            </div>
-            <div className="remote-disabled-state">
-              <button className="secondary-button" type="button" disabled={busy} onClick={() => void run("CHECK")}>
+                官方發布頁
+              </button>
+              {status?.state === "READY" && (
+                <button
+                  className="btn btn--secondary btn--md"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void run("SHOW")}
+                >
+                  顯示已驗證套件
+                </button>
+              )}
+              {status?.state === "ARMED" && (
+                <button
+                  className="btn btn--secondary btn--md"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void run("DISARM")}
+                >
+                  取消切換安排
+                </button>
+              )}
+              <button
+                className={`btn btn--md ${primaryAction ? "btn--secondary" : "btn--primary"}`}
+                type="button"
+                disabled={busy}
+                onClick={() => void run("CHECK")}
+              >
                 檢查更新
               </button>
               {status?.state === "AVAILABLE" && (
-                <button className="primary-button" type="button" disabled={busy} onClick={() => void run("DOWNLOAD")}>
+                <button
+                  className="btn btn--primary btn--md"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void run("DOWNLOAD")}
+                >
                   下載已簽署新版
                 </button>
               )}
               {status?.state === "READY" && (
-                <>
-                  <button className="primary-button" type="button" disabled={busy} onClick={() => void run("PREPARE")}>
-                    準備新版並檢查啟動
-                  </button>
-                  <button className="secondary-button" type="button" disabled={busy} onClick={() => void run("SHOW")}>
-                    顯示已驗證套件
-                  </button>
-                </>
+                <button
+                  className="btn btn--primary btn--md"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void run("PREPARE")}
+                >
+                  準備新版並檢查啟動
+                </button>
               )}
               {status?.state === "PREPARED" && (
-                <button className="primary-button" type="button" disabled={busy} onClick={() => void run("ARM")}>
+                <button
+                  className="btn btn--primary btn--md"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void run("ARM")}
+                >
                   下次正常關閉時切換
                 </button>
               )}
-              {status?.state === "ARMED" && (
-                <button className="secondary-button" type="button" disabled={busy} onClick={() => void run("DISARM")}>
-                  取消切換安排
-                </button>
-              )}
-              <button className="secondary-button" type="button" disabled={busy} onClick={() => void run("RELEASE")}>
-                官方發布頁
-              </button>
-            </div>
-          </section>
-        </div>
+            </>
+          }
+        >
+          <div className="update-center-status" aria-live="polite">
+            <strong>目前版本 v{version ?? "…"}</strong>
+            {status?.latestVersion && <p>正式發布版本 v{status.latestVersion}</p>}
+            <p>{busy ? "正在處理更新，請勿關閉程式。" : message}</p>
+            {busy && <progress aria-label="更新作業進行中" />}
+            {error && <p role="alert">{error}</p>}
+          </div>
+          <p className="update-center-note">
+            新版會解壓至獨立目錄並以隔離資料測試啟動。請先保存所有編輯，完成轉檔與上傳，再正常關閉舊版切換。
+            舊程式保留；若新版已修改資料格式，不能保證直接降版相容。
+          </p>
+        </Modal>
       )}
     </>
   );

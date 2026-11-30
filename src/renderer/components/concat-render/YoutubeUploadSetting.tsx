@@ -29,7 +29,7 @@ export function YoutubeUploadSetting({
   return (
     <section className="setting-block">
       <div>
-        <span className="setting-step">{isMain ? "12" : "11"}</span>
+        <span className="setting-step">{isMain ? "13" : "12"}</span>
         <div>
           <h3>{isIntro ? "片頭 YouTube 測試上傳" : "YouTube 上傳"}</h3>
           <p>

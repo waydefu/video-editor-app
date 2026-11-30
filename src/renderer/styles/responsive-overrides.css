@@ -78,20 +78,6 @@
   max-height: 100%;
   min-width: 0;
 }
-.subtitle-review-modal > .modal-header,
-.subtitle-review-modal > .settings-footer {
-  gap: 8px;
-  padding: 8px 12px;
-}
-.subtitle-review-modal > .modal-header h2 {
-  font-size: var(--fs-xl);
-}
-.subtitle-review-modal > .modal-header .eyebrow {
-  display: none;
-}
-.subtitle-review-modal > .settings-footer {
-  flex-wrap: wrap;
-}
 .subtitle-studio-toolbar,
 .subtitle-studio-toolbar > div {
   flex-wrap: wrap;
@@ -159,10 +145,6 @@
   }
   .hero--loaded .hero-summary {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .subtitle-review-modal > .settings-footer {
-    max-height: 30%;
-    overflow-y: auto;
   }
   .subtitle-visual-job-fields {
     grid-template-columns: minmax(0, 1fr);

@@ -6,7 +6,6 @@ export function IntroHeader({
   applyDurationPlan,
   busy,
   loopMode,
-  onClose,
   runAnalysis,
   segmentMaxSecondsText,
   setLoopMode,
@@ -20,7 +19,6 @@ export function IntroHeader({
   | "applyDurationPlan"
   | "busy"
   | "loopMode"
-  | "onClose"
   | "runAnalysis"
   | "segmentMaxSecondsText"
   | "setLoopMode"
@@ -30,12 +28,7 @@ export function IntroHeader({
   | "targetDurationText"
 >) {
   return (
-    <header className="intro-studio-header">
-      <div>
-        <span className="eyebrow">故事比對片頭 · 可追溯來源</span>
-        <h2>AI 精彩片頭建議</h2>
-        <p>本機先挑候選；只有顯示「OpenAI 人物／事件／故事比對」才代表雲端 AI 成功。</p>
-      </div>
+    <div className="intro-studio-header">
       <div className="intro-header-actions">
         <fieldset className="intro-loop-mode" aria-label="片頭播放循環方式">
           <legend>播放方式</legend>
@@ -84,19 +77,26 @@ export function IntroHeader({
           />
         </label>
         {!analyzing && (
-          <button className="secondary-button" type="button" disabled={busy} onClick={() => void applyDurationPlan()}>
+          <button
+            className="btn btn--secondary btn--md"
+            type="button"
+            disabled={busy}
+            onClick={() => void applyDurationPlan()}
+          >
             套用上限並均衡
           </button>
         )}
         {!analyzing && (
-          <button className="secondary-button" type="button" disabled={busy} onClick={() => void runAnalysis()}>
+          <button
+            className="btn btn--secondary btn--md"
+            type="button"
+            disabled={busy}
+            onClick={() => void runAnalysis()}
+          >
             {suggestions.length ? "套用時間並重新分析" : "開始分析"}
           </button>
         )}
-        <button className="icon-button" type="button" disabled={busy} onClick={onClose} aria-label="關閉">
-          ×
-        </button>
       </div>
-    </header>
+    </div>
   );
 }

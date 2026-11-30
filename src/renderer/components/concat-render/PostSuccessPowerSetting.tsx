@@ -1,4 +1,5 @@
 import type { PostSuccessPowerPreference } from "../../../shared/domain";
+import { useConfirm } from "../../ui/ConfirmProvider";
 
 export interface PostSuccessPowerSettingProps {
   isClip: boolean;
@@ -15,10 +16,11 @@ export function PostSuccessPowerSetting({
   rendering,
   updatePostSuccessPower,
 }: PostSuccessPowerSettingProps) {
+  const confirm = useConfirm();
   return (
     <section className="setting-block post-success-power-setting">
       <div>
-        <span className="setting-step">{isClip ? "06" : isMain ? "10" : "09"}</span>
+        <span className="setting-step">{isClip ? "05" : isMain ? "11" : "10"}</span>
         <div>
           <h3>成功後自動關機／休眠／睡眠</h3>
           <p>預設關閉。只有選定的成功事件完整結束後才倒數60秒；失敗、取消、暫停或上傳未完成絕不執行。</p>
@@ -32,14 +34,19 @@ export function PostSuccessPowerSetting({
           disabled={rendering}
           onChange={(event) => {
             const enabled = event.target.checked;
-            if (
-              enabled &&
-              !window.confirm(
-                "啟用後，只有選定的成功事件完成才會倒數60秒執行電源動作。倒數期間可取消；失敗、取消、暫停不會執行。確定啟用嗎？",
-              )
-            )
+            if (!enabled) {
+              updatePostSuccessPower({ enabled });
               return;
-            updatePostSuccessPower({ enabled });
+            }
+            void confirm({
+              title: "啟用自動電源動作",
+              message:
+                "啟用後，只有選定的成功事件完成才會倒數 60 秒執行電源動作。倒數期間可取消；失敗、取消、暫停不會執行。",
+              confirmLabel: "啟用",
+              cancelLabel: "先不要",
+            }).then((proceed) => {
+              if (proceed) updatePostSuccessPower({ enabled });
+            });
           }}
         />
         <span>

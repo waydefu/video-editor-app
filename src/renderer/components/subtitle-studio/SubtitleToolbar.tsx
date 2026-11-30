@@ -65,12 +65,18 @@ export function SubtitleToolbar({
       </div>
       <div className="subtitle-ai-actions">
         <div className="subtitle-analysis-video" aria-label="AI 字幕分析影片">
-          <strong>分析影片</strong>
-          <span>{analysisVideo?.fileName ?? "尚未找到可用的成功成品"}</span>
+          <span className="subtitle-analysis-video__label">分析影片</span>
+          <strong className="subtitle-analysis-video__name" title={analysisVideo?.fileName}>
+            {analysisVideo?.fileName ?? "尚未找到可用的成功成品"}
+          </strong>
           {analysisVideo?.durationMs ? (
-            <small>
-              {formatDuration(analysisVideo.durationMs)} · {analysisVideo.width}×{analysisVideo.height} ·{" "}
-              {analysisVideo.frameRate ?? "FPS ?"} · {analysisVideo.videoCodec ?? "codec ?"}
+            <small className="subtitle-analysis-video__meta">
+              <span>{formatDuration(analysisVideo.durationMs)}</span>
+              <span>
+                {analysisVideo.width}×{analysisVideo.height}
+              </span>
+              <span>{analysisVideo.frameRate ?? "FPS ?"}</span>
+              <span>{analysisVideo.videoCodec ?? "codec ?"}</span>
             </small>
           ) : null}
           {analysisVideo?.outputPath ? (
@@ -83,7 +89,7 @@ export function SubtitleToolbar({
               </small>
             </details>
           ) : null}
-          <button className="secondary-button" type="button" onClick={() => void chooseAnalysisVideo()}>
+          <button className="btn btn--secondary btn--sm" type="button" onClick={() => void chooseAnalysisVideo()}>
             選擇影片／重新分析
           </button>
         </div>

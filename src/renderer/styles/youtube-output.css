@@ -1,24 +1,9 @@
-.youtube-settings-modal,
-.youtube-upload-modal {
-  width: min(900px, 96vw);
-  max-height: 94vh;
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
-  overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 18px;
-  background: #0d171e;
-  box-shadow: var(--shadow);
-}
-.youtube-upload-modal {
-  width: min(1040px, 96vw);
-  grid-template-rows: auto minmax(0, 1fr);
+.youtube-upload-frame {
+  width: min(1040px, 100%);
 }
 .youtube-settings-body,
 .youtube-upload-body {
   min-height: 0;
-  overflow-y: auto;
-  padding: var(--space-4) var(--space-5);
 }
 .youtube-setting-section {
   display: grid;
@@ -188,18 +173,9 @@
   font-size: var(--fs-xs);
   line-height: 1.6;
 }
-.youtube-connect-button,
 .danger-secondary-button {
   border: 1px solid transparent;
   cursor: pointer;
-}
-.youtube-connect-button {
-  color: #fff;
-  border-color: rgba(255, 77, 77, 0.35);
-  background: #b92828;
-}
-.youtube-connect-button:hover:not(:disabled) {
-  background: #d03333;
 }
 .danger-secondary-button {
   color: #ffaaa0;

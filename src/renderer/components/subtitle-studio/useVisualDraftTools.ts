@@ -3,6 +3,7 @@ import type { SubtitleCue, SubtitleVisualAnalysisOptions } from "../../../shared
 import { cueScope } from "./helpers";
 import type { useStudioState } from "./useStudioState";
 import type { useCuePersistence } from "./useCuePersistence";
+import { useConfirm } from "../../ui/ConfirmProvider";
 import { userErrorMessage } from "../../user-error";
 
 type FromStudioState = ReturnType<typeof useStudioState>;
@@ -29,6 +30,7 @@ export function useVisualDraftTools(
   > &
     Pick<FromCuePersistence, "persistCueList">,
 ) {
+  const confirm = useConfirm();
   const {
     busy,
     cues,
@@ -109,7 +111,13 @@ export function useVisualDraftTools(
     const instruction = localCorrectionText.trim();
     const targets = cues.filter((cue) => selectedIds.has(cue.id) && isEditableVisualDraft(cue)).slice(0, 10);
     if (!regenerate || !targets.length || !instruction || busy) return;
-    if (!window.confirm(`將為 ${targets.length} 筆草稿各取附近最多 3 張畫面並呼叫所選 AI 服務。繼續？`)) return;
+    const proceed = await confirm({
+      title: "重新產生字幕草稿",
+      message: `將為 ${targets.length} 筆草稿各取附近最多 3 張畫面並呼叫所選 AI 服務。`,
+      confirmLabel: "開始重新產生",
+      cancelLabel: "先返回",
+    });
+    if (!proceed) return;
     setBusy(true);
     setError(undefined);
     try {

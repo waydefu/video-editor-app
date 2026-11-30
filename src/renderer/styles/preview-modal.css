@@ -13,7 +13,6 @@
 }
 .preview-modal,
 .playlist-modal,
-.concat-modal,
 .photo-insertion-modal {
   width: min(1180px, 96vw);
   max-height: 92vh;

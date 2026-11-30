@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ExternalLink, Upload } from "lucide-react";
 import type { BrowserUploadPlatform, PreviewOutputPurpose, PreviewOutputRecord } from "../../shared/domain";
 import { formatBytes } from "../format";
 import { userErrorMessage } from "../user-error";
@@ -103,27 +104,32 @@ export function OutputRecordActions({
         複製路徑
       </button>
       {showPublish && onYoutube && (
-        <button className="youtube-connect-button" type="button" disabled={disabled} onClick={onYoutube}>
-          Chrome 拖放（預設）
+        <button className="btn btn--secondary btn--md" type="button" disabled={disabled} onClick={onYoutube}>
+          <Upload size={16} strokeWidth={1.5} aria-hidden="true" /> 上傳 YouTube（Chrome）
         </button>
       )}
       {showPublish && onYoutubeApi && (
-        <button type="button" disabled={disabled} onClick={onYoutubeApi}>
-          YouTube API
+        <button className="btn btn--secondary btn--md" type="button" disabled={disabled} onClick={onYoutubeApi}>
+          <Upload size={16} strokeWidth={1.5} aria-hidden="true" /> YouTube API
         </button>
       )}
       {showPublish && onPlatform && (
         <>
           <button
-            className="bilibili-upload-button"
+            className="btn btn--secondary btn--md"
             type="button"
             disabled={disabled}
             onClick={() => void run("BILIBILI")}
           >
-            BiliBili
+            <ExternalLink size={16} strokeWidth={1.5} aria-hidden="true" /> BiliBili
           </button>
-          <button className="tiktok-upload-button" type="button" disabled={disabled} onClick={() => void run("TIKTOK")}>
-            TikTok
+          <button
+            className="btn btn--secondary btn--md"
+            type="button"
+            disabled={disabled}
+            onClick={() => void run("TIKTOK")}
+          >
+            <ExternalLink size={16} strokeWidth={1.5} aria-hidden="true" /> TikTok
           </button>
         </>
       )}

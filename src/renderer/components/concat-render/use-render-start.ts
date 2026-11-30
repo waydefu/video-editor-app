@@ -11,6 +11,7 @@ import type {
 import { buildEstimateRequest, renderFailureMessage, resourceWarningPrompt, selectedModeEstimate } from "./render-plan";
 import type { RenderRequestSettings } from "./render-plan";
 import { userErrorMessage } from "../../user-error";
+import { useConfirm } from "../../ui/ConfirmProvider";
 
 /**
  * Starting and cancelling a render. `startRender` is guarded by a synchronous re-entry flag
@@ -58,6 +59,7 @@ export function useRenderStart({
   setAutoUploadStatus: Dispatch<SetStateAction<"DISABLED" | "ARMED" | "COUNTING" | "CANCELLED" | "OPENED">>;
   prepareAutomaticOutput: (preserveExistingError?: boolean) => Promise<void>;
 }) {
+  const confirm = useConfirm();
   const {
     isMain,
     isYoutubeEligible,
@@ -132,7 +134,12 @@ export function useRenderStart({
         }
         const selectedMode = selectedModeEstimate(latestEstimate, resourceProfile);
         if (selectedMode.warnings.length) {
-          resourceWarningAcknowledged = window.confirm(resourceWarningPrompt(selectedMode.warnings));
+          resourceWarningAcknowledged = await confirm({
+            title: "轉檔前提醒",
+            message: resourceWarningPrompt(selectedMode.warnings),
+            confirmLabel: "繼續轉檔",
+            cancelLabel: "先返回",
+          });
           if (!resourceWarningAcknowledged) return;
         }
       } catch (reason) {

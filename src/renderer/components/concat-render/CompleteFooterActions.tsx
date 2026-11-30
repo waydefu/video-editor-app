@@ -54,7 +54,7 @@ export function CompleteFooterActions({
           </button>
           {isYoutubeEligible && (
             <button
-              className="youtube-connect-button"
+              className="btn btn--secondary btn--md"
               type="button"
               disabled={Boolean(platformHandoffBusy)}
               onClick={() => void openYoutubeChromeHandoff()}
@@ -77,7 +77,7 @@ export function CompleteFooterActions({
           )}
           {isMain && (
             <button
-              className="bilibili-upload-button"
+              className="btn btn--secondary btn--md"
               type="button"
               disabled={Boolean(platformHandoffBusy)}
               onClick={() => void openPlatformHandoff("BILIBILI")}
@@ -87,7 +87,7 @@ export function CompleteFooterActions({
           )}
           {isMain && (
             <button
-              className="tiktok-upload-button"
+              className="btn btn--secondary btn--md"
               type="button"
               disabled={Boolean(platformHandoffBusy)}
               onClick={() => void openPlatformHandoff("TIKTOK")}

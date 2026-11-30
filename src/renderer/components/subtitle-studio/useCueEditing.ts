@@ -11,6 +11,7 @@ import { cueScope } from "./helpers";
 import type { useStudioState } from "./useStudioState";
 import type { useCuePersistence } from "./useCuePersistence";
 import type { SubtitleStudioProps } from "./types";
+import { useConfirm } from "../../ui/ConfirmProvider";
 
 type FromStudioState = ReturnType<typeof useStudioState>;
 type FromCuePersistence = ReturnType<typeof useCuePersistence>;
@@ -49,6 +50,7 @@ export function useCueEditing(
     > &
     Pick<FromCuePersistence, "persistCueList">,
 ) {
+  const confirm = useConfirm();
   const {
     allVisibleConfirmed,
     buildingPreview,
@@ -180,7 +182,14 @@ export function useCueEditing(
 
   const deleteCueIds = async (ids: Set<string>, label: string) => {
     if (!ids.size || busy || generating || buildingPreview) return;
-    if (!window.confirm(`刪除${label}？\n只會從專案字幕清單移除，不會刪除任何影片或代理檔。`)) return;
+    const proceed = await confirm({
+      title: `刪除${label}？`,
+      message: "只會從專案字幕清單移除，不會刪除任何影片或代理檔。",
+      confirmLabel: "刪除字幕",
+      cancelLabel: "保留",
+      tone: "danger",
+    });
+    if (!proceed) return;
     const next = cues.filter((cue) => !ids.has(cue.id));
     const nextSelected = visibleCues.find((cue) => !ids.has(cue.id));
     const updated = await persistCueList(

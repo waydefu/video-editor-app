@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useModalFocus } from "./modal-focus";
+import { ConfirmProvider } from "./ui/ConfirmProvider";
 import { ModalHost } from "./app/ModalHost";
 import { AssetGrid } from "./app/AssetGrid";
 import { ProjectHero } from "./app/ProjectHero";
@@ -27,7 +28,7 @@ import type { MainWorkspace } from "./app/types";
  * and lays out the presentational pieces. Behavior lives in the hooks, markup
  * in the components; this file only connects them.
  */
-export function App() {
+function AppShell() {
   useModalFocus();
   const [notice, setNotice] = useState<string>();
   const [error, setError] = useState<string>();
@@ -286,5 +287,13 @@ export function App() {
         }
       />
     </main>
+  );
+}
+
+export function App() {
+  return (
+    <ConfirmProvider>
+      <AppShell />
+    </ConfirmProvider>
   );
 }

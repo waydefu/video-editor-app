@@ -26,6 +26,7 @@ import {
   DEFAULT_MAIN_START_CUE_SETTINGS,
 } from "../../shared/domain";
 import { introSegmentsForOutput } from "../../shared/intro-duration";
+import { Modal } from "../ui/Modal";
 import { YoutubeSettingsModal } from "./YoutubeSettingsModal";
 import { YoutubeUploadModal } from "./YoutubeUploadModal";
 import { MainStartCardModal } from "./MainStartCardModal";
@@ -529,24 +530,34 @@ export function ConcatRenderModal({
     summarizePreflightTemps(renderEstimate, tempLocationStatuses);
 
   return (
-    <div className="modal-backdrop" role="presentation">
-      <section className="concat-modal" role="dialog" aria-modal="true" aria-label={purposeTitle}>
-        <header className="modal-header">
-          <div>
-            <span className="eyebrow">{isIntro ? "片頭預覽輸出" : isClip ? "4K 片段輸出" : "串連預覽輸出"}</span>
-            <h2>{purposeTitle}</h2>
-          </div>
-          <button
-            className="icon-button"
-            type="button"
-            aria-label="關閉"
-            title={rendering ? "關閉視窗，轉檔繼續在背景執行" : "關閉"}
-            onClick={onClose}
-          >
-            ×
-          </button>
-        </header>
-
+    <>
+      <Modal
+        size="sheet"
+        className="concat-sheet"
+        bodyClassName="ui-modal__body--flush"
+        title={purposeTitle}
+        onClose={onClose}
+        closeTitle={rendering ? "關閉視窗，轉檔繼續在背景執行" : "關閉"}
+        footer={
+          result ? undefined : (
+            <RenderFooterActions
+              rendering={rendering}
+              cancelling={cancelling}
+              cancelRender={cancelRender}
+              onClose={onClose}
+              output={output}
+              renderEstimate={renderEstimate}
+              renderItems={renderItems}
+              estimateBusy={estimateBusy}
+              estimateError={estimateError}
+              prepareRemoteRender={prepareRemoteRender}
+              remotePreparedAt={remotePreparedAt}
+              resumeOffer={resumeOffer}
+              startRender={startRender}
+            />
+          )
+        }
+      >
         {resumeOffer && !rendering && !result && (
           <ResumeOfferPanel
             resumeOffer={resumeOffer}
@@ -717,7 +728,7 @@ export function ConcatRenderModal({
               <AudioProtectionSettings
                 value={audioProtection}
                 disabled={rendering}
-                stepLabel={isClip ? "04" : isMain ? "08" : "07"}
+                stepLabel={isClip ? "03" : isMain ? "08" : "07"}
                 onChange={(next) => updateAudioProtection(next)}
               />
 
@@ -726,7 +737,7 @@ export function ConcatRenderModal({
                 assets={assets}
                 timelineRevision={timelineRevision}
                 disabled={rendering}
-                stepLabel={isClip ? "05" : isMain ? "09" : "08"}
+                stepLabel={isClip ? "04" : isMain ? "09" : "08"}
                 allowPreserveMultichannel={Boolean(
                   isClip &&
                   assets.length === 1 &&
@@ -823,22 +834,6 @@ export function ConcatRenderModal({
                   monitoring={monitoring}
                 />
               )}
-
-              <RenderFooterActions
-                rendering={rendering}
-                cancelling={cancelling}
-                cancelRender={cancelRender}
-                onClose={onClose}
-                output={output}
-                renderEstimate={renderEstimate}
-                renderItems={renderItems}
-                estimateBusy={estimateBusy}
-                estimateError={estimateError}
-                prepareRemoteRender={prepareRemoteRender}
-                remotePreparedAt={remotePreparedAt}
-                resumeOffer={resumeOffer}
-                startRender={startRender}
-              />
             </div>
 
             <RenderOrderAside
@@ -862,7 +857,7 @@ export function ConcatRenderModal({
           recentOnly={false}
           emptyText="目前沒有仍存在的同類型預覽檔。"
         />
-      </section>
+      </Modal>
       {showYoutubeUpload && result && isYoutubeEligible && (
         <YoutubeUploadModal
           key={youtubeSettingsRevision}
@@ -887,6 +882,7 @@ export function ConcatRenderModal({
           backgroundFileName={renderItems.find((item) => item.section === "MAIN")?.fileName}
           introClips={effectiveIntroClips}
           assets={assets}
+          onDismiss={() => setShowMainStartCard(false)}
           onCancel={() => {
             setShowMainStartCard(false);
             setPrependIntro(false);
@@ -904,6 +900,6 @@ export function ConcatRenderModal({
           }}
         />
       )}
-    </div>
+    </>
   );
 }
