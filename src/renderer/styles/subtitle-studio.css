@@ -1094,7 +1094,11 @@
 .cue-editor__times .timecode-input {
   gap: 2px;
 }
-:is(#root, body) .cue-editor__times .timecode-input input {
+/* Doubled classes outweigh forms.css's long :not() chain; drop once that rule uses :where(). */
+:is(#root, body)
+  .cue-editor__times.cue-editor__times.cue-editor__times.cue-editor__times.cue-editor__times.cue-editor__times
+  .timecode-input
+  input {
   height: 28px;
   padding-inline: 2px;
   text-align: center;
@@ -1107,7 +1111,6 @@
 }
 :is(#root, body) .cue-editor__times .timecode-input input:last-of-type {
   width: 4.4em;
-  padding: 0 2px;
 }
 .cue-editor__text {
   width: 100%;
@@ -1726,9 +1729,6 @@
 @container (max-width: 360px) {
   .subtitle-cue-filter button {
     padding: 0 5px;
-  }
-  :is(#root, body) .cue-editor__times .timecode-input input:last-of-type {
-    width: 3.2em;
   }
 }
 
