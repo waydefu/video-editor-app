@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, rename, stat } from "node:fs/promises";
+import { writeFileAtomically } from "./atomic-output";
 import type { Stats } from "node:fs";
 import path from "node:path";
 import type {
@@ -491,14 +492,8 @@ export class OutputHistoryStore {
   }
 
   private async saveNow(snapshot: StoredHistory = this.history): Promise<void> {
-    const partial = `${this.historyPath}.${randomUUID()}.partial`;
-    try {
-      await writeFile(partial, `${JSON.stringify(snapshot, null, 2)}\n`, "utf8");
-      await rename(partial, this.historyPath);
-    } finally {
-      // A failed write/rename must not leave stray partial indexes behind.
-      await rm(partial, { force: true }).catch(() => undefined);
-    }
+    // A failed write/rename must not leave stray partial indexes behind (the helper removes its temp file).
+    await writeFileAtomically(this.historyPath, `${JSON.stringify(snapshot, null, 2)}\n`);
   }
 }
 

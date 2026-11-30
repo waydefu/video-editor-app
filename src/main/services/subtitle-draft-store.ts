@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { copyFile, link, lstat, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { writeFileAtomically } from "./atomic-output";
 import path from "node:path";
 import type { SubtitleCue } from "../../shared/domain";
 import { validateSubtitleCues } from "../../shared/editing-rules";
@@ -92,16 +93,8 @@ export async function writeSubtitleAiDraft(
   const validated = validateDraftCueSequence(cues);
   if (signal?.aborted) throw new DOMException("字幕草稿寫入已取消。", "AbortError");
 
-  const partialPath = partialPathFor(draftPath);
-  try {
-    await writeFile(partialPath, serializeSrt(validated), { encoding: "utf8", flag: "wx", signal });
-    if (signal?.aborted) throw new DOMException("字幕草稿寫入已取消。", "AbortError");
-    await rename(partialPath, draftPath);
-    return { draftPath, cueCount: validated.length };
-  } catch (error) {
-    await rm(partialPath, { force: true }).catch(() => undefined);
-    throw error;
-  }
+  await writeFileAtomically(draftPath, serializeSrt(validated), { partialPath: partialPathFor(draftPath), signal });
+  return { draftPath, cueCount: validated.length };
 }
 
 /** Reports the official-file conflict options; BACKUP is the suggested choice. */
@@ -175,7 +168,7 @@ export async function promoteSubtitleAiDraft(
       : await readFile(draftPath);
     validateDraftCueSequence(parseSrt(draftContents.toString("utf8")));
     // Publish the exact bytes validated, rather than reading a possibly changed draft again.
-    await writeFile(partialPath, draftContents, { flag: "wx" });
+    await writeFile(partialPath, draftContents, { flag: "wx", flush: true });
     if (options.signal?.aborted) throw new DOMException("字幕草稿發佈已取消。", "AbortError");
 
     if (choice === "SAVE_AS" || (choice === "BACKUP" && !officialExists)) {

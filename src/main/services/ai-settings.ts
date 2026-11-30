@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import type {
   AiAccountProfile,
@@ -7,7 +7,7 @@ import type {
   AiSettingsSnapshot,
   GeminiReviewSettingsUpdate,
 } from "../../shared/domain";
-import { finalizePartialOutput } from "./atomic-output";
+import { preserveCorruptFile, writeFileAtomically } from "./atomic-output";
 import { SettingsTransaction } from "./settings-transaction";
 import { findCodexExecutableSync } from "./codex-cli-provider";
 
@@ -129,6 +129,8 @@ export class AiSettingsStore {
         !String(error).includes("不相容")
       )
         throw error;
+      if (error instanceof SyntaxError || String(error).includes("不相容"))
+        await preserveCorruptFile(this.settingsPath);
       this.settings = {
         schemaVersion: 1,
         activeAccountId: DEFAULT_AI_ACCOUNT_ID,
@@ -159,6 +161,8 @@ export class AiSettingsStore {
         !String(error).includes("不相容")
       )
         throw error;
+      if (error instanceof SyntaxError || String(error).includes("不相容"))
+        await preserveCorruptFile(this.credentialsPath);
       this.credentials = { schemaVersion: 1, encryptedKeys: {} };
       await this.writeJson(this.credentialsPath, this.credentials);
     }
@@ -373,13 +377,6 @@ export class AiSettingsStore {
   }
 
   private async writeJson(filePath: string, value: unknown): Promise<void> {
-    const partial = `${filePath}.${process.pid}.${randomUUID()}.partial`;
-    try {
-      await writeFile(partial, `${JSON.stringify(value, null, 2)}\n`, { encoding: "utf8", flag: "wx" });
-      await finalizePartialOutput(partial, filePath);
-    } catch (error) {
-      await rm(partial, { force: true });
-      throw error;
-    }
+    await writeFileAtomically(filePath, `${JSON.stringify(value, null, 2)}\n`);
   }
 }
