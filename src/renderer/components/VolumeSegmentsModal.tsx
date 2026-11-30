@@ -2,6 +2,7 @@ import { useState } from "react";
 import { MAX_MIX_VOLUME_PERCENT, type SourceAsset, type VolumeSegment } from "../../shared/domain";
 import { formatDuration } from "../format";
 import { TimeRangeFields } from "./MinuteSecondFields";
+import { userErrorMessage } from "../user-error";
 
 interface Props {
   asset: SourceAsset;
@@ -34,9 +35,9 @@ export function VolumeSegmentsModal({ asset, defaultVolumePercent, onClose, onAs
       const updated = await window.sourceApp.setVolumeSegments(asset.id, segments);
       onAssetUpdated(updated);
       setSegments(updated.volumeSegments ?? []);
-      setNotice("音量區段已保存並會套用至串連／Intro 輸出。");
+      setNotice("音量區段已保存並會套用至串連／片頭輸出。");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setSaving(false);
     }
@@ -51,7 +52,7 @@ export function VolumeSegmentsModal({ asset, defaultVolumePercent, onClose, onAs
       >
         <header className="modal-header">
           <div>
-            <span className="eyebrow">CLIP AUDIO AUTOMATION</span>
+            <span className="eyebrow">片段音量自動化</span>
             <h2>音量區段</h2>
             <small>{asset.fileName}</small>
           </div>
@@ -118,9 +119,7 @@ export function VolumeSegmentsModal({ asset, defaultVolumePercent, onClose, onAs
           <button className="add-row-button" type="button" onClick={add}>
             ＋ 新增音量區段
           </button>
-          <p className="mix-note">
-            300% 是數位增益上限，不代表聽感三倍；最終輸出另套用 peak limiter 防止超過安全峰值。
-          </p>
+          <p className="mix-note">300% 是數位增益上限，不代表聽感三倍；最終輸出另套用峰值限制器防止超過安全峰值。</p>
           {notice && <div className="notice success">{notice}</div>}
           {error && (
             <div className="notice error" role="alert">

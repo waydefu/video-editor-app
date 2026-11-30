@@ -12,7 +12,7 @@ export function PendingPlacementSection({ assets, onDecidePlacement, onRemove }:
   return (
     <section className="pending-section">
       <div>
-        <span className="eyebrow">PENDING PLACEMENT</span>
+        <span className="eyebrow">待安排</span>
         <h3>待決定區 · {assets.length} 項</h3>
         <p>此區素材尚未進入最終順序，也不會加入串連輸出。</p>
       </div>
@@ -42,7 +42,7 @@ export function RecentRemovalsSection({ project, onRestore }: RecentRemovalsSect
   return (
     <section className="recent-removals" aria-label="最近從正片移除">
       <div>
-        <span className="eyebrow">RECENTLY REMOVED</span>
+        <span className="eyebrow">最近移除</span>
         <h3>最近從正片移除</h3>
         <p>只排除專案引用，磁碟來源與相關設定仍保留。</p>
       </div>
@@ -84,8 +84,8 @@ export function AppFooter({ project, projectFilePath }: { project: ProjectManife
         專案：{project.name}
         {projectFilePath ? " · 已連結專案檔" : " · App Data 自動恢復"}
       </span>
-      <span>Preview cache：衍生檔、可重建、不可作正式輸出</span>
-      <span>串連預覽：低解析交接檢查，非正式 Master</span>
+      <span>預覽快取：可重建的衍生檔，不能當作正式成品</span>
+      <span>串連預覽：低解析交接檢查，不是正式成品</span>
     </footer>
   );
 }

@@ -1,39 +1,16 @@
-.hero {
-  max-width: 1500px;
-  margin: auto;
-  padding: 68px 54px 44px;
-  display: grid;
-  grid-template-columns: minmax(500px, 1.2fr) minmax(380px, 0.8fr);
-  gap: 58px;
-  align-items: end;
-}
-.eyebrow {
-  color: var(--accent);
-  font-size: var(--fs-xs);
-  font-weight: 800;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-}
-.hero h1 {
-  margin: 14px 0 20px;
-  font-size: clamp(1.778rem, 4vw, 2rem);
-  line-height: 1.2;
-  font-weight: 760;
-}
-.hero p {
-  max-width: 660px;
-  margin: 0;
-  color: #a8b5bf;
-  font-size: var(--fs-xl);
-  line-height: 1.75;
-}
-.hero-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  margin-top: 30px;
-}
+/*
+ * Buttons. Canonical classes: .btn + (--primary | --secondary | --quiet | --danger)
+ * + size (--sm 28 | --md 32 default | --lg 40) + --icon (square, icon only).
+ * Legacy class names are mapped onto the same variants so the app is consistent without
+ * renaming TSX:
+ *   primary:   .primary-button
+ *   secondary: .secondary-button (+ .play-all/.concat/.ai-intro/.music/.subtitle/.youtube-connect/
+ *              .bilibili-upload/.tiktok-upload -buttons: category colours are retired)
+ *   quiet:     .cancel-button .tertiary-button .ghost-button .text-button .icon-button
+ *   danger:    .danger-button .danger-secondary-button (quiet look, red text)
+ * Disabled: S3 fill + T4 text (no tinted fills). Focus: 2px blue ring, 2px offset.
+ */
+.btn,
 .primary-button,
 .secondary-button,
 .play-all-button,
@@ -57,69 +34,183 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
+  min-height: var(--btn-h-md);
+  padding: 0 var(--btn-px-md);
+  border-radius: var(--r-control);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  line-height: var(--lh-body);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
 }
-.primary-button,
+.btn svg,
+.primary-button svg,
+.secondary-button svg,
+.cancel-button svg,
+.icon-button svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+/* Primary: the single action colour */
+.btn--primary,
+.primary-button {
+  border: 1px solid transparent;
+  background: var(--primary-color);
+  color: #fff;
+  box-shadow: none;
+}
+.btn--primary:hover:not(:disabled),
+.primary-button:hover:not(:disabled) {
+  background: var(--primary-hover);
+}
+.btn--primary:active:not(:disabled),
+.primary-button:active:not(:disabled) {
+  background: var(--primary-pressed);
+}
+.primary-button span {
+  font-size: inherit;
+  vertical-align: baseline;
+}
+
+/* Secondary */
+.btn--secondary,
 .secondary-button,
 .play-all-button,
 .concat-button,
 .ai-intro-button,
 .music-button,
 .subtitle-button,
-.cancel-button {
-  border: 0;
-  cursor: pointer;
-  transition:
-    background 0.15s ease,
-    border-color 0.15s ease,
-    opacity 0.15s ease;
+.youtube-connect-button,
+.bilibili-upload-button,
+.tiktok-upload-button {
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: var(--s3);
+  background-image: none;
+  color: var(--t1);
 }
-.primary-button {
-  background: var(--primary-color);
-  color: #fff;
-  box-shadow: 0 12px 30px rgba(59, 130, 246, 0.2);
+.btn--secondary:hover:not(:disabled),
+.secondary-button:hover:not(:disabled),
+.play-all-button:hover:not(:disabled),
+.concat-button:hover:not(:disabled),
+.ai-intro-button:hover:not(:disabled),
+.music-button:hover:not(:disabled),
+.subtitle-button:hover:not(:disabled),
+.youtube-connect-button:hover:not(:disabled),
+.bilibili-upload-button:hover:not(:disabled),
+.tiktok-upload-button:hover:not(:disabled) {
+  border-color: rgba(255, 255, 255, 0.2);
+  background: #243642;
+  color: var(--t1);
 }
-.primary-button span {
-  font-size: var(--fs-lg);
-  vertical-align: -1px;
+.btn--secondary:active:not(:disabled),
+.secondary-button:active:not(:disabled),
+.play-all-button:active:not(:disabled),
+.concat-button:active:not(:disabled),
+.ai-intro-button:active:not(:disabled),
+.music-button:active:not(:disabled),
+.subtitle-button:active:not(:disabled),
+.youtube-connect-button:active:not(:disabled),
+.bilibili-upload-button:active:not(:disabled),
+.tiktok-upload-button:active:not(:disabled) {
+  background: var(--s2);
 }
-.secondary-button {
-  background: var(--secondary-color);
-  color: #e6edf1;
-  border: 1px solid var(--border-color);
-}
-.cancel-button {
-  background: transparent;
-  color: var(--danger);
-}
-.primary-button:hover:not(:disabled) {
-  background: var(--primary-hover);
-}
-.primary-button:active:not(:disabled) {
-  background: var(--primary-pressed);
-}
-.secondary-button:hover:not(:disabled) {
-  border-color: rgba(155, 124, 246, 0.62);
-  background: #2b3d4b;
-}
-.secondary-button:active:not(:disabled) {
-  background: #192832;
-}
+
+/* Quiet */
+.btn--quiet,
+.cancel-button,
 .tertiary-button,
 .ghost-button,
-.text-button {
+.text-button,
+.icon-button {
   border: 1px solid transparent;
-  color: #b9c8cf;
   background: transparent;
-  cursor: pointer;
+  color: var(--t2);
 }
+.btn--quiet:hover:not(:disabled),
+.cancel-button:hover:not(:disabled),
 .tertiary-button:hover:not(:disabled),
 .ghost-button:hover:not(:disabled),
-.text-button:hover:not(:disabled) {
-  color: #fff;
-  border-color: var(--border-color);
-  background: rgba(155, 124, 246, 0.1);
+.text-button:hover:not(:disabled),
+.icon-button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--t1);
 }
-button:focus-visible {
+.btn--quiet:active:not(:disabled),
+.cancel-button:active:not(:disabled),
+.tertiary-button:active:not(:disabled),
+.ghost-button:active:not(:disabled),
+.text-button:active:not(:disabled),
+.icon-button:active:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+/* Danger: quiet look, red text (solid red only in final confirm dialogs: .btn--danger-solid) */
+.btn--danger,
+.danger-button,
+.danger-secondary-button {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--danger-text);
+}
+.btn--danger:hover:not(:disabled),
+.danger-button:hover:not(:disabled),
+.danger-secondary-button:hover:not(:disabled) {
+  background: var(--danger-bg);
+  color: var(--danger-text);
+}
+.btn--danger:active:not(:disabled),
+.danger-button:active:not(:disabled),
+.danger-secondary-button:active:not(:disabled) {
+  background: rgba(239, 83, 80, 0.2);
+}
+.btn--danger-solid {
+  border-color: transparent;
+  background: var(--danger-solid);
+  color: #fff;
+}
+.btn--danger-solid:hover:not(:disabled) {
+  background: #e5504b;
+}
+
+/* Sizes */
+.btn--sm {
+  min-height: var(--btn-h-sm);
+  padding: 0 var(--btn-px-sm);
+}
+.btn--md {
+  min-height: var(--btn-h-md);
+}
+.btn--lg {
+  min-height: var(--btn-h-lg);
+  padding: 0 var(--btn-px-lg);
+  font-size: var(--fs-lg);
+}
+
+/* Icon only */
+.btn--icon,
+.icon-button {
+  width: var(--btn-h-md);
+  min-width: var(--btn-h-md);
+  padding: 0;
+}
+.btn--icon.btn--sm {
+  width: var(--btn-h-sm);
+  min-width: var(--btn-h-sm);
+}
+.btn--icon.btn--lg {
+  width: var(--btn-h-lg);
+  min-width: var(--btn-h-lg);
+}
+
+/* Focus, busy, disabled */
+button:focus-visible,
+.btn:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
 }
@@ -128,45 +219,37 @@ button.is-loading {
   cursor: progress;
 }
 button:disabled {
-  opacity: 0.45;
+  opacity: 0.5;
   cursor: not-allowed;
   transform: none !important;
+}
+.btn:disabled,
+.primary-button:disabled,
+.secondary-button:disabled,
+.play-all-button:disabled,
+.concat-button:disabled,
+.ai-intro-button:disabled,
+.music-button:disabled,
+.subtitle-button:disabled,
+.cancel-button:disabled,
+.tertiary-button:disabled,
+.ghost-button:disabled,
+.text-button:disabled,
+.danger-button:disabled,
+.danger-secondary-button:disabled,
+.youtube-connect-button:disabled,
+.bilibili-upload-button:disabled,
+.tiktok-upload-button:disabled,
+.icon-button:disabled {
+  opacity: 1;
+  border-color: var(--line);
+  background: var(--s3);
+  background-image: none;
+  color: var(--t4);
+  box-shadow: none;
 }
 @media (prefers-reduced-motion: reduce) {
   button {
     transition: none !important;
   }
-}
-.hero-summary {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  border: 1px solid var(--line);
-  background: linear-gradient(145deg, rgba(20, 34, 43, 0.92), rgba(12, 21, 28, 0.9));
-  box-shadow: var(--shadow);
-  border-radius: 22px;
-  overflow: hidden;
-}
-.hero-summary div {
-  min-height: 116px;
-  display: grid;
-  align-content: center;
-  padding: 22px 26px;
-  border-right: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
-}
-.hero-summary div:nth-child(2n) {
-  border-right: 0;
-}
-.hero-summary div:nth-child(n + 3) {
-  border-bottom: 0;
-}
-.hero-summary strong {
-  font-size: var(--fs-2xl);
-  line-height: 1.2;
-  color: #f4f8fa;
-}
-.hero-summary span {
-  margin-top: 7px;
-  color: var(--muted);
-  font-size: var(--fs-sm);
 }

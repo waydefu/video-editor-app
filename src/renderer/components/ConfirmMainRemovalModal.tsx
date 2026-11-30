@@ -34,7 +34,7 @@ export function ConfirmMainRemovalModal({ asset, project, busy, onCancel, onConf
         aria-describedby="confirm-main-remove-description"
       >
         <header>
-          <span className="eyebrow">NON-DESTRUCTIVE REMOVE</span>
+          <span className="eyebrow">不改動來源檔的移除</span>
           <h2 id="confirm-main-remove-title">從正片移除「{asset.fileName}」？</h2>
         </header>
         <div id="confirm-main-remove-description">
@@ -51,7 +51,7 @@ export function ConfirmMainRemovalModal({ asset, project, busy, onCancel, onConf
             <li>正片排除區段：{asset.mainExclusionRanges?.length ?? 0} 段</li>
           </ul>
           <p>
-            Intro 引用與正片獨立：
+            片頭引用與正片獨立：
             {introCount ? `現有 ${introCount} 個片頭區段會保留。` : "目前沒有片頭區段引用此來源。"}
           </p>
         </div>

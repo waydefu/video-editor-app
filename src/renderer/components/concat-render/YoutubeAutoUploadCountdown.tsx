@@ -31,7 +31,7 @@ export function YoutubeAutoUploadCountdown({
       {isYoutubeEligible && autoUploadStatus === "COUNTING" && (
         <section className="upload-countdown" aria-live="polite">
           <div>
-            <span className="eyebrow">UPLOAD HANDOFF READY</span>
+            <span className="eyebrow">可上傳</span>
             <strong>
               {uploadCountdownSeconds} 秒後
               {youtubeFullAutoUploadEnabled ? "開始 YouTube 全自動上傳" : "開啟 YouTube 上傳確認"}

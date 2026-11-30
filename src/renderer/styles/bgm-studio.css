@@ -275,11 +275,11 @@
   gap: var(--space-2);
   margin-top: var(--space-1);
 }
-.bgm-file-actions button,
-.bgm-reference-actions button {
-  border: 1px solid var(--line) !important;
-  color: #9edee3 !important;
-  background: #122029 !important;
+.bgm-file-actions button:not(:disabled),
+.bgm-reference-actions button:not(:disabled) {
+  border: 1px solid var(--line);
+  color: var(--t2);
+  background: var(--s3);
   text-decoration: none;
 }
 .bgm-fields {
@@ -302,9 +302,9 @@
   grid-column: 1;
 }
 .save-track-button {
-  border: 1px solid rgba(198, 243, 107, 0.25);
-  color: var(--accent);
-  background: rgba(198, 243, 107, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: var(--t1);
+  background: var(--s3);
   cursor: pointer;
 }
 .bgm-summary {

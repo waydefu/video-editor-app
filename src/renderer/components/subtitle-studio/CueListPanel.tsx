@@ -73,7 +73,7 @@ export function CueListPanel({
       {!visibleCues.length && (
         <div className="empty-mini">
           <strong>所選範圍還沒有字幕</strong>
-          <p>可匯入 UTF-8 SRT、設定故事背景後建立 AI 草稿，或人工新增。</p>
+          <p>可匯入 SRT 字幕檔（UTF-8）、設定故事背景後建立 AI 草稿，或人工新增。</p>
         </div>
       )}
       {reviewableVisibleCues.length > 0 && (

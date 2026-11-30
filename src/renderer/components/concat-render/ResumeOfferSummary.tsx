@@ -22,7 +22,7 @@ export function ResumeOfferSummary({
 }: ResumeOfferSummaryProps) {
   return (
     <>
-      <span className="eyebrow">RESUMABLE RENDER</span>
+      <span className="eyebrow">可續轉輸出</span>
       <strong>偵測到上一次未完成的轉檔</strong>
       <p>
         實體存在 {resumeOffer.completedSegmentCount}/{resumeOffer.totalSegmentCount} 個片段；
@@ -44,11 +44,9 @@ export function ResumeOfferSummary({
         </small>
       )}
       {resumeOffer.legacyRecoveryProtected && (
-        <small className="warning-text">
-          v0.79 原 checkpoint 與片段受保護；接續時會建立 v0.80 獨立工作狀態，不覆寫原資料。
-        </small>
+        <small className="warning-text">原始檢查點與片段受保護；接續時會建立獨立的工作狀態，不覆寫原資料。</small>
       )}
-      {resumeOffer.recoverySourcePreserved && <small>v0.79 原始復原資料已保留，這次只操作 v0.80 工作狀態。</small>}
+      {resumeOffer.recoverySourcePreserved && <small>原始復原資料已保留，這次只操作獨立的工作狀態。</small>}
       {(resumeOffer.currentTempFreeBytes !== undefined || resumeOffer.estimatedRemainingWriteBytes !== undefined) && (
         <small>
           上次磁碟紀錄（非即時，續轉前會重新檢查）：

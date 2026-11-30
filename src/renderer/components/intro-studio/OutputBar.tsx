@@ -34,7 +34,7 @@ export function OutputBar({
   return (
     <div className={`intro-output-bar ${introDurationWarning ? "has-duration-warning" : ""}`}>
       <div>
-        <strong>Intro 預覽輸出</strong>
+        <strong>片頭預覽輸出</strong>
         <span>
           {suggestions.length
             ? `${suggestions.length} / ${INTRO_MAX_SEGMENTS} 段 · 檢看與實際輸出約 ${formatDuration(outputTotalDurationMs)} / ${formatDuration(effectiveTargetDurationMs)} · 建議每段 ${formatDuration(INTRO_MIN_SEGMENT_MS)}–${formatDuration(outputSegmentMaxMs)}`
@@ -76,7 +76,7 @@ export function OutputBar({
           disabled={busy || !suggestions.length || introLimitExceeded || parsedTargetDurationMs === undefined}
           onClick={() => setShowOutput(true)}
         >
-          產出 Intro 預覽
+          輸出片頭預覽
         </button>
       </div>
     </div>

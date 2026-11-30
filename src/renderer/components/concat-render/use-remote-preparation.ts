@@ -3,6 +3,7 @@ import type { Dispatch, SetStateAction } from "react";
 import type { ConcatRenderEstimate, ConcatRenderRequest, OutputSelection } from "../../../shared/domain";
 import { remoteModeWarnings, remoteWarningPrompt } from "./render-plan";
 import type { RenderResourceProfile } from "./render-plan";
+import { userErrorMessage } from "../../user-error";
 import { useConfirm } from "../../ui/ConfirmProvider";
 
 /**
@@ -71,7 +72,7 @@ export function useRemoteRenderPreparation({
       setRemotePreparedFingerprint(remotePreparationFingerprint);
       setError(undefined);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     }
   };
 

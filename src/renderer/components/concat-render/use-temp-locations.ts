@@ -3,6 +3,7 @@ import type { Dispatch, SetStateAction } from "react";
 import type { RenderTempLocationConfig, RenderTempLocationStatus } from "../../../shared/domain";
 import type { RenderTempApi } from "./api-types";
 import { GIB } from "./constants";
+import { userErrorMessage } from "../../user-error";
 
 /** User-configured render TEMP locations, their live capacity, and the job-location choice. */
 export function useTempLocations({ setError }: { setError: Dispatch<SetStateAction<string | undefined>> }) {
@@ -21,7 +22,7 @@ export function useTempLocations({ setError }: { setError: Dispatch<SetStateActi
           if (active) setTempLocationStatuses(statuses);
         })
         .catch((reason: unknown) => {
-          if (active) setError(reason instanceof Error ? reason.message : String(reason));
+          if (active) setError(userErrorMessage(reason));
         });
     }
     return () => {
@@ -37,7 +38,7 @@ export function useTempLocations({ setError }: { setError: Dispatch<SetStateActi
       setRenderTempRefreshKey((value) => value + 1);
       setError(undefined);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     }
   };
 
@@ -68,7 +69,7 @@ export function useTempLocations({ setError }: { setError: Dispatch<SetStateActi
       ];
       await saveTempLocations(next);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     }
   };
 
@@ -79,7 +80,7 @@ export function useTempLocations({ setError }: { setError: Dispatch<SetStateActi
       if (!selected) return;
       await saveTempLocations(tempLocations.map((item) => (item.id === id ? { ...item, path: selected.path } : item)));
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     }
   };
 
@@ -100,7 +101,7 @@ export function useTempLocations({ setError }: { setError: Dispatch<SetStateActi
     setTempLocationSelection(selection);
     void window.sourceApp
       .updateUserPreferences({ renderDefaults: { tempLocationSelection: selection } })
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
+      .catch((reason: unknown) => setError(userErrorMessage(reason)));
   };
 
   const setAutoFallback = (enabled: boolean) => {

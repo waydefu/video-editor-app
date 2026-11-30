@@ -11,7 +11,7 @@ export function SelectedClipMeta({
   return (
     <div className="selected-clip-meta">
       <div>
-        <span className="eyebrow">SELECTED {selectedAsset?.kind === "IMAGE" ? "PHOTO" : "CLIP"}</span>
+        <span className="eyebrow">已選{selectedAsset?.kind === "IMAGE" ? "照片" : "片段"}</span>
         <h3>{selected.fileName}</h3>
         <p>
           {selectedAsset?.kind === "IMAGE"

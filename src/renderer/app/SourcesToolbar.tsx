@@ -44,7 +44,7 @@ export function SourcesToolbar({
   return (
     <div className="library-toolbar">
       <div>
-        <span className="eyebrow">PROJECT SOURCE MANIFEST</span>
+        <span className="eyebrow">專案素材清單</span>
         <h2>素材清單</h2>
       </div>
       <div className="toolbar-actions">
@@ -87,7 +87,7 @@ export function SourcesToolbar({
           title={!hasMainClips ? "正片沒有可供輸出的保留影片片段" : undefined}
           onClick={onOpenConcatRender}
         >
-          ⇄ 產出串連預覽
+          ⇄ 輸出串連預覽
         </button>
         <button className="ai-intro-button" type="button" onClick={onOpenIntroStudio}>
           ✦ AI 精彩片頭

@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import type { AppUpdateStatus } from "../../shared/domain";
 import { Modal } from "../ui/Modal";
+import { SafeDefaultButton } from "./SafeDefaultButton";
+import { userErrorMessage } from "../user-error";
 
 export function UpdateCenter({ version }: { version?: string }) {
   const [visible, setVisible] = useState(false);
@@ -18,7 +20,7 @@ export function UpdateCenter({ version }: { version?: string }) {
           if (active) setStatus(next);
         })
         .catch((reason: unknown) => {
-          if (active) setError(reason instanceof Error ? reason.message : String(reason));
+          if (active) setError(userErrorMessage(reason));
         })
         .finally(() => {
           if (active) setBusy(false);
@@ -52,7 +54,7 @@ export function UpdateCenter({ version }: { version?: string }) {
       } else if (action === "SHOW") await window.sourceApp.showAppUpdateArchive?.();
       else await window.sourceApp.openAppUpdateRelease?.();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setBusy(false);
     }

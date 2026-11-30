@@ -2,6 +2,7 @@ import { cueScope } from "./helpers";
 import type { useStudioState } from "./useStudioState";
 import type { useCuePersistence } from "./useCuePersistence";
 import type { SubtitleStudioProps } from "./types";
+import { userErrorMessage } from "../../user-error";
 
 type FromStudioState = ReturnType<typeof useStudioState>;
 type FromCuePersistence = ReturnType<typeof useCuePersistence>;
@@ -91,7 +92,7 @@ export function useReviewQueue(
         `已依目前片頭／正片順序、IN／OUT 與 ${updated.timelineTransitionSeconds} 秒疊化重新對位 ${reviewIds.length} 筆字幕；現在從第 1 筆開始逐筆核對 Proxy 畫面。`,
       );
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setBusy(false);
     }

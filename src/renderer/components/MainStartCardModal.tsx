@@ -93,7 +93,7 @@ export function MainStartCardModal({
       footer={
         <>
           <button className="btn btn--secondary btn--md" type="button" onClick={onCancel}>
-            取消串接
+            取消串連
           </button>
           <button
             className="btn btn--primary btn--md"
@@ -295,7 +295,7 @@ export function MainStartCardModal({
         </div>
         {!ready && (
           <p className="inline-error" role="alert">
-            兩行文字都要填寫，才可串接提示頁。
+            兩行文字都要填寫，才可串連提示頁。
           </p>
         )}
       </div>

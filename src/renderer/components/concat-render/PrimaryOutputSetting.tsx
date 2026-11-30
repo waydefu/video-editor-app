@@ -31,13 +31,13 @@ export function PrimaryOutputSetting({
       <div>
         <span className="setting-step">01</span>
         <div>
-          <h3>片頭＋正片串接</h3>
+          <h3>片頭＋正片串連</h3>
           <p>這是正片輸出的第一個設定；有已確認片頭時預設勾選並放在正片最前方。</p>
         </div>
       </div>
       <label className={`subtitle-burn-toggle ${!introClips?.length ? "is-disabled" : ""}`}>
         <input
-          aria-label="自動串接已確認片頭加正片"
+          aria-label="自動串連已確認片頭加正片"
           type="checkbox"
           checked={prependIntro}
           disabled={rendering || !introClips?.length}

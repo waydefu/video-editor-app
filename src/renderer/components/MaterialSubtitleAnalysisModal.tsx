@@ -10,6 +10,7 @@ import type {
 import { projectSubtitleSnapshotToken } from "../../shared/subtitle-snapshot-token";
 import { formatDuration } from "../format";
 import { Modal } from "../ui/Modal";
+import { userErrorMessage } from "../user-error";
 
 interface MaterialSubtitleAnalysisModalProps {
   asset: SourceAsset;
@@ -114,7 +115,7 @@ export function MaterialSubtitleAnalysisModal({
           : "分析完成，但沒有產生可用字幕草稿。請調整時間或補充辨識文字。 ",
       );
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setBusy(false);
     }
@@ -149,7 +150,7 @@ export function MaterialSubtitleAnalysisModal({
       if (hasOverlap && onOpenSubtitleReview) onOpenSubtitleReview(updated);
       else onClose();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setBusy(false);
     }

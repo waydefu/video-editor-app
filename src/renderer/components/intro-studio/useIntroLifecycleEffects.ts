@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import type { useIntroState } from "./useIntroState";
 import type { IntroStudioProps } from "./types";
+import { userErrorMessage } from "../../user-error";
 
 type FromIntroState = ReturnType<typeof useIntroState>;
 
@@ -104,7 +105,7 @@ export function useIntroLifecycleEffects(
       }
     })().catch((reason: unknown) => {
       if (!active || (reason instanceof Error && reason.name === "AbortError")) return;
-      setPreviewError(reason instanceof Error ? reason.message : String(reason));
+      setPreviewError(userErrorMessage(reason));
     });
     return () => {
       active = false;

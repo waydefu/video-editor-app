@@ -16,6 +16,7 @@ import type {
   SubtitleBurnInOptions,
   TransitionDurationSec,
 } from "../../../shared/domain";
+import { userErrorMessage } from "../../user-error";
 
 export type RenderResourceProfile = "LOW_DISK" | "BALANCED" | "HIGH_SPEED";
 
@@ -187,9 +188,9 @@ export function remoteWarningPrompt(warnings: readonly string[]): string {
 
 /** Maps a render rejection to the user-facing message; cancellation gets a friendly note. */
 export function renderFailureMessage(reason: unknown): { message: string; cancelled: boolean } {
-  const message = reason instanceof Error ? reason.message : String(reason);
+  const message = userErrorMessage(reason);
   const cancelled = message.includes("取消");
-  return { message: cancelled ? "已取消產出；未留下不完整的輸出檔。" : message, cancelled };
+  return { message: cancelled ? "已取消輸出；未留下不完整的輸出檔。" : message, cancelled };
 }
 
 export interface RenderRequestSettings {

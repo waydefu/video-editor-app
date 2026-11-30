@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ExternalPlayerId, ExternalPlayerSettingsSnapshot } from "../../shared/domain";
 import { useConfirm } from "../ui/ConfirmProvider";
+import { userErrorMessage } from "../user-error";
 
 interface PlayerSettingsModalProps {
   onClose(): void;
@@ -26,7 +27,7 @@ export function PlayerSettingsModal({ onClose }: PlayerSettingsModalProps) {
   };
 
   useEffect(() => {
-    void load().catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
+    void load().catch((reason: unknown) => setError(userErrorMessage(reason)));
   }, []);
 
   const extensions = useMemo(
@@ -45,7 +46,7 @@ export function PlayerSettingsModal({ onClose }: PlayerSettingsModalProps) {
       setSnapshot(next);
       setNotice("外部播放器設定已保存，下次開啟 App 會自動恢復。");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setBusy(false);
     }
@@ -61,7 +62,7 @@ export function PlayerSettingsModal({ onClose }: PlayerSettingsModalProps) {
         setNotice("已加入自訂播放器；請在全域或副檔名列選用並儲存。");
       }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setBusy(false);
     }
@@ -84,7 +85,7 @@ export function PlayerSettingsModal({ onClose }: PlayerSettingsModalProps) {
       setDefaultPlayerId(next.settings.defaultPlayerId);
       setOverrides(next.settings.extensionOverrides);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setBusy(false);
     }
@@ -123,7 +124,7 @@ export function PlayerSettingsModal({ onClose }: PlayerSettingsModalProps) {
       <section className="player-settings-modal" role="dialog" aria-modal="true" aria-label="外部播放器設定">
         <header className="modal-header">
           <div>
-            <span className="eyebrow">SETTINGS · EXTERNAL PLAYBACK</span>
+            <span className="eyebrow">設定 · 外部播放器</span>
             <h2>外部播放器設定</h2>
           </div>
           <button className="icon-button" type="button" onClick={onClose} aria-label="關閉">

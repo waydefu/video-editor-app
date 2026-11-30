@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ExternalLink, Upload } from "lucide-react";
 import type { BrowserUploadPlatform, PreviewOutputPurpose, PreviewOutputRecord } from "../../shared/domain";
 import { formatBytes } from "../format";
+import { userErrorMessage } from "../user-error";
 
 export interface OutputLibraryState {
   outputs: PreviewOutputRecord[];
@@ -30,7 +31,7 @@ export function useOutputLibrary(refreshKey = 0): OutputLibraryState {
       const result = await window.sourceApp.getPreviewOutputHistory();
       if (id === requestId.current) updateOutputs(result.outputs);
     } catch (reason) {
-      if (id === requestId.current) setError(reason instanceof Error ? reason.message : String(reason));
+      if (id === requestId.current) setError(userErrorMessage(reason));
     } finally {
       if (id === requestId.current) setLoading(false);
     }
@@ -85,7 +86,7 @@ export function OutputRecordActions({
         onCopySuccess?.();
       } else if (onPlatform) await onPlatform(action);
     } catch (reason) {
-      onError?.(reason instanceof Error ? reason.message : String(reason));
+      onError?.(userErrorMessage(reason));
     } finally {
       setBusy(false);
     }
@@ -185,7 +186,7 @@ export function OutputLibrary({
                   onClick={() =>
                     void window.sourceApp
                       .playConcatOutput(output.jobId)
-                      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)))
+                      .catch((reason: unknown) => setError(userErrorMessage(reason)))
                   }
                 >
                   {output.fileName}

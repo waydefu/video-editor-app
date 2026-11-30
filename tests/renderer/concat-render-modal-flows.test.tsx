@@ -115,7 +115,7 @@ async function answerConfirm(label: string) {
 }
 
 async function startButtonReady() {
-  const button = await screen.findByRole("button", { name: "OK，開始產出" });
+  const button = await screen.findByRole("button", { name: "OK，開始輸出" });
   await waitFor(() => expect(button).not.toBeDisabled());
   return button;
 }
@@ -140,7 +140,7 @@ describe("ConcatRenderModal estimate errors", () => {
     install(api);
     renderMain();
     expect(await screen.findByText(/⚠ 磁碟讀取失敗/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "OK，開始產出" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "OK，開始輸出" })).toBeDisabled();
     expect(api.startConcatRender).not.toHaveBeenCalled();
   });
 
@@ -150,7 +150,7 @@ describe("ConcatRenderModal estimate errors", () => {
     install(api);
     renderMain();
     expect(await screen.findByText(/⚠ 輸出磁碟空間不足/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "OK，開始產出" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "OK，開始輸出" })).toBeDisabled();
   });
 
   it("ignores an estimate response that arrives after unmount", async () => {
@@ -225,9 +225,9 @@ describe("ConcatRenderModal start / cancel", () => {
     install(api);
     renderMain();
     fireEvent.click(await startButtonReady());
-    expect(await screen.findByText("已取消產出；未留下不完整的輸出檔。")).toBeInTheDocument();
+    expect(await screen.findByText("已取消輸出；未留下不完整的輸出檔。")).toBeInTheDocument();
     await waitFor(() => expect(api.prepareConcatOutput).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(screen.getByRole("button", { name: "OK，開始產出" })).not.toBeDisabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "OK，開始輸出" })).not.toBeDisabled());
   });
 
   it("shows a render failure verbatim and refreshes the resume offer", async () => {
@@ -276,7 +276,7 @@ describe("ConcatRenderModal start / cancel", () => {
     install(api);
     renderMain();
     fireEvent.click(await startButtonReady());
-    const cancel = await screen.findByRole("button", { name: "取消產出" });
+    const cancel = await screen.findByRole("button", { name: "取消輸出" });
     fireEvent.click(cancel);
     expect(await screen.findByRole("button", { name: "正在取消…" })).toBeDisabled();
     expect(api.cancelConcatRender).toHaveBeenCalledTimes(1);
@@ -287,9 +287,9 @@ describe("ConcatRenderModal start / cancel", () => {
     install(api);
     renderMain();
     fireEvent.click(await startButtonReady());
-    fireEvent.click(await screen.findByRole("button", { name: "取消產出" }));
+    fireEvent.click(await screen.findByRole("button", { name: "取消輸出" }));
     expect(await screen.findByText("無法取消")).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole("button", { name: "取消產出" })).not.toBeDisabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "取消輸出" })).not.toBeDisabled());
   });
 
   it("blocks start until the main start card is confirmed when an intro is prepended", async () => {
@@ -299,7 +299,7 @@ describe("ConcatRenderModal start / cancel", () => {
       introClips: [{ id: "i1", assetId: "a", fileName: "測試.mp4", inMs: 0, outMs: 2000 }],
     });
     fireEvent.click(await startButtonReady());
-    expect(await screen.findByText("請先確認 3–7 秒的正片開始提示頁設定，才會開始串接輸出。")).toBeInTheDocument();
+    expect(await screen.findByText("請先確認 3–7 秒的正片開始提示頁設定，才會開始串連輸出。")).toBeInTheDocument();
     expect(api.startConcatRender).not.toHaveBeenCalled();
   });
 

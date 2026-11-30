@@ -35,59 +35,64 @@ export function RenderProgressPanel({
         </div>
       )}
       {progress?.resourceUsage && (
-        <div className="render-runtime-resources">
-          <span>Encoder：{progress.resourceUsage.encoderName ?? "偵測中"}</span>
-          <span>Decoder：{progress.resourceUsage.decoderName ?? "偵測中"}</span>
-          <span>RAM 可用：{formatBytes(progress.resourceUsage.availableRamBytes)}</span>
-          <span>FFmpeg RAM：{formatBytes(progress.resourceUsage.ffmpegPrivateBytes ?? 0)}</span>
-          <span>App RAM：{formatBytes(progress.resourceUsage.appWorkingSetBytes)}</span>
-          {progress.resourceUsage.cpuUsagePercent !== undefined && (
-            <span>CPU Usage：{progress.resourceUsage.cpuUsagePercent.toFixed(0)}%</span>
-          )}
-          {progress.resourceUsage.gpuEncodeUsagePercent !== undefined && (
-            <span>GPU Encode Usage：{progress.resourceUsage.gpuEncodeUsagePercent.toFixed(0)}%</span>
-          )}
-          {progress.resourceUsage.gpuDecodeUsagePercent !== undefined && (
-            <span>GPU Decode Usage：{progress.resourceUsage.gpuDecodeUsagePercent.toFixed(0)}%</span>
-          )}
-          {progress.resourceUsage.gpuComputeUsagePercent !== undefined && (
-            <span>GPU Compute Usage：{progress.resourceUsage.gpuComputeUsagePercent.toFixed(0)}%</span>
-          )}
-          {progress.resourceUsage.vramUsedBytes !== undefined && (
+        <details className="render-runtime-details">
+          <summary>詳細資訊（資源使用）</summary>
+          <div className="render-runtime-resources">
+            <span>編碼器：{progress.resourceUsage.encoderName ?? "偵測中"}</span>
+            <span>解碼器：{progress.resourceUsage.decoderName ?? "偵測中"}</span>
+            <span>RAM 可用：{formatBytes(progress.resourceUsage.availableRamBytes)}</span>
+            <span>FFmpeg RAM：{formatBytes(progress.resourceUsage.ffmpegPrivateBytes ?? 0)}</span>
+            <span>App RAM：{formatBytes(progress.resourceUsage.appWorkingSetBytes)}</span>
+            {progress.resourceUsage.cpuUsagePercent !== undefined && (
+              <span>CPU 使用率：{progress.resourceUsage.cpuUsagePercent.toFixed(0)}%</span>
+            )}
+            {progress.resourceUsage.gpuEncodeUsagePercent !== undefined && (
+              <span>GPU 編碼使用率：{progress.resourceUsage.gpuEncodeUsagePercent.toFixed(0)}%</span>
+            )}
+            {progress.resourceUsage.gpuDecodeUsagePercent !== undefined && (
+              <span>GPU 解碼使用率：{progress.resourceUsage.gpuDecodeUsagePercent.toFixed(0)}%</span>
+            )}
+            {progress.resourceUsage.gpuComputeUsagePercent !== undefined && (
+              <span>GPU 運算使用率：{progress.resourceUsage.gpuComputeUsagePercent.toFixed(0)}%</span>
+            )}
+            {progress.resourceUsage.vramUsedBytes !== undefined && (
+              <span>
+                VRAM：{formatBytes(progress.resourceUsage.vramUsedBytes)}
+                {progress.resourceUsage.vramTotalBytes
+                  ? ` / ${formatBytes(progress.resourceUsage.vramTotalBytes)}`
+                  : ""}
+              </span>
+            )}
+            {progress.resourceUsage.currentJobs !== undefined && (
+              <span>目前平行工作：{progress.resourceUsage.currentJobs}</span>
+            )}
+            {progress.resourceUsage.ffmpegFps !== undefined && (
+              <span>FFmpeg FPS：{progress.resourceUsage.ffmpegFps.toFixed(1)}</span>
+            )}
+            {progress.resourceUsage.ffmpegSpeed !== undefined && (
+              <span>speed={progress.resourceUsage.ffmpegSpeed.toFixed(2)}x</span>
+            )}
+            {progress.resourceUsage.diskReadBytesPerSecond !== undefined && (
+              <span>SSD 讀取：{formatBytes(progress.resourceUsage.diskReadBytesPerSecond)}/秒</span>
+            )}
+            {progress.resourceUsage.diskWriteBytesPerSecond !== undefined && (
+              <span>SSD 寫入：{formatBytes(progress.resourceUsage.diskWriteBytesPerSecond)}/秒</span>
+            )}
             <span>
-              VRAM：{formatBytes(progress.resourceUsage.vramUsedBytes)}
-              {progress.resourceUsage.vramTotalBytes ? ` / ${formatBytes(progress.resourceUsage.vramTotalBytes)}` : ""}
+              SSD 輸出可用：
+              {progress.resourceUsage.unavailableVolumes?.includes("OUTPUT")
+                ? "無法取得"
+                : formatBytes(progress.resourceUsage.outputDriveFreeBytes)}
             </span>
-          )}
-          {progress.resourceUsage.currentJobs !== undefined && (
-            <span>Current Parallel Jobs：{progress.resourceUsage.currentJobs}</span>
-          )}
-          {progress.resourceUsage.ffmpegFps !== undefined && (
-            <span>FFmpeg FPS：{progress.resourceUsage.ffmpegFps.toFixed(1)}</span>
-          )}
-          {progress.resourceUsage.ffmpegSpeed !== undefined && (
-            <span>speed={progress.resourceUsage.ffmpegSpeed.toFixed(2)}x</span>
-          )}
-          {progress.resourceUsage.diskReadBytesPerSecond !== undefined && (
-            <span>SSD 讀取：{formatBytes(progress.resourceUsage.diskReadBytesPerSecond)}/秒</span>
-          )}
-          {progress.resourceUsage.diskWriteBytesPerSecond !== undefined && (
-            <span>SSD 寫入：{formatBytes(progress.resourceUsage.diskWriteBytesPerSecond)}/秒</span>
-          )}
-          <span>
-            SSD 輸出可用：
-            {progress.resourceUsage.unavailableVolumes?.includes("OUTPUT")
-              ? "無法取得"
-              : formatBytes(progress.resourceUsage.outputDriveFreeBytes)}
-          </span>
-          <span>
-            TEMP 可用：
-            {progress.resourceUsage.unavailableVolumes?.includes("TEMP")
-              ? "無法取得"
-              : formatBytes(progress.resourceUsage.tempDriveFreeBytes)}
-          </span>
-          <span>SSD / TEMP 工作檔：{formatBytes(progress.resourceUsage.renderWorkingBytes ?? 0)}</span>
-        </div>
+            <span>
+              TEMP 可用：
+              {progress.resourceUsage.unavailableVolumes?.includes("TEMP")
+                ? "無法取得"
+                : formatBytes(progress.resourceUsage.tempDriveFreeBytes)}
+            </span>
+            <span>SSD / TEMP 工作檔：{formatBytes(progress.resourceUsage.renderWorkingBytes ?? 0)}</span>
+          </div>
+        </details>
       )}
       {progress?.diskStatus && (
         <div className={`render-runtime-resources is-${progress.diskStatus.pressureLevel.toLowerCase()}`}>

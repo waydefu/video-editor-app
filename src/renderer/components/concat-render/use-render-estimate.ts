@@ -10,6 +10,7 @@ import type {
 } from "../../../shared/domain";
 import { buildEstimateRequest } from "./render-plan";
 import type { RenderItem, RenderResourceProfile } from "./render-plan";
+import { userErrorMessage } from "../../user-error";
 
 export interface RenderEstimateInputs {
   isMain: boolean;
@@ -98,7 +99,7 @@ export function useRenderEstimate(
       .catch((reason: unknown) => {
         if (active) {
           setRenderEstimate(undefined);
-          setEstimateError(reason instanceof Error ? reason.message : String(reason));
+          setEstimateError(userErrorMessage(reason));
         }
       })
       .finally(() => {

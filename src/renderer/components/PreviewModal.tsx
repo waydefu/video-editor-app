@@ -25,6 +25,7 @@ import { TimeRangeFields } from "./MinuteSecondFields";
 import { SafeDefaultButton } from "./SafeDefaultButton";
 import { buildInsertionAudioPlan } from "../../shared/insertion-audio-plan";
 import { useConfirm } from "../ui/ConfirmProvider";
+import { userErrorMessage } from "../user-error";
 
 function formatPlayerTime(milliseconds: number): string {
   const value = Math.max(0, Math.round(milliseconds));
@@ -199,7 +200,7 @@ export function PreviewModal({
       })
       .catch((reason: unknown) => {
         if (!active || (reason instanceof Error && reason.name === "AbortError")) return;
-        setPreviewError(reason instanceof Error ? reason.message : String(reason));
+        setPreviewError(userErrorMessage(reason));
       });
     return () => {
       active = false;
@@ -264,7 +265,7 @@ export function PreviewModal({
           : "正片排除區段已保存；來源與代理檔均未修改。",
       );
     } catch (reason) {
-      setEditorError(reason instanceof Error ? reason.message : String(reason));
+      setEditorError(userErrorMessage(reason));
     }
   };
 
@@ -311,7 +312,7 @@ export function PreviewModal({
       setNotice("局部放大與畫質優化已保存，會套用到正片、片頭與 4K 片段輸出；來源影片未修改。");
       return result;
     } catch (reason) {
-      setEditorError(reason instanceof Error ? reason.message : String(reason));
+      setEditorError(userErrorMessage(reason));
       return undefined;
     }
   };
@@ -357,7 +358,7 @@ export function PreviewModal({
           `已保存並把此時段加入片頭第 ${Math.min(introInsertRank, latestProject.introSegments.length)} 順位；既有片段 IN／OUT 與片頭目標時間保持不變，來源影片未修改。`,
         );
     } catch (reason) {
-      setEditorError(reason instanceof Error ? reason.message : String(reason));
+      setEditorError(userErrorMessage(reason));
     }
   };
 
@@ -386,7 +387,7 @@ export function PreviewModal({
           : "已停用這支影片的無聲自動配樂；即使偵測為無聲也保持原音。",
       );
     } catch (reason) {
-      setEditorError(reason instanceof Error ? reason.message : String(reason));
+      setEditorError(userErrorMessage(reason));
     } finally {
       setDubBusy(false);
     }
@@ -647,9 +648,9 @@ export function PreviewModal({
               </div>
               <div className="exclusion-heading">
                 <div>
-                  <span className="eyebrow">MAIN EXCLUSION RANGES</span>
+                  <span className="eyebrow">正片排除區段</span>
                   <h3>正片排除區段</h3>
-                  <p>只從正片輸出扣除；來源、proxy、metadata 與 Intro 均不變。重疊或相鄰區段保存時會自動排序、合併。</p>
+                  <p>只從正片輸出扣除；來源、代理檔、中繼資料與片頭均不變。重疊或相鄰區段保存時會自動排序、合併。</p>
                 </div>
                 <button type="button" onClick={addRange}>
                   ＋ 新增排除區段
@@ -720,7 +721,7 @@ export function PreviewModal({
               </div>
               {draftRetainedDurationMs === 0 && (
                 <div className="notice error" role="status">
-                  這支素材的有效 IN／OUT 已全部排除，將不參與正片輸出；Intro 仍可獨立使用來源片段。
+                  這支素材的有效 IN／OUT 已全部排除，將不參與正片輸出；片頭仍可獨立使用來源片段。
                 </div>
               )}
             </section>
@@ -730,7 +731,7 @@ export function PreviewModal({
             <section className="zoom-clip-editor">
               <div className="exclusion-heading">
                 <div>
-                  <span className="eyebrow">SOURCE RANGE · ZOOM · INTRO · 4K</span>
+                  <span className="eyebrow">來源區段 · 放大 · 片頭 · 4K</span>
                   <h3>片段時段／局部放大／畫質優化</h3>
                   <p>
                     原本重複的「固定時間段／片頭素材」已整合至此。放大量 0%
@@ -961,7 +962,7 @@ export function PreviewModal({
       {introAddedRank !== undefined && (
         <div className="modal-backdrop intro-added-backdrop" role="presentation">
           <section className="intro-added-confirmation" role="dialog" aria-modal="true" aria-label="片頭片段加入成功">
-            <span className="eyebrow">INTRO SAVED</span>
+            <span className="eyebrow">片頭已儲存</span>
             <h2>已加入片頭第 {introAddedRank} 順位</h2>
             <p>
               片段已寫入目前專案；既有片段的 IN／OUT 與片頭目標時間 {formatDuration(introAddedTargetDurationMs)}{" "}

@@ -29,7 +29,7 @@ export function MaterialEditorModal({ asset, assets, initialSection, onClose, on
       >
         <header className="modal-header">
           <div>
-            <span className="eyebrow">MATERIAL EDITOR WORKSPACE</span>
+            <span className="eyebrow">素材編輯</span>
             <h2>{asset.fileName}</h2>
             <p>同一個素材工作區集中管理 IN／OUT、排除／局部放大、音量與安插；來源檔保持唯讀。</p>
           </div>

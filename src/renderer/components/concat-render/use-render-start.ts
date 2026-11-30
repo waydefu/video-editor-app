@@ -10,6 +10,7 @@ import type {
 } from "../../../shared/domain";
 import { buildEstimateRequest, renderFailureMessage, resourceWarningPrompt, selectedModeEstimate } from "./render-plan";
 import type { RenderRequestSettings } from "./render-plan";
+import { userErrorMessage } from "../../user-error";
 import { useConfirm } from "../../ui/ConfirmProvider";
 
 /**
@@ -92,7 +93,7 @@ export function useRenderStart({
   const startRenderUnguarded = async () => {
     if (!output) return;
     if (isMain && prependIntro && !mainStartCardConfirmed) {
-      setError("請先確認 3–7 秒的正片開始提示頁設定，才會開始串接輸出。");
+      setError("請先確認 3–7 秒的正片開始提示頁設定，才會開始串連輸出。");
       setShowMainStartCard(true);
       return;
     }
@@ -100,7 +101,7 @@ export function useRenderStart({
       try {
         await window.sourceApp.setTimelineTransitionSeconds(transitionSeconds);
       } catch (reason) {
-        setError(reason instanceof Error ? reason.message : String(reason));
+        setError(userErrorMessage(reason));
         return;
       }
     }
@@ -142,7 +143,7 @@ export function useRenderStart({
           if (!resourceWarningAcknowledged) return;
         }
       } catch (reason) {
-        const message = reason instanceof Error ? reason.message : String(reason);
+        const message = userErrorMessage(reason);
         setEstimateError(message);
         setError(message);
         return;
@@ -203,7 +204,7 @@ export function useRenderStart({
     try {
       await window.sourceApp.cancelConcatRender();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
       setCancelling(false);
     }
   };

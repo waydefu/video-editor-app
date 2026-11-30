@@ -1,6 +1,6 @@
 import type { ConcatRenderResult } from "../../../shared/domain";
-import { Upload } from "lucide-react";
 import type { Dispatch, SetStateAction } from "react";
+import { userErrorMessage } from "../../user-error";
 
 export interface CompleteFooterActionsProps {
   result: ConcatRenderResult;
@@ -40,9 +40,7 @@ export function CompleteFooterActions({
               setOutputOpenError(undefined);
               void window.sourceApp
                 .playConcatOutput(result.jobId)
-                .catch((reason: unknown) =>
-                  setOutputOpenError(reason instanceof Error ? reason.message : String(reason)),
-                );
+                .catch((reason: unknown) => setOutputOpenError(userErrorMessage(reason)));
             }}
           >
             ▶ 播放完成檔
@@ -61,13 +59,7 @@ export function CompleteFooterActions({
               disabled={Boolean(platformHandoffBusy)}
               onClick={() => void openYoutubeChromeHandoff()}
             >
-              {platformHandoffBusy === "YOUTUBE" ? (
-                "正在準備…"
-              ) : (
-                <>
-                  <Upload size={16} strokeWidth={1.5} aria-hidden="true" /> 用 Chrome 拖放上傳（預設）
-                </>
-              )}
+              {platformHandoffBusy === "YOUTUBE" ? "正在準備…" : "用 Chrome 拖放上傳（預設）"}
             </button>
           )}
           {isYoutubeEligible && (

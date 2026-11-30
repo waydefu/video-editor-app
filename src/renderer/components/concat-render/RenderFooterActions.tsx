@@ -41,7 +41,7 @@ export function RenderFooterActions({
           disabled={cancelling}
           onClick={() => void cancelRender()}
         >
-          {cancelling ? "正在取消…" : "取消產出"}
+          {cancelling ? "正在取消…" : "取消輸出"}
         </button>
       ) : (
         <>
@@ -70,7 +70,7 @@ export function RenderFooterActions({
             }
             onClick={() => void startRender()}
           >
-            OK，開始產出
+            OK，開始輸出
           </button>
         </>
       )}

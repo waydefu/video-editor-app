@@ -62,7 +62,7 @@ export function RenderPreflightSection({
     >
       <header>
         <div>
-          <span className="eyebrow">RENDER PREFLIGHT</span>
+          <span className="eyebrow">輸出前檢查</span>
           <h3>轉檔前預估</h3>
         </div>
         {estimateBusy && <span className="spinner" />}
