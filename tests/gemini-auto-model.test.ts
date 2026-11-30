@@ -142,7 +142,7 @@ describe("Gemini Auto model resolution", () => {
     const framePath = path.join(root, "frame.jpg");
     await writeFile(framePath, Buffer.from([1, 2, 3]));
     const fetcher = vi.fn(
-      async () =>
+      async (_input: string | URL | Request, _init?: RequestInit) =>
         new Response(
           JSON.stringify({
             candidates: [

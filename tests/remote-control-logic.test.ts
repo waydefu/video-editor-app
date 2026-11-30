@@ -180,7 +180,7 @@ describe("remote command operation identity", () => {
       await gate;
       return "data:image/png;base64,first";
     }) as typeof QRCode.toDataURL);
-    renderQr.mockResolvedValueOnce("data:image/png;base64,second");
+    renderQr.mockImplementationOnce((async () => "data:image/png;base64,second") as typeof QRCode.toDataURL);
     const first = server.rotatePairing();
     await vi.waitFor(() => expect(renderQr).toHaveBeenCalledTimes(1));
     const second = server.rotatePairing();
@@ -243,7 +243,7 @@ function openEvents(server: RemoteControlServer, auth: Record<string, string>) {
       this.status = status;
     },
     write: vi.fn(() => true),
-    end(body?: string) {
+    end(this: EventEmitter & { body: string }, body?: string) {
       this.body = body ?? "";
       this.emit("close");
     },

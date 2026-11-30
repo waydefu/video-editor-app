@@ -74,7 +74,10 @@ const youtubeArgs = (
 
 describe("YouTube thumbnail path is never taken from the renderer", () => {
   it("uploads a thumbnail only through a token issued by the import dialog, and passes the resolved path to the sink", async () => {
-    const upload = vi.fn(async () => ({ videoId: "abcdefghijk", thumbnailStatus: "UPLOADED" }));
+    const upload = vi.fn(async (_job?: unknown, _options?: unknown) => ({
+      videoId: "abcdefghijk",
+      thumbnailStatus: "UPLOADED",
+    }));
     const { invoke, root } = await setup((args) => youtubeArgs(args, upload));
     mock.openFile = path.join(root, "thumb.jpg");
     await writeFile(mock.openFile, Buffer.alloc(64, 1));
@@ -88,7 +91,10 @@ describe("YouTube thumbnail path is never taken from the renderer", () => {
   });
 
   it("ignores a raw thumbnailPath supplied by the renderer and rejects unknown tokens before uploading", async () => {
-    const upload = vi.fn(async () => ({ videoId: "abcdefghijk", thumbnailStatus: "UPLOADED" }));
+    const upload = vi.fn(async (_job?: unknown, _options?: unknown) => ({
+      videoId: "abcdefghijk",
+      thumbnailStatus: "UPLOADED",
+    }));
     const { invoke } = await setup((args) => youtubeArgs(args, upload));
 
     await invoke("youtube:upload", { jobId: "job", thumbnailPath: "C:\\Users\\victim\\secret.png" });
@@ -102,7 +108,10 @@ describe("YouTube thumbnail path is never taken from the renderer", () => {
   });
 
   it("retries a thumbnail only for a video uploaded by this app in this session and only with a valid token", async () => {
-    const upload = vi.fn(async () => ({ videoId: "abcdefghijk", thumbnailStatus: "FAILED" }));
+    const upload = vi.fn(async (_job?: unknown, _options?: unknown) => ({
+      videoId: "abcdefghijk",
+      thumbnailStatus: "FAILED",
+    }));
     const retryThumbnail = vi.fn(async () => ({ status: "UPLOADED" }));
     const { invoke, root } = await setup((args) => youtubeArgs(args, upload, retryThumbnail));
     mock.openFile = path.join(root, "thumb.png");

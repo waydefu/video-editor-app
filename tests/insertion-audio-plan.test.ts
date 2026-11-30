@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type { AudioTrackGates, InsertionAudioSettings, ProjectManifest, SourceAsset } from "../src/shared/domain";
+import type {
+  AudioTrackGates,
+  InsertionAudioSettings,
+  ProjectManifest,
+  SourceAsset,
+  TransitionDurationSec,
+} from "../src/shared/domain";
 import { buildInsertionAudioPlan, normalizeInsertionAudioSettings } from "../src/shared/insertion-audio-plan";
 
 const audio = (trackId?: string, sfxEnabled = true, trackGates?: AudioTrackGates): InsertionAudioSettings => ({
@@ -123,6 +129,9 @@ function fixture(): ProjectManifest {
   };
 }
 
+// Deliberately outside TransitionDurationSec: 0 means "no overlap" (the plan clamps with Math.max(0, ...)).
+const NO_TRANSITION = 0 as unknown as TransitionDurationSec;
+
 describe("canonical insertion audio plan", () => {
   it("supports all four independent SFX/BGM combinations", () => {
     expect(normalizeInsertionAudioSettings(audio(undefined, false), "IMAGE")).toMatchObject({
@@ -144,7 +153,11 @@ describe("canonical insertion audio plan", () => {
   });
 
   it("merges A3+B4+C6+D3 into one continuous 16 second range without transitions", () => {
-    const plan = buildInsertionAudioPlan(fixture(), { purpose: "CONCAT", transitionSeconds: 0, prependIntro: false });
+    const plan = buildInsertionAudioPlan(fixture(), {
+      purpose: "CONCAT",
+      transitionSeconds: NO_TRANSITION,
+      prependIntro: false,
+    });
     const inserted = plan.items.filter((item) => item.instanceId.startsWith("i-"));
     expect(inserted).toHaveLength(4);
     expect(plan.bgmRanges).toHaveLength(1);
@@ -171,7 +184,11 @@ describe("canonical insertion audio plan", () => {
     project.bgmTracks.push({ ...project.bgmTracks[0], id: "music-2", fileName: "music-2.mp3" });
     project.mediaInsertions[1].insertionAudio = audio("music-2");
     project.mediaInsertions[2].insertionAudio = audio(undefined, false);
-    const plan = buildInsertionAudioPlan(project, { purpose: "CONCAT", transitionSeconds: 0, prependIntro: false });
+    const plan = buildInsertionAudioPlan(project, {
+      purpose: "CONCAT",
+      transitionSeconds: NO_TRANSITION,
+      prependIntro: false,
+    });
     expect(plan.bgmRanges.map((range) => range.bgmTrackId)).toEqual(["music", "music-2", "music"]);
     expect(plan.items.find((item) => item.instanceId === "i-c")?.bgmEnabled).toBe(false);
   });
@@ -184,7 +201,11 @@ describe("canonical insertion audio plan", () => {
       bgm: false,
       sfx: true,
     });
-    const plan = buildInsertionAudioPlan(project, { purpose: "CONCAT", transitionSeconds: 0, prependIntro: false });
+    const plan = buildInsertionAudioPlan(project, {
+      purpose: "CONCAT",
+      transitionSeconds: NO_TRANSITION,
+      prependIntro: false,
+    });
     const inserted = plan.items.filter((item) => item.instanceId.startsWith("i-"));
     expect(plan.bgmRanges).toHaveLength(1);
     expect(plan.bgmRanges[0].memberInstanceIds).toEqual(["i-a", "i-b", "i-c", "i-d"]);
@@ -216,7 +237,7 @@ describe("canonical insertion audio plan", () => {
         insertionAudio: audio(undefined, false),
       },
     ];
-    const plan = buildInsertionAudioPlan(project, { purpose: "INTRO", transitionSeconds: 0 });
+    const plan = buildInsertionAudioPlan(project, { purpose: "INTRO", transitionSeconds: NO_TRANSITION });
     expect(plan.items.map((item) => [item.instanceId, item.sfxEnabled, item.bgmEnabled])).toEqual([
       ["intro-a", true, true],
       ["intro-b", false, false],
@@ -319,7 +340,7 @@ describe("canonical insertion audio plan", () => {
     project.sources[0].mainAudioGates = { original: true, voice: false, bgm: false, sfx: false };
     const options = {
       purpose: "CONCAT" as const,
-      transitionSeconds: 0 as const,
+      transitionSeconds: NO_TRANSITION,
       prependIntro: true,
       mainStartCard: {
         durationSeconds: 4,

@@ -8,7 +8,7 @@ import { ProjectStore } from "../src/main/services/project-store";
 import { SourceService } from "../src/main/services/source-service";
 import { MediaProbe } from "../src/main/services/media-probe";
 import { ConcatRenderService } from "../src/main/services/concat-render";
-import { RenderCheckpointStore } from "../src/main/services/render-checkpoint";
+import { RenderCheckpointStore, type RenderCheckpointSegment } from "../src/main/services/render-checkpoint";
 import { RenderElapsedTracker } from "../src/main/services/render-elapsed";
 import { runProcess } from "../src/main/services/process-runner";
 
@@ -722,7 +722,7 @@ describe("persistent render checkpoint", () => {
       "-y",
       source,
     ]);
-    const segment = {
+    const segment: RenderCheckpointSegment = {
       id: "owned",
       level: 1,
       index: 1,
@@ -839,7 +839,7 @@ describe("persistent render checkpoint", () => {
       "-y",
       source,
     ]);
-    const segment = {
+    const segment: RenderCheckpointSegment = {
       id: "owned",
       level: 1,
       index: 1,
@@ -915,7 +915,7 @@ describe("persistent render checkpoint", () => {
       "-y",
       source,
     ]);
-    const segment = {
+    const segment: RenderCheckpointSegment = {
       id: "registry-failure",
       level: 1,
       index: 1,

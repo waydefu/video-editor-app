@@ -9,7 +9,7 @@ SceneryWalker 素材整理（`package.json` name：`scenerywalker-source-organiz
 | `npm ci`                             | 安裝相依（CI 同樣用這個）                            |
 | `npm run dev`                        | 開發模式（`node scripts/dev.mjs`）                   |
 | `npm run build`                      | clean + `tsc -p tsconfig.main.json` + vite build     |
-| `npm run typecheck`                  | renderer 與 main 兩份 tsconfig 的型別檢查            |
+| `npm run typecheck`                  | renderer、main、tests 三份 tsconfig 的型別檢查       |
 | `npm run format:check`               | prettier 檢查（改完檔先 `npx prettier --write`）     |
 | `npm test` / `npx vitest run <檔案>` | 測試；本機只跑相關的少數檔，完整測試交給 CI          |
 | `npm run smoke`                      | Electron 冒煙測試                                    |
@@ -27,7 +27,7 @@ CI：`.github/workflows/ci.yml`（job `verify`，矩陣 ffmpeg `8.1.2` 與 `late
   - **Ponytail**（plugin）：要求最精簡的實作；`/ponytail` 可切換模式。
 - 只跑跟改動有關的測試：`npx vitest run --changed origin/main`（或直接指定檔案）。完整測試約 47 秒，交給 CI。
 - 容器的 ffmpeg 是 Ubuntu 的 6.1，CI 是 Windows + 8.1.2，Electron 執行檔也沒下載（需要時跑 `node node_modules/electron/install.js`，約 10 秒）。
-- 需要 Windows 路徑、Windows 字型或 FFmpeg 7+ 的測試，在 Linux 會自動略過（`tests/helpers/platform.ts` 的 `requiresWindowsFonts`／`requiresFfmpeg7`；Windows CI 若缺 FFmpeg 7+ 會直接報錯，不會默默略過）。2026-11-30 實測 Linux：949 過、58 略過、3 失敗。
+- 需要 Windows 路徑、Windows 字型或 FFmpeg 7+ 的測試，在 Linux 會自動略過（`tests/helpers/platform.ts` 的 `requiresWindowsFonts`／`requiresFfmpeg7`；Windows CI 若缺 FFmpeg 7+ 會直接報錯，不會默默略過）。2026-11-30 實測 Linux 完整 `npx vitest run`：3 個測試檔失敗（3 個測試）、1245 個測試通過、58 個略過。
   剩下 3 個在 Linux（ffmpeg 6.1）失敗、原因未確認，CI 上是通過的，不必在容器內調查：`ffmpeg-safe-pause`（EMERGENCY 優雅停止後 partial 為 0 位元組）、`insertion-audio-render.integration`（source+BGM+SFX 混音偵測到靜音）、`preview-cache.integration`（黑場後第一個可見片頭影格）。
 
 ## 目錄地圖
@@ -38,7 +38,7 @@ CI：`.github/workflows/ci.yml`（job `verify`，矩陣 ffmpeg `8.1.2` 與 `late
 - `tests/`：vitest 測試（約 88 個項目）；`tests/renderer/` 是 React 元件測試、`tests/shared/` 是共用函式測試。
 - `docs/`：文件（見下）。
 - `scripts/`：開發、清理、冒煙、截圖、打包與各版本驗證用腳本（`.mjs`／`.cjs`／`.ps1`）。
-- 根目錄：`README.md`、`CURRENT_PRODUCT_SPEC.md`（產品規格入口）、`vite.config.mts`、`vitest.config.mts`、`tsconfig.main.json`、`tsconfig.renderer.json`。
+- 根目錄：`README.md`、`CURRENT_PRODUCT_SPEC.md`（產品規格入口）、`vite.config.mts`、`vitest.config.mts`、`tsconfig.main.json`、`tsconfig.renderer.json`、`tsconfig.tests.json`（只做型別檢查，涵蓋 `tests/`）。
 
 ## 不要整份讀（先 Grep 定位，再用 offset/limit 分段讀）
 

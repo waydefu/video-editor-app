@@ -754,6 +754,7 @@ describe("concat preview filter plan", () => {
         hasAudio: false,
         mainStartCard: {
           ...options,
+          sourceDurationMs: 4_000,
           line1TextFilePath: "C:\\Temp\\第一行.txt",
           line2TextFilePath: "C:\\Temp\\第二行.txt",
           fontFilePath: "C:\\Windows\\Fonts\\msjh.ttc",

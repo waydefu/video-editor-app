@@ -13,7 +13,7 @@ describe("Windows packaging source reproducibility", () => {
     expect(script).not.toContain('path.join(\n    appRoot,\n    "release",');
   });
   it("packages only runtime roots, not developer credentials or arbitrary input files", () => {
-    const ignored = (name: string) => runtimePackageIgnore.some((rule: RegExp) => rule.test(name));
+    const ignored = (name: string) => runtimePackageIgnore.some((rule) => rule.test(name));
     for (const name of [
       "/.env",
       "/.env.local",

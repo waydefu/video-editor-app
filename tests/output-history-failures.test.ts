@@ -2,6 +2,7 @@ import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promis
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ConcatRenderResult } from "../src/shared/domain";
 
 const controls = vi.hoisted(() => ({ failCommit: false, failBackup: false }));
 vi.mock("node:fs/promises", async () => {
@@ -47,7 +48,7 @@ describe("OutputHistoryStore failure boundaries", () => {
     const { appRoot, videoPath } = await sandbox();
     const store = new OutputHistoryStore(appRoot);
     await store.initialize();
-    const record = (jobId: string) => ({
+    const record = (jobId: string): ConcatRenderResult => ({
       jobId,
       outputPath: videoPath,
       sizeBytes: 20,
