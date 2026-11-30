@@ -179,7 +179,7 @@ describe("App shell characterization (M3-03 safety net)", () => {
     const harness = createHarness();
     install(harness);
     render(<App />);
-    await screen.findByText("素材清單");
+    await screen.findByText("素材庫");
     act(() => harness.emit.projectChanged?.(changeEvent()));
     expect(await screen.findByText("專案「同步後專案」已儲存。")).toBeInTheDocument();
     const footer = screen.getByText(/專案：同步後專案/);
@@ -193,7 +193,7 @@ describe("App shell characterization (M3-03 safety net)", () => {
     const harness = createHarness();
     install(harness);
     render(<App />);
-    await screen.findByText("素材清單");
+    await screen.findByText("素材庫");
     act(() => harness.emit.projectChanged?.(changeEvent({ generation: 5 })));
     await screen.findByText(/專案：同步後專案/);
     act(() =>
@@ -209,7 +209,7 @@ describe("App shell characterization (M3-03 safety net)", () => {
     const harness = createHarness();
     install(harness);
     const view = render(<App />);
-    await screen.findByText("素材清單");
+    await screen.findByText("素材庫");
     view.unmount();
     for (const name of [
       "onImportProgress",
@@ -226,7 +226,7 @@ describe("App shell characterization (M3-03 safety net)", () => {
     const harness = createHarness();
     install(harness);
     render(<App />);
-    await screen.findByText("素材清單");
+    await screen.findByText("素材庫");
     const nav = screen.getByRole("navigation", { name: "主要工作區" });
     const current = () => nav.querySelectorAll('[aria-current="page"]');
     expect(within(nav).getAllByRole("button")).toHaveLength(8);
@@ -256,7 +256,7 @@ describe("App shell characterization (M3-03 safety net)", () => {
     });
     install(harness);
     render(<App />);
-    await screen.findByText("素材清單");
+    await screen.findByText("素材庫");
     // No import running yet: progress events are dropped.
     act(() => harness.emit.importProgress?.({ phase: "ADDING", discovered: 9, processed: 9, currentName: "早到.mp4" }));
     expect(document.querySelector(".progress-banner")).toBeNull();
@@ -313,7 +313,7 @@ describe("App shell characterization (M3-03 safety net)", () => {
     const harness = createHarness();
     install(harness);
     render(<App />);
-    await screen.findByText("素材清單");
+    await screen.findByText("素材庫");
     expect(screen.getByRole("button", { name: "復原" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "重做" })).toBeDisabled();
     fireEvent.keyDown(window, { key: "z", ctrlKey: true });
@@ -328,7 +328,7 @@ describe("App shell characterization (M3-03 safety net)", () => {
     });
     install(harness);
     render(<App />);
-    await screen.findByText("素材清單");
+    await screen.findByText("素材庫");
     const undo = screen.getByRole("button", { name: "復原" });
     await waitFor(() => expect(undo).toBeEnabled());
     fireEvent.click(undo);
@@ -347,7 +347,7 @@ describe("App shell characterization (M3-03 safety net)", () => {
     const harness = createHarness();
     install(harness);
     render(<App />);
-    await screen.findByText("素材清單");
+    await screen.findByText("素材庫");
     fireEvent.click(screen.getByRole("button", { name: "04 字幕" }));
     fireEvent.click(await screen.findByRole("button", { name: "標記未儲存" }));
     act(() => harness.emit.appClose?.());
@@ -398,16 +398,16 @@ describe("workspace pages", () => {
   it("shows 配樂 as a page below the step bar (no dialog), keeps the bar visible and returns to 01", async () => {
     install(createHarness());
     render(<App />);
-    await screen.findByText("素材清單");
+    await screen.findByText("素材庫");
     const nav = await openStep("03 配樂");
     const page = await screen.findByRole("region", { name: "配樂與混音" });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(page.closest(".modal-backdrop, .ui-modal-backdrop")).toBeNull();
-    expect(screen.queryByText("素材清單")).not.toBeInTheDocument();
+    expect(screen.queryByText("素材庫")).not.toBeInTheDocument();
     expect(within(nav).getByRole("button", { name: "03 配樂" })).toHaveAttribute("aria-current", "page");
     expect(nav.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
     fireEvent.click(within(nav).getByRole("button", { name: "01 素材與順序" }));
-    await screen.findByText("素材清單");
+    await screen.findByText("素材庫");
     expect(screen.queryByRole("region", { name: "配樂與混音" })).not.toBeInTheDocument();
     expect(within(nav).getByRole("button", { name: "01 素材與順序" })).toHaveAttribute("aria-current", "page");
   });
@@ -415,7 +415,7 @@ describe("workspace pages", () => {
   it("does not close a page with Esc", async () => {
     install(createHarness());
     render(<App />);
-    await screen.findByText("素材清單");
+    await screen.findByText("素材庫");
     await openStep("05 浮水印");
     await screen.findByRole("region", { name: "浮水印設定" });
     fireEvent.keyDown(document, { key: "Escape" });
@@ -426,7 +426,7 @@ describe("workspace pages", () => {
   it("blocks leaving 配樂 with unsaved edits until the confirm dialog is accepted", async () => {
     install(createHarness());
     render(<App />);
-    await screen.findByText("素材清單");
+    await screen.findByText("素材庫");
     await openStep("03 配樂");
     await screen.findByRole("region", { name: "配樂與混音" });
     fireEvent.change(screen.getByLabelText("素材原音音量"), { target: { value: "55" } });
@@ -445,7 +445,7 @@ describe("workspace pages", () => {
   it("switches freely when the page has nothing unsaved", async () => {
     install(createHarness());
     render(<App />);
-    await screen.findByText("素材清單");
+    await screen.findByText("素材庫");
     await openStep("03 配樂");
     await screen.findByRole("region", { name: "配樂與混音" });
     await openStep("05 浮水印");
@@ -456,7 +456,7 @@ describe("workspace pages", () => {
   it("guards the watermark page too", async () => {
     install(createHarness());
     render(<App />);
-    await screen.findByText("素材清單");
+    await screen.findByText("素材庫");
     await openStep("05 浮水印");
     fireEvent.change(await screen.findByLabelText("浮水印顯示週期秒數"), { target: { value: "99" } });
     await openStep("01 素材與順序");
@@ -470,7 +470,7 @@ describe("workspace pages", () => {
     });
     install(harness);
     render(<App />);
-    await screen.findByText("素材清單");
+    await screen.findByText("素材庫");
     await openStep("03 配樂");
     await screen.findByRole("region", { name: "配樂與混音" });
     fireEvent.change(screen.getByLabelText("素材原音音量"), { target: { value: "55" } });
@@ -492,7 +492,7 @@ describe("workspace pages", () => {
     const harness = createHarness({ newProject: vi.fn(async () => ({ project: structuredClone(project) })) });
     install(harness);
     render(<App />);
-    await screen.findByText("素材清單");
+    await screen.findByText("素材庫");
     await openStep("03 配樂");
     await screen.findByRole("region", { name: "配樂與混音" });
     fireEvent.change(screen.getByLabelText("素材原音音量"), { target: { value: "55" } });
@@ -511,7 +511,7 @@ describe("workspace pages", () => {
     }));
     install(createHarness({ setSourceAudioVolume }));
     render(<App />);
-    await screen.findByText("素材清單");
+    await screen.findByText("素材庫");
     await openStep("03 配樂");
     await screen.findByRole("region", { name: "配樂與混音" });
     fireEvent.change(screen.getByLabelText("素材原音音量"), { target: { value: "55" } });
@@ -533,7 +533,7 @@ describe("workspace pages", () => {
     });
     install(createHarness({ setSourceAudioVolume }));
     render(<App />);
-    await screen.findByText("素材清單");
+    await screen.findByText("素材庫");
     await openStep("03 配樂");
     await screen.findByRole("region", { name: "配樂與混音" });
     fireEvent.change(screen.getByLabelText("素材原音音量"), { target: { value: "55" } });
@@ -551,7 +551,7 @@ describe("workspace pages", () => {
     }));
     install(createHarness({ setWatermarkSettings }));
     render(<App />);
-    await screen.findByText("素材清單");
+    await screen.findByText("素材庫");
     await openStep("05 浮水印");
     fireEvent.change(await screen.findByLabelText("浮水印顯示週期秒數"), { target: { value: "99" } });
     await openStep("03 配樂");

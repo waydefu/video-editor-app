@@ -65,7 +65,7 @@ describe("ProjectHero", () => {
         onCancelImport={vi.fn()}
       />,
     );
-    expect(screen.getByRole("heading", { level: 1, name: "河內旅行" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "素材庫" })).toBeInTheDocument();
     const stats = document.querySelector(".stats-line");
     expect(stats).toHaveTextContent("3 個素材");
     expect(stats).toHaveTextContent("影片 2");

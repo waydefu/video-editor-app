@@ -29,14 +29,20 @@ import {
   Film,
   Folder,
   FolderOpen,
+  GripVertical,
   Image,
+  ImagePlus,
   Info,
   Languages,
   Layers,
+  LayoutGrid,
   Link,
+  List,
   Loader,
+  Maximize2,
   Minus,
   Music,
+  PanelRight,
   Pause,
   Pencil,
   Play,
@@ -140,3 +146,9 @@ export const IconCheckCheck = withDefaults(CheckCheck, "IconCheckCheck");
 export const IconLocateFixed = withDefaults(LocateFixed, "IconLocateFixed");
 export const IconMove = withDefaults(Move, "IconMove");
 export const IconRepeat = withDefaults(Repeat, "IconRepeat");
+export const IconGrip = withDefaults(GripVertical, "IconGrip");
+export const IconImagePlus = withDefaults(ImagePlus, "IconImagePlus");
+export const IconLayoutGrid = withDefaults(LayoutGrid, "IconLayoutGrid");
+export const IconList = withDefaults(List, "IconList");
+export const IconMaximize = withDefaults(Maximize2, "IconMaximize");
+export const IconPanelRight = withDefaults(PanelRight, "IconPanelRight");
