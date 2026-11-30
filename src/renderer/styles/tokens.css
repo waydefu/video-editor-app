@@ -1,3 +1,27 @@
+/*
+ * Design tokens (all declared on :root; this file loads first).
+ *
+ * Color
+ *   --bg, --panel, --panel-soft, --surface-raised   surfaces, darkest to lightest
+ *   --line, --border-color                          hairline borders (0.09 / 0.12 white alpha)
+ *   --text-primary                                  main text
+ *   --muted                                         secondary text (canonical)
+ *   --text-muted                                    deprecated alias of --muted
+ *   --accent, --accent-dark                         lime brand accent and its dark ink
+ *   --cyan, --accent-purple, --accent-pink          secondary accents
+ *   --primary-color/-hover/-pressed                 blue primary button states
+ *   --secondary-color                               secondary button fill
+ *   --warning-color, --danger, --danger-color       status colors (--danger and --danger-color
+ *                                                   have different values; do not merge
+ *                                                   without a visual review)
+ *   --disabled-color, --focus-ring, --shadow
+ * Shape / size
+ *   --button-radius(-sm), --card-radius, --btn-h-{lg,md,sm}, --btn-px-{lg,md,sm}
+ * Spacing (--space-1..6) and font size (--fs-xs..2xl)
+ *
+ * Not defined here (runtime or inline-style variables): --preview-aspect, --range-in, --range-out.
+ * Referenced without a definition (resolves to the inherited value): --text, --primary, --surface.
+ */
 :root {
   color-scheme: dark;
   font-family: "Segoe UI", "Microsoft JhengHei UI", "Microsoft JhengHei", "微軟正黑體", sans-serif;
@@ -23,7 +47,7 @@
   --danger-color: #ef5350;
   --disabled-color: #667680;
   --text-primary: #edf2f6;
-  --text-muted: #92a2af;
+  --text-muted: var(--muted); /* deprecated alias, use --muted */
   --surface-raised: #1b2a34;
   --border-color: rgba(255, 255, 255, 0.12);
   --button-radius: 8px;

@@ -147,7 +147,7 @@
 }
 .empty-inline {
   margin: 0;
-  color: var(--text-muted);
+  color: var(--muted);
   font-size: 0.833rem;
   line-height: 1.5;
   line-height: 1.5;

@@ -71,7 +71,7 @@
 }
 .audio-mode-options small,
 .audio-preview-actions small {
-  color: var(--text-muted);
+  color: var(--muted);
 }
 .audio-advanced-grid {
   display: grid;
@@ -119,7 +119,7 @@
 }
 .audio-preview-heading span,
 .audio-meter-summary {
-  color: var(--text-muted);
+  color: var(--muted);
   font-size: var(--fs-lg);
 }
 .audio-meter-grid {
