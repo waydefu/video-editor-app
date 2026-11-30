@@ -595,16 +595,38 @@ describe("ProjectStore", () => {
     expect(await readFile(`${projectPath}.bak-v5`, "utf8")).toBe(projectBytes);
   });
 
-  it("does not back up when only previewerVersion changes", async () => {
+  it("backs up the untouched manifest when only previewerVersion changes, keyed by version and content", async () => {
     const root = await tempRoot();
     const store = new ProjectStore(root);
     await store.initialize();
     const manifestPath = store.manifestPath;
     const current = JSON.parse(await readFile(manifestPath, "utf8"));
-    await writeFile(manifestPath, JSON.stringify({ ...current, previewerVersion: "preview-old" }), "utf8");
+    const oldBytes = JSON.stringify({ ...current, previewerVersion: "preview-old" });
+    await writeFile(manifestPath, oldBytes, "utf8");
     await new ProjectStore(root).initialize();
     expect(JSON.parse(await readFile(manifestPath, "utf8")).previewerVersion).not.toBe("preview-old");
-    expect((await readdir(path.dirname(manifestPath))).filter((name) => name.includes(".bak-"))).toEqual([]);
+    const backups = (await readdir(path.dirname(manifestPath))).filter((name) => name.includes(".bak-"));
+    expect(backups).toHaveLength(1);
+    expect(backups[0]).toContain("preview-old");
+    expect(await readFile(path.join(path.dirname(manifestPath), backups[0]), "utf8")).toBe(oldBytes);
+
+    // A later, different same-schema rewrite is not skipped because an older backup exists.
+    const secondBytes = JSON.stringify({ ...current, previewerVersion: "preview-older", name: "second" });
+    await writeFile(manifestPath, secondBytes, "utf8");
+    await new ProjectStore(root).initialize();
+    const after = (await readdir(path.dirname(manifestPath))).filter((name) => name.includes(".bak-"));
+    expect(after).toHaveLength(2);
+    const newest = after.find((name) => name !== backups[0])!;
+    expect(await readFile(path.join(path.dirname(manifestPath), newest), "utf8")).toBe(secondBytes);
+    expect(await readFile(path.join(path.dirname(manifestPath), backups[0]), "utf8")).toBe(oldBytes);
+  });
+
+  it("does not back up a manifest that needs no rewrite", async () => {
+    const root = await tempRoot();
+    await new ProjectStore(root).initialize();
+    await new ProjectStore(root).initialize();
+    const dir = path.dirname(new ProjectStore(root).manifestPath);
+    expect((await readdir(dir)).filter((name) => name.includes(".bak-"))).toEqual([]);
   });
 
   it("migrates schema 2 to schema 10 and preserves every existing edit field", async () => {

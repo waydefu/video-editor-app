@@ -10,6 +10,14 @@ import { imageDurationMs } from "../../shared/editing-rules";
 import { formatDuration } from "../format";
 import { buildInsertionAudioPlan } from "../../shared/insertion-audio-plan";
 
+const EDITABLE_TAGS = new Set(["VIDEO", "AUDIO", "INPUT", "TEXTAREA", "SELECT"]);
+
+function isEditableKeyTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (EDITABLE_TAGS.has(target.tagName)) return true;
+  return target.isContentEditable || target.closest('[contenteditable]:not([contenteditable="false"])') !== null;
+}
+
 interface PlaylistModalProps {
   assets: SourceAsset[];
   clips: RenderClipSelection[];
@@ -55,6 +63,7 @@ export function PlaylistModal({ assets, clips, project, onClose, onAssetUpdated 
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || isEditableKeyTarget(event.target)) return;
       if (event.key === "Escape") onClose();
       if (event.key === "ArrowRight") goNext();
       if (event.key === "ArrowLeft") goPrevious();

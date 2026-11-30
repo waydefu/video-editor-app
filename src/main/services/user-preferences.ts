@@ -1,6 +1,4 @@
-import { randomUUID } from "node:crypto";
-import { constants } from "node:fs";
-import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { isLocalAbsolutePath } from "../../shared/local-path";
@@ -28,7 +26,7 @@ import type {
 import { DEFAULT_AUDIO_PROTECTION_OPTIONS, DEFAULT_MAIN_START_CARD_OPTIONS } from "../../shared/domain";
 import { sanitizeAudioProcessingOptions } from "./audio-processing";
 import { SUBTITLE_WRAP_MANUAL_MAX, SUBTITLE_WRAP_MANUAL_MIN } from "../../shared/subtitle-text";
-import { finalizePartialOutput } from "./atomic-output";
+import { preserveCorruptFile, writeFileAtomically } from "./atomic-output";
 
 const DIRECTORY_KEYS = new Set<PreferenceDirectoryKey>([
   "SOURCE_MEDIA",
@@ -518,7 +516,7 @@ export class UserPreferencesStore {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
       if (error instanceof SyntaxError) {
         // Preserve the only copy of invalid settings bytes before recovering safely.
-        await copyFile(this.settingsPath, `${this.settingsPath}.corrupt-${randomUUID()}`, constants.COPYFILE_EXCL);
+        await preserveCorruptFile(this.settingsPath);
       }
       const next = defaults();
       await this.writeNow(next);
@@ -706,13 +704,6 @@ export class UserPreferencesStore {
   }
 
   private async writeNow(value: UserPreferences): Promise<void> {
-    const partial = `${this.settingsPath}.${process.pid}.${randomUUID()}.partial`;
-    try {
-      await writeFile(partial, `${JSON.stringify(value, null, 2)}\n`, { encoding: "utf8", flag: "wx" });
-      await finalizePartialOutput(partial, this.settingsPath);
-    } catch (error) {
-      await rm(partial, { force: true });
-      throw error;
-    }
+    await writeFileAtomically(this.settingsPath, `${JSON.stringify(value, null, 2)}\n`);
   }
 }

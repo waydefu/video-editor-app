@@ -1,4 +1,5 @@
 export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return "—";
   if (bytes < 1024) return `${bytes} B`;
   const units = ["KB", "MB", "GB", "TB"];
   let value = bytes / 1024;
@@ -11,7 +12,7 @@ export function formatBytes(bytes: number): string {
 }
 
 export function formatDuration(durationMs?: number): string {
-  if (!durationMs) return "—";
+  if (!durationMs || !Number.isFinite(durationMs) || durationMs < 0) return "—";
   const totalSeconds = Math.floor(durationMs / 1000);
   const hours = Math.floor(totalSeconds / 3600);
   const minutes = Math.floor((totalSeconds % 3600) / 60);
@@ -74,5 +75,6 @@ export function formatDate(value?: string): string {
 }
 
 export function formatResolution(width?: number, height?: number): string {
-  return width && height ? `${width} × ${height}` : "—";
+  const isPositive = (value?: number): value is number => value !== undefined && Number.isFinite(value) && value > 0;
+  return isPositive(width) && isPositive(height) ? `${width} × ${height}` : "—";
 }

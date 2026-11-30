@@ -213,72 +213,78 @@ describe("user preferences", () => {
     expect(store.snapshot().viewMode).toBe("LIST");
   });
 
-  it("migrates a legacy single TEMP path into the primary slot and defaults fallback selection to AUTO", async () => {
-    const dataRoot = await root();
-    const store = new UserPreferencesStore(dataRoot);
-    await store.initialize();
-    await readFile(store.settingsPath, "utf8");
-    const legacyPath = path.join(dataRoot, "legacy TEMP");
-    await store.update({ renderDefaults: { renderTemporaryFolder: legacyPath } });
-    const locations = store.snapshot().renderDefaults.tempLocations ?? [];
-    expect(locations[0]).toMatchObject({ id: "primary", role: "PRIMARY", path: legacyPath });
-    expect(locations[1]).toMatchObject({ id: "fallback", role: "FALLBACK", allowFallback: true });
-    expect(store.snapshot().renderDefaults.tempLocationSelection).toBe("AUTO");
-  });
+  it.runIf(process.platform === "win32")(
+    "migrates a legacy single TEMP path into the primary slot and defaults fallback selection to AUTO",
+    async () => {
+      const dataRoot = await root();
+      const store = new UserPreferencesStore(dataRoot);
+      await store.initialize();
+      await readFile(store.settingsPath, "utf8");
+      const legacyPath = path.join(dataRoot, "legacy TEMP");
+      await store.update({ renderDefaults: { renderTemporaryFolder: legacyPath } });
+      const locations = store.snapshot().renderDefaults.tempLocations ?? [];
+      expect(locations[0]).toMatchObject({ id: "primary", role: "PRIMARY", path: legacyPath });
+      expect(locations[1]).toMatchObject({ id: "fallback", role: "FALLBACK", allowFallback: true });
+      expect(store.snapshot().renderDefaults.tempLocationSelection).toBe("AUTO");
+    },
+  );
 
-  it("migrates the existing E:\\temp 20 GiB and C: 30 GiB reserves without changing other custom values", async () => {
-    const dataRoot = await root();
-    const first = new UserPreferencesStore(dataRoot);
-    await first.initialize();
-    const saved = JSON.parse(await readFile(first.settingsPath, "utf8"));
-    saved.renderDefaults.tempLocations = [
-      {
-        id: "primary",
-        path: "E:\\temp",
-        role: "PRIMARY",
-        enabled: true,
-        allowFallback: true,
-        reserveBytes: 20 * 1024 ** 3,
-      },
-      {
-        id: "fallback",
-        path: path.join(os.tmpdir(), "SceneryWalker"),
-        role: "FALLBACK",
-        enabled: true,
-        allowFallback: true,
-        reserveBytes: 30 * 1024 ** 3,
-      },
-    ];
-    await writeFile(first.settingsPath, JSON.stringify(saved), "utf8");
-    const reopened = new UserPreferencesStore(dataRoot);
-    await reopened.initialize();
-    expect(reopened.snapshot().renderDefaults.tempLocations).toMatchObject([
-      { path: "E:\\temp", reserveBytes: 1 * 1024 ** 3 },
-      { path: path.join(os.tmpdir(), "SceneryWalker"), reserveBytes: 2 * 1024 ** 3 },
-    ]);
-    const custom = await reopened.setRenderTempLocations([
-      {
-        id: "primary",
-        path: "E:\\temp",
-        role: "PRIMARY",
-        enabled: true,
-        allowFallback: true,
-        reserveBytes: 5 * 1024 ** 3,
-      },
-      {
-        id: "fallback",
-        path: path.join(os.tmpdir(), "SceneryWalker"),
-        role: "FALLBACK",
-        enabled: true,
-        allowFallback: true,
-        reserveBytes: 7 * 1024 ** 3,
-      },
-    ]);
-    expect(custom.renderDefaults.tempLocations?.map((item) => item.reserveBytes)).toEqual([
-      5 * 1024 ** 3,
-      7 * 1024 ** 3,
-    ]);
-  });
+  it.runIf(process.platform === "win32")(
+    "migrates the existing E:\\temp 20 GiB and C: 30 GiB reserves without changing other custom values",
+    async () => {
+      const dataRoot = await root();
+      const first = new UserPreferencesStore(dataRoot);
+      await first.initialize();
+      const saved = JSON.parse(await readFile(first.settingsPath, "utf8"));
+      saved.renderDefaults.tempLocations = [
+        {
+          id: "primary",
+          path: "E:\\temp",
+          role: "PRIMARY",
+          enabled: true,
+          allowFallback: true,
+          reserveBytes: 20 * 1024 ** 3,
+        },
+        {
+          id: "fallback",
+          path: path.join(os.tmpdir(), "SceneryWalker"),
+          role: "FALLBACK",
+          enabled: true,
+          allowFallback: true,
+          reserveBytes: 30 * 1024 ** 3,
+        },
+      ];
+      await writeFile(first.settingsPath, JSON.stringify(saved), "utf8");
+      const reopened = new UserPreferencesStore(dataRoot);
+      await reopened.initialize();
+      expect(reopened.snapshot().renderDefaults.tempLocations).toMatchObject([
+        { path: "E:\\temp", reserveBytes: 1 * 1024 ** 3 },
+        { path: path.join(os.tmpdir(), "SceneryWalker"), reserveBytes: 2 * 1024 ** 3 },
+      ]);
+      const custom = await reopened.setRenderTempLocations([
+        {
+          id: "primary",
+          path: "E:\\temp",
+          role: "PRIMARY",
+          enabled: true,
+          allowFallback: true,
+          reserveBytes: 5 * 1024 ** 3,
+        },
+        {
+          id: "fallback",
+          path: path.join(os.tmpdir(), "SceneryWalker"),
+          role: "FALLBACK",
+          enabled: true,
+          allowFallback: true,
+          reserveBytes: 7 * 1024 ** 3,
+        },
+      ]);
+      expect(custom.renderDefaults.tempLocations?.map((item) => item.reserveBytes)).toEqual([
+        5 * 1024 ** 3,
+        7 * 1024 ** 3,
+      ]);
+    },
+  );
 
   it("keeps post-success power actions explicit opt-in and persists a deliberate choice", async () => {
     const dataRoot = await root();

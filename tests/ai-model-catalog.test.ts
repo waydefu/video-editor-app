@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -19,6 +19,24 @@ function json(body: unknown, status = 200): Response {
 }
 
 describe("dynamic AI model catalog", () => {
+  it("rebuilds a malformed cache but surfaces non-ENOENT read errors", async () => {
+    const key = "secret-fixture-key-which-is-long-enough";
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockImplementation(async () => json({ data: [{ id: "gpt-4.1", created: 100 }] }));
+    const rootDir = await tempRoot();
+    const service = new AiModelCatalogService(rootDir, fetcher);
+    await service.refresh("OPENAI", key);
+    const files = await findJson(rootDir);
+    expect(files.length).toBeGreaterThan(0);
+    await writeFile(files[0], "{ not json");
+    await expect(service.refresh("OPENAI", key)).resolves.toBeDefined();
+    // A directory in place of the cache file raises EISDIR, which must not be treated as a corrupt cache.
+    await rm(files[0], { force: true });
+    await mkdir(files[0]);
+    await expect(service.refresh("OPENAI", key)).rejects.toMatchObject({ code: expect.stringMatching(/EISDIR|EPERM/) });
+  });
+
   it("replaces disappeared models with newly listed models without claiming readiness", async () => {
     const fetcher = vi
       .fn<typeof fetch>()
@@ -154,3 +172,14 @@ describe("dynamic AI model catalog", () => {
     expect(await service.refresh("OPENAI", "fake-key-for-test")).toMatchObject({ models: [{ id: "gpt-4o" }] });
   });
 });
+
+async function findJson(dir: string): Promise<string[]> {
+  const { readdir } = await import("node:fs/promises");
+  const found: string[] = [];
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) found.push(...(await findJson(full)));
+    else if (entry.name.endsWith(".json")) found.push(full);
+  }
+  return found;
+}

@@ -6,7 +6,7 @@ permissions:
 
 on:
   push:
-    branches: ["**"]
+    branches: [main]
   pull_request:
 
 # Cancel obsolete runs for the same ref, but keep other branches and PRs independent.
@@ -24,9 +24,9 @@ jobs:
         # forward compatibility (e.g. FFmpeg 9 removed -filter_complex_script).
         ffmpeg: ["8.1.2", "latest"]
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: "24"
           cache: npm
@@ -54,27 +54,12 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Electron smoke test
+        run: npm run smoke
+
       - name: Install FFmpeg (retry transient Chocolatey feed errors)
         shell: pwsh
-        run: |
-          $requested = "${{ matrix.ffmpeg }}"
-          $arguments = @("install", "ffmpeg", "-y", "--no-progress")
-          if ($requested -ne "latest") { $arguments += "--version=$requested" }
-          $installed = $false
-          for ($attempt = 1; $attempt -le 3; $attempt++) {
-            & choco @arguments
-            $binary = Get-Command ffmpeg -ErrorAction SilentlyContinue
-            if ($LASTEXITCODE -eq 0 -and $binary) {
-              $versionLine = (& ffmpeg -version | Select-Object -First 1)
-              if ($requested -eq "latest" -or $versionLine -match ("^ffmpeg version " + [regex]::Escape($requested) + "(?:\D|$)")) {
-                $installed = $true
-                break
-              }
-              Write-Warning "Expected FFmpeg $requested but PATH resolves to: $versionLine"
-            }
-            if ($attempt -lt 3) { Start-Sleep -Seconds (20 * $attempt) }
-          }
-          if (-not $installed) { throw "FFmpeg $requested cannot be installed after 3 attempts." }
+        run: ./scripts/install-ffmpeg.ps1 -Version "${{ matrix.ffmpeg }}"
 
       - name: Show FFmpeg version
         run: |

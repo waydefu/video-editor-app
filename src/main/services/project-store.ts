@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -268,15 +268,34 @@ async function keepCorruptCopy(filePath: string): Promise<string> {
   return copyPath;
 }
 
-// Best effort: keep one untouched copy of a file per old schema version before it is rewritten by a migration.
-async function backupBeforeMigration(filePath: string, oldSchemaVersion: unknown): Promise<string | undefined> {
-  if (
-    typeof oldSchemaVersion !== "number" ||
-    !Number.isFinite(oldSchemaVersion) ||
-    oldSchemaVersion === MANIFEST_SCHEMA_VERSION
-  )
+// Best effort: keep one untouched copy of a file before it is rewritten by a migration. A different schema version
+// keeps the legacy `.bak-v<schema>` name. A same-schema rewrite (previewerVersion bump, defaulted fields, demoted
+// cues) is keyed by the old and new previewer version plus a digest of the original bytes, so a later, different
+// rewrite is never skipped because an older backup of the same schema version already exists.
+async function backupBeforeMigration(
+  filePath: string,
+  oldSchemaVersion: unknown,
+  rewrite?: { oldPreviewerVersion: unknown },
+): Promise<string | undefined> {
+  if (typeof oldSchemaVersion !== "number" || !Number.isFinite(oldSchemaVersion)) return undefined;
+  let backupPath: string;
+  if (oldSchemaVersion !== MANIFEST_SCHEMA_VERSION) {
+    backupPath = `${filePath}.bak-v${oldSchemaVersion}`;
+  } else if (rewrite) {
+    try {
+      const digest = createHash("sha256")
+        .update(await readFile(filePath))
+        .digest("hex")
+        .slice(0, 12);
+      const tag = (value: unknown) => String(value ?? "unknown").replace(/[^A-Za-z0-9._-]/g, "_");
+      backupPath = `${filePath}.bak-v${oldSchemaVersion}-${tag(rewrite.oldPreviewerVersion)}-to-${tag(PREVIEWER_VERSION)}-${digest}`;
+    } catch (error) {
+      console.warn(`[project-store] 無法備份專案檔：${error instanceof Error ? error.message : String(error)}`);
+      return undefined;
+    }
+  } else {
     return undefined;
-  const backupPath = `${filePath}.bak-v${oldSchemaVersion}`;
+  }
   try {
     await copyFile(filePath, backupPath, constants.COPYFILE_EXCL);
     return backupPath;
@@ -699,7 +718,6 @@ export class ProjectStore {
     try {
       const parsed: unknown = JSON.parse(await readFile(this.manifestPath, "utf8"));
       if (!looksLikeProject(parsed)) throw new Error("manifest schema 不相容");
-      await backupBeforeMigration(this.manifestPath, parsed.schemaVersion);
       const migrated =
         parsed.schemaVersion !== MANIFEST_SCHEMA_VERSION ||
         parsed.previewerVersion !== PREVIEWER_VERSION ||
@@ -726,7 +744,13 @@ export class ProjectStore {
         );
       this.current = migrateProject(parsed);
       const demoted = demoteStaleConfirmedCues(this.current);
-      if (migrated || demoted) await this.writeProjectFile(this.manifestPath, this.current);
+      if (migrated || demoted) {
+        // Back up the untouched manifest before ANY rewrite, not only on a schema-number change.
+        await backupBeforeMigration(this.manifestPath, parsed.schemaVersion, {
+          oldPreviewerVersion: parsed.previewerVersion,
+        });
+        await this.writeProjectFile(this.manifestPath, this.current);
+      }
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code === "ENOENT") {

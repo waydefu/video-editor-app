@@ -6,7 +6,7 @@ import {
   selectRenderTempForNextJob,
 } from "../src/main/services/render-temp-scheduler";
 
-describe("multi-volume render TEMP scheduler", () => {
+describe.runIf(process.platform === "win32")("multi-volume render TEMP scheduler", () => {
   it("defaults C to a 2 GiB soft reserve without treating 10 GiB free as fatal", () => {
     const status = describeRenderTempLocation({
       config: { id: "secondary", path: "C:\\Render TEMP", role: "FALLBACK", enabled: true },

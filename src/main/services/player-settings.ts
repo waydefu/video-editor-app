@@ -1,5 +1,6 @@
-import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, readFile } from "node:fs/promises";
+import { preserveCorruptFile, writeFileAtomically } from "./atomic-output";
 import path from "node:path";
 import type {
   CustomPlayerDefinition,
@@ -67,6 +68,8 @@ export class PlayerSettingsStore {
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code !== "ENOENT" && !(error instanceof SyntaxError) && !String(error).includes("不相容")) throw error;
+      if (error instanceof SyntaxError || String(error).includes("不相容"))
+        await preserveCorruptFile(this.settingsPath);
       this.current = createDefaultSettings();
       await this.saveNow();
     }
@@ -209,12 +212,6 @@ export class PlayerSettingsStore {
   }
 
   private async saveNow(settings: ExternalPlayerSettings = this.current): Promise<void> {
-    const temporary = `${this.settingsPath}.${process.pid}.${randomUUID()}.tmp`;
-    try {
-      await writeFile(temporary, `${JSON.stringify(settings, null, 2)}\n`, { encoding: "utf8", flag: "wx" });
-      await rename(temporary, this.settingsPath);
-    } finally {
-      await rm(temporary, { force: true }).catch(() => undefined);
-    }
+    await writeFileAtomically(this.settingsPath, `${JSON.stringify(settings, null, 2)}\n`);
   }
 }

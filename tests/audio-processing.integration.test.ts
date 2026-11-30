@@ -8,6 +8,7 @@ import { MediaProbe } from "../src/main/services/media-probe";
 import { runProcess } from "../src/main/services/process-runner";
 import { AudioPreviewService } from "../src/main/services/audio-preview";
 import type { ProjectStore } from "../src/main/services/project-store";
+import { requiresFfmpeg7 } from "./helpers/platform";
 
 describe("actual FFmpeg audio processing", () => {
   let root = "";
@@ -111,7 +112,7 @@ describe("actual FFmpeg audio processing", () => {
     return Math.abs(video - audio) * 1000;
   }
 
-  it.each([
+  it.runIf(requiresFfmpeg7).each([
     ["AAC", "aac"],
     ["AC3", "ac3"],
     ["EAC3", "eac3"],

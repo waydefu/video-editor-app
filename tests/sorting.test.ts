@@ -47,4 +47,18 @@ describe("sortAssets", () => {
   it("preserves explicit added order", () => {
     expect(sortAssets(assets, "ADDED_ORDER").map((item) => item.addedOrder)).toEqual([0, 1, 2]);
   });
+
+  it("orders manual sequence by timelineOrder, putting unknown ids last in added order", () => {
+    const ids = assets.map((item) => item.id);
+    const unknown = asset({ fileName: "unknown.mp4", addedOrder: 3 });
+    const withUnknown = [unknown, ...assets];
+    const sorted = sortAssets(withUnknown, "MANUAL_ORDER", [ids[1], ids[2], ids[0]]);
+    expect(sorted.map((item) => item.id)).toEqual([ids[1], ids[2], ids[0], unknown.id]);
+  });
+
+  it("uses the first occurrence when timelineOrder repeats an id", () => {
+    const ids = assets.map((item) => item.id);
+    const sorted = sortAssets(assets, "MANUAL_ORDER", [ids[2], ids[0], ids[2], ids[1]]);
+    expect(sorted.map((item) => item.id)).toEqual([ids[2], ids[0], ids[1]]);
+  });
 });
