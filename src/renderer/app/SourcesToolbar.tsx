@@ -112,15 +112,22 @@ export function SourcesToolbar({
             <List {...ICON} />
           </button>
         </div>
-        <button className="btn btn--secondary btn--md" type="button" disabled={!hasMainClips} onClick={onOpenPlaylist}>
+        <button
+          className="btn btn--secondary btn--md"
+          type="button"
+          title="總體預覽"
+          disabled={!hasMainClips}
+          onClick={onOpenPlaylist}
+        >
           <Play {...ICON} />
-          總體預覽
+          <span className="collapse-label">總體預覽</span>
         </button>
         <MenuButton
           label="更多"
           icon={<Ellipsis {...ICON} />}
           items={moreItems}
           align="end"
+          collapseLabel
           triggerClassName="btn btn--secondary btn--md"
         />
       </div>

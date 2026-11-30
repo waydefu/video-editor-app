@@ -175,17 +175,6 @@
   box-shadow: inset 0 -2px 0 var(--accent);
 }
 
-/* ---- Asset grid: fluid columns, no max-width ---- */
-.asset-collection {
-  padding-top: 16px;
-}
-.asset-collection.grid-view {
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: var(--grid-gap);
-}
-.asset-collection.list-view {
-  gap: var(--grid-gap);
-}
 .material-editor-tabs {
   flex-wrap: wrap;
   margin-bottom: 14px;

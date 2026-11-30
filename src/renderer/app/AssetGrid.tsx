@@ -100,9 +100,7 @@ export function AssetGrid({
   return (
     <>
       {viewMode === "GRID" && assets.length > 1 && (
-        <p className="grid-reorder-help">
-          拖曳卡片左上角的把手即可調整串連順序，放開後自動儲存；也可在右側片段設定使用上移／下移。
-        </p>
+        <p className="grid-reorder-help">拖曳卡片把手調整順序，或用片段設定的上移／下移。</p>
       )}
 
       {assets.length === 0 ? (

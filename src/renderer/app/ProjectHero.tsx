@@ -41,7 +41,13 @@ export function ProjectHero({ project, totalBytes, busy, onImport, onCancelImpor
           </div>
           <p className="import-zone-alt">
             或
-            <button className="btn btn--quiet btn--sm" type="button" disabled={busy} onClick={() => onImport("FOLDER")}>
+            <button
+              className="btn btn--quiet btn--sm"
+              type="button"
+              title="選擇來源資料夾"
+              disabled={busy}
+              onClick={() => onImport("FOLDER")}
+            >
               <FolderOpen size={16} strokeWidth={1.5} aria-hidden="true" />
               選擇來源資料夾
             </button>
@@ -69,9 +75,15 @@ export function ProjectHero({ project, totalBytes, busy, onImport, onCancelImpor
           <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
           選擇多個檔案
         </button>
-        <button className="btn btn--quiet btn--sm" type="button" disabled={busy} onClick={() => onImport("FOLDER")}>
+        <button
+          className="btn btn--quiet btn--sm"
+          type="button"
+          title="選擇來源資料夾"
+          disabled={busy}
+          onClick={() => onImport("FOLDER")}
+        >
           <FolderOpen size={16} strokeWidth={1.5} aria-hidden="true" />
-          選擇來源資料夾
+          <span className="collapse-label">選擇來源資料夾</span>
         </button>
         {cancel}
       </div>
