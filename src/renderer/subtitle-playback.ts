@@ -21,10 +21,13 @@ export function buildSubtitlePlaybackSegments(
   project: ProjectManifest,
   scope: SubtitleTimelineScope,
 ): SubtitlePlaybackSegment[] {
+  // project.timelineTransitionSeconds is the value the render commits (ConcatRenderModal persists it
+  // before rendering) and the one subtitle sync/preview/burn-in use, so use it explicitly here.
+  const transitionSeconds = project.timelineTransitionSeconds;
   const plan =
     scope === "INTRO"
-      ? buildTimelinePlan({ ...project, timelineOrder: [] }, { includeIntro: true })
-      : buildTimelinePlan(project);
+      ? buildTimelinePlan({ ...project, timelineOrder: [] }, { includeIntro: true, transitionSeconds })
+      : buildTimelinePlan(project, { transitionSeconds });
   const scoped = plan.clips.filter((clip) => clip.scope === scope);
   const origin = scoped[0]?.outputStartMs ?? 0;
   return scoped.flatMap((clip, index) => {
