@@ -1,0 +1,80 @@
+/*
+ * Design tokens (all declared on :root; this file loads first).
+ *
+ * Color
+ *   --bg, --panel, --panel-soft, --surface-raised   surfaces, darkest to lightest
+ *   --line, --border-color                          hairline borders (0.09 / 0.12 white alpha)
+ *   --text-primary                                  main text
+ *   --muted                                         secondary text (canonical)
+ *   --text-muted                                    deprecated alias of --muted
+ *   --accent, --accent-dark                         lime brand accent and its dark ink
+ *   --cyan, --accent-purple, --accent-pink          secondary accents
+ *   --primary-color/-hover/-pressed                 blue primary button states
+ *   --secondary-color                               secondary button fill
+ *   --warning-color, --danger, --danger-color       status colors (--danger and --danger-color
+ *                                                   have different values; do not merge
+ *                                                   without a visual review)
+ *   --disabled-color, --focus-ring, --shadow
+ * Shape / size
+ *   --button-radius(-sm), --card-radius, --btn-h-{lg,md,sm}, --btn-px-{lg,md,sm}
+ * Spacing (--space-1..6) and font size (--fs-xs..2xl)
+ *
+ * Not defined here (runtime or inline-style variables): --preview-aspect, --range-in, --range-out.
+ * Referenced without a definition (resolves to the inherited value): --text, --primary, --surface.
+ */
+:root {
+  color-scheme: dark;
+  font-family: "Segoe UI", "Microsoft JhengHei UI", "Microsoft JhengHei", "微軟正黑體", sans-serif;
+  color: #edf2f6;
+  background: #081016;
+  font-synthesis: weight;
+  --bg: #081016;
+  --panel: #101a22;
+  --panel-soft: #14212b;
+  --line: rgba(255, 255, 255, 0.09);
+  --muted: #92a2af;
+  --accent: #c6f36b;
+  --accent-dark: #17220d;
+  --cyan: #78d7dd;
+  --primary-color: #2563eb;
+  --primary-hover: #1d4ed8;
+  --primary-pressed: #1e40af;
+  --secondary-color: #233341;
+  --accent-purple: #9b7cf6;
+  --accent-pink: #ec6aa6;
+  --warning-color: #f5a524;
+  --danger: #ff746a;
+  --danger-color: #ef5350;
+  --disabled-color: #667680;
+  --text-primary: #edf2f6;
+  --text-muted: var(--muted); /* deprecated alias, use --muted */
+  --surface-raised: #1b2a34;
+  --border-color: rgba(255, 255, 255, 0.12);
+  --button-radius: 8px;
+  --button-radius-sm: 6px;
+  --btn-h-lg: 40px;
+  --btn-h-md: 34px;
+  --btn-h-sm: 28px;
+  --btn-px-lg: 18px;
+  --btn-px-md: 14px;
+  --btn-px-sm: 10px;
+  --card-radius: 12px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --fs-xs: 0.6875rem;
+  --fs-sm: 0.75rem;
+  --fs-md: 0.8125rem;
+  --fs-lg: 0.9375rem;
+  --fs-xl: 1.125rem;
+  --fs-2xl: 1.5rem;
+  --focus-ring: 0 0 0 3px rgba(96, 165, 250, 0.42);
+  --shadow: 0 26px 70px rgba(0, 0, 0, 0.36);
+}
+
+* {
+  box-sizing: border-box;
+}
