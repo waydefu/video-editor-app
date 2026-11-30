@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type {
   AudioProtectionOptions,
   AudioProcessingOptions,
@@ -67,6 +67,7 @@ import { useOutputTarget } from "./concat-render/use-output-target";
 import { usePlatformHandoff } from "./concat-render/use-platform-handoff";
 import { useRemoteRenderPreparation } from "./concat-render/use-remote-preparation";
 import { useRenderEstimate } from "./concat-render/use-render-estimate";
+import { useRenderPreferenceActions } from "./concat-render/use-render-preferences";
 import { useRenderProgress } from "./concat-render/use-render-progress";
 import { useRenderStart } from "./concat-render/use-render-start";
 import { useResumeRecovery } from "./concat-render/use-resume-recovery";
@@ -164,7 +165,34 @@ export function ConcatRenderModal({
   );
   const [showMainStartCard, setShowMainStartCard] = useState(false);
   const [uploadCountdownSeconds, setUploadCountdownSeconds] = useState<number>();
-  const preferencesTouchedRef = useRef(false);
+
+  const {
+    preferencesTouchedRef,
+    rememberRenderDefaults,
+    toggleSubtitleBurnIn,
+    patchSubtitleTrack,
+    updateSubtitleBurnIn,
+    updateAudioProtection,
+    updateAudioProcessing,
+    updatePostSuccessPower,
+    updateBgmScopes,
+    subtitleFontSizeFor,
+    commitSubtitleFontSize,
+  } = useRenderPreferenceActions({
+    setError,
+    isIntro,
+    confirmedSubtitleCount,
+    subtitlesNeedReview,
+    subtitleBurnIn,
+    setSubtitleBurnIn,
+    audioProtection,
+    setAudioProtection,
+    setAudioProcessing,
+    postSuccessPower,
+    setPostSuccessPower,
+    bgmScopes,
+    setBgmScopes,
+  });
 
   const {
     progress,
@@ -480,97 +508,6 @@ export function ConcatRenderModal({
     setHistoryRefreshKey,
     adoptRunningJob,
   });
-
-  const rememberRenderDefaults = (
-    update: Parameters<typeof window.sourceApp.updateUserPreferences>[0]["renderDefaults"],
-  ) => {
-    preferencesTouchedRef.current = true;
-    void window.sourceApp
-      .updateUserPreferences({ renderDefaults: update })
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
-  };
-
-  const updateSubtitleBurnIn = (next: SubtitleBurnInOptions) => {
-    preferencesTouchedRef.current = true;
-    setSubtitleBurnIn(next);
-    void window.sourceApp
-      .updateUserPreferences({ subtitleBurnInDefaults: next })
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
-  };
-
-  // The checkbox must always remain usable for turning permanent subtitle burn-in
-  // off.  Validation is only required when enabling it; this avoids a disabled
-  // control trapping a previously saved "enabled" preference.
-  const toggleSubtitleBurnIn = (enabled: boolean) => {
-    if (enabled && (!confirmedSubtitleCount || subtitlesNeedReview)) {
-      setError(
-        !confirmedSubtitleCount
-          ? `尚無已確認${isIntro ? "片頭" : "正片"}字幕；請先到「CC 字幕」確認並保存。`
-          : `${isIntro ? "片頭" : "正片"}順序或 IN／OUT 已變更；請先重新複核並保存字幕。\n若只是不嵌入字幕，可直接取消勾選。`,
-      );
-      return;
-    }
-    setError(undefined);
-    updateSubtitleBurnIn({ ...subtitleBurnIn, enabled });
-  };
-
-  const patchSubtitleTrack = (index: number, patch: Partial<SubtitleBurnInOptions["tracks"][number]>) => {
-    const tracks = subtitleBurnIn.tracks.map((track, current) => (current === index ? { ...track, ...patch } : track));
-    updateSubtitleBurnIn({ ...subtitleBurnIn, tracks });
-  };
-
-  const updateAudioProtection = (patch: Partial<AudioProtectionOptions>) => {
-    const next = { ...audioProtection, ...patch };
-    setAudioProtection(next);
-    rememberRenderDefaults({ audioProtection: next });
-  };
-  const updateAudioProcessing = (next: AudioProcessingOptions) => {
-    setAudioProcessing(next);
-    rememberRenderDefaults({ audioProcessing: next });
-  };
-
-  const updatePostSuccessPower = (patch: Partial<PostSuccessPowerPreference>) => {
-    const next = { ...postSuccessPower, ...patch };
-    setPostSuccessPower(next);
-    rememberRenderDefaults({ postSuccessPower: next });
-  };
-
-  const updateBgmScopes = (patch: Partial<BgmScopeSelection>) => {
-    const next = { ...bgmScopes, ...patch };
-    setBgmScopes(next);
-    rememberRenderDefaults({ mainBgmScopes: next });
-  };
-
-  const subtitleFontSizeFor = (index: number) =>
-    index === 0
-      ? (subtitleBurnIn.styleProfile?.fontSizePx ?? DEFAULT_SUBTITLE_STYLE_PROFILE.fontSizePx)
-      : (subtitleBurnIn.tracks[index]?.fontSize1080p ?? 24);
-
-  // Called on blur/Enter only: clamp the typed draft, show the clamped value, and commit it if it changed.
-  const commitSubtitleFontSize = (index: number, input: HTMLInputElement) => {
-    const [min, max] = index === 0 ? [16, 72] : [24, 96];
-    const clamped = Math.max(min, Math.min(max, Math.round(Number(input.value)) || min));
-    input.value = String(clamped);
-    if (clamped === subtitleFontSizeFor(index)) return;
-    if (index === 0) updatePrimarySubtitlePreviewSize(clamped);
-    else patchSubtitleTrack(index, { fontSize1080p: clamped });
-  };
-
-  const updatePrimarySubtitlePreviewSize = (fontSizePx: number) => {
-    const styleProfile = {
-      ...(subtitleBurnIn.styleProfile ?? DEFAULT_SUBTITLE_STYLE_PROFILE),
-      fontSizePx: Math.max(16, Math.min(72, fontSizePx || 16)),
-    };
-    const next = { ...subtitleBurnIn, styleProfile };
-    preferencesTouchedRef.current = true;
-    setSubtitleBurnIn(next);
-    void window.sourceApp
-      .updateUserPreferences({
-        subtitleBurnInDefaults: next,
-        subtitlePreviewStyle: styleProfile,
-      })
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
-  };
 
   useEffect(() => {
     if (autoUploadStatus !== "COUNTING") return;
