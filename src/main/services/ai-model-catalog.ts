@@ -390,8 +390,9 @@ export class AiModelCatalogService {
         !Array.isArray((parsed as CatalogFile).catalogs)
       )
         return parsed as CatalogFile;
-    } catch {
-      /* missing or malformed cache is rebuilt */
+    } catch (error) {
+      // Only a missing or malformed cache is rebuilt; EBUSY/EPERM etc. must surface, not look like a corrupt cache.
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
     }
     return { schemaVersion: 1, catalogs: {} };
   }

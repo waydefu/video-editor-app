@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { copyFile, link, rename, rm, stat } from "node:fs/promises";
+import { copyFile, link, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileVersion, sameFileVersion, type FileVersion } from "./file-version";
 
@@ -217,4 +217,53 @@ async function publishReplacing(
     throw error;
   }
   return committedVersion(outputPath, committedFrom);
+}
+
+export interface AtomicWriteOptions {
+  /** Explicit temp path (must be on the destination volume). Defaults to a unique sibling `.partial`. */
+  partialPath?: string;
+  signal?: AbortSignal;
+}
+
+/**
+ * Shared atomic write for settings/credential/index files: write a unique sibling temp file with
+ * `flush: true` (data reaches disk before the rename), then replace the destination with the
+ * retry-on-lock rename. The temp file is removed on failure; the old destination is left intact.
+ */
+export async function writeFileAtomically(
+  filePath: string,
+  data: string | Uint8Array,
+  options: AtomicWriteOptions = {},
+): Promise<void> {
+  const partial = options.partialPath ?? `${filePath}.${process.pid}.${randomUUID()}.partial`;
+  try {
+    await writeFile(partial, data, {
+      ...(typeof data === "string" ? { encoding: "utf8" as const } : {}),
+      flag: "wx",
+      flush: true,
+      signal: options.signal,
+    });
+    if (options.signal?.aborted) throw new DOMException("寫入已取消。", "AbortError");
+    await finalizePartialOutput(partial, filePath);
+  } catch (error) {
+    await rm(partial, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+/**
+ * Preserves the original bytes of an unreadable/incompatible file as `<file>.corrupt-<timestamp>-<id>`
+ * (COPYFILE_EXCL never overwrites). Throws when the copy fails so callers never replace unpreserved data.
+ * A file that has vanished in the meantime (ENOENT) has nothing to preserve and returns undefined.
+ */
+export async function preserveCorruptFile(filePath: string): Promise<string | undefined> {
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const copyPath = `${filePath}.corrupt-${stamp}-${randomUUID().slice(0, 8)}`;
+  try {
+    await copyFile(filePath, copyPath, constants.COPYFILE_EXCL);
+  } catch (error) {
+    if (codeOf(error) === "ENOENT") return undefined;
+    throw error;
+  }
+  return copyPath;
 }

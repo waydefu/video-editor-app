@@ -1,9 +1,8 @@
-import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import type { TranslationSettingsSnapshot, TranslationSettingsUpdate } from "../../shared/domain";
 import type { CredentialProtector } from "./ai-settings";
-import { finalizePartialOutput } from "./atomic-output";
+import { writeFileAtomically } from "./atomic-output";
 
 interface CredentialFile {
   schemaVersion: 1;
@@ -86,13 +85,6 @@ export class TranslationSettingsStore {
   }
 
   private async writeNow(credentials: CredentialFile = this.credentials): Promise<void> {
-    const partial = `${this.credentialsPath}.${process.pid}.${randomUUID()}.partial`;
-    try {
-      await writeFile(partial, `${JSON.stringify(credentials, null, 2)}\n`, { encoding: "utf8", flag: "wx" });
-      await finalizePartialOutput(partial, this.credentialsPath);
-    } catch (error) {
-      await rm(partial, { force: true });
-      throw error;
-    }
+    await writeFileAtomically(this.credentialsPath, `${JSON.stringify(credentials, null, 2)}\n`);
   }
 }

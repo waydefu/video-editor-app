@@ -31,6 +31,20 @@ afterEach(async () => {
 });
 
 describe("external player settings", () => {
+  it("keeps a copy of a corrupt settings file before resetting to defaults", async () => {
+    const root = await tempRoot();
+    const settingsPath = path.join(root, "settings", "external-players.json");
+    await mkdir(path.dirname(settingsPath), { recursive: true });
+    await writeFile(settingsPath, "{ broken", "utf8");
+    await new PlayerSettingsStore(root, async () => knownPlayers).initialize();
+    const copy = (await readdir(path.dirname(settingsPath))).find((name) =>
+      name.startsWith("external-players.json.corrupt-"),
+    );
+    expect(copy).toBeDefined();
+    expect(await readFile(path.join(path.dirname(settingsPath), copy!), "utf8")).toBe("{ broken");
+    expect(JSON.parse(await readFile(settingsPath, "utf8")).schemaVersion).toBe(1);
+  });
+
   it("normalizes extension case and resolves override before the global player", () => {
     const settings = {
       schemaVersion: 1 as const,

@@ -717,16 +717,22 @@ export class RenderCheckpointStore {
     await mkdir(directory, { recursive: true });
     const outputPath = path.join(directory, `${pictureBaseSignature}.mkv`);
     const temporary = `${outputPath}.${randomUUID()}.partial`;
-    await rm(outputPath, { force: true });
+    // Publish first, never delete first: rename replaces an existing master in one step (with retry on
+    // transient Windows locks), so a failure leaves the previous master intact instead of losing both.
     if (sameVolume(sourcePath, outputPath)) {
       // Atomic ownership transfer: the render partial becomes the persistent
       // master without a second full-size copy on the same volume.
-      await rename(sourcePath, outputPath);
+      await finalizePartialOutput(sourcePath, outputPath);
     } else {
       // Cross-volume rename is unavailable. Keep one destination partial, then
       // atomically publish it; never hold two destination-side master copies.
-      await copyFile(sourcePath, temporary);
-      await rename(temporary, outputPath);
+      try {
+        await copyFile(sourcePath, temporary);
+        await finalizePartialOutput(temporary, outputPath);
+      } catch (error) {
+        await rm(temporary, { force: true }).catch(() => undefined);
+        throw error;
+      }
     }
     const item = await stat(outputPath);
     const record: VideoBaseMasterRecord = {

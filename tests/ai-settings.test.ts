@@ -173,3 +173,25 @@ it("validates active account existence within the same write queue as removal", 
   await remove;
   expect(store.getSnapshot().activeAccountId).toBe(DEFAULT_AI_ACCOUNT_ID);
 });
+
+it("keeps a byte-for-byte copy of corrupt or incompatible settings and credentials before resetting them", async () => {
+  const dataRoot = await root();
+  const first = new AiSettingsStore(dataRoot, protector, "", false, "");
+  await first.initialize();
+  const corruptSettings = "{ not json";
+  const incompatibleCredentials = JSON.stringify({ schemaVersion: 99, encryptedKeys: { a: "fake-key-for-test" } });
+  await writeFile(first.settingsPath, corruptSettings);
+  await writeFile(first.credentialsPath, incompatibleCredentials);
+  const reopened = new AiSettingsStore(dataRoot, protector, "", false, "");
+  await reopened.initialize();
+  const files = await readdir(path.dirname(first.settingsPath));
+  const settingsCopy = files.find((name) => name.startsWith("ai-providers.json.corrupt-"));
+  const credentialsCopy = files.find((name) => name.startsWith("ai-credentials.encrypted.json.corrupt-"));
+  expect(settingsCopy).toBeDefined();
+  expect(credentialsCopy).toBeDefined();
+  expect(await readFile(path.join(path.dirname(first.settingsPath), settingsCopy!), "utf8")).toBe(corruptSettings);
+  expect(await readFile(path.join(path.dirname(first.settingsPath), credentialsCopy!), "utf8")).toBe(
+    incompatibleCredentials,
+  );
+  expect(JSON.parse(await readFile(first.settingsPath, "utf8")).schemaVersion).toBe(1);
+});
