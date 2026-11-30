@@ -122,3 +122,13 @@ time,
   color: var(--t3);
   font-size: var(--fs-xs);
 }
+
+/* Browser defaults shrink these below the 12px minimum on a 14px base. */
+small {
+  font-size: var(--fs-xs);
+  line-height: var(--lh-caption);
+}
+h5,
+h6 {
+  font-size: var(--fs-sm);
+}

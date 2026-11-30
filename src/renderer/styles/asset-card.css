@@ -256,7 +256,7 @@
   flex: 0 0 auto;
   border: 0;
   background: transparent;
-  color: #71838f;
+  color: var(--t3);
   cursor: pointer;
 }
 .remove-button:hover {

@@ -40,7 +40,7 @@
 }
 .hero--loaded h1 {
   margin: 0 0 8px;
-  font-size: 24px;
+  font-size: 20px;
   overflow-wrap: anywhere;
 }
 .hero--loaded .hero-actions {
@@ -89,7 +89,7 @@
   padding: 8px 12px;
 }
 .subtitle-review-modal > .modal-header h2 {
-  font-size: 21px;
+  font-size: var(--fs-xl);
 }
 .subtitle-review-modal > .modal-header .eyebrow {
   display: none;
