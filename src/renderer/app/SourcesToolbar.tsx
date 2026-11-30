@@ -1,4 +1,6 @@
+import { ArrowLeftRight, Captions, Ellipsis, LayoutGrid, List, Music, Play, Scissors, Sparkles } from "lucide-react";
 import type { SortMode, ViewMode } from "../../shared/domain";
+import { MenuButton, type MenuEntry } from "../ui/MenuButton";
 
 const SORT_LABELS: Record<SortMode, string> = {
   MANUAL_ORDER: "自訂順序",
@@ -7,6 +9,8 @@ const SORT_LABELS: Record<SortMode, string> = {
   CAPTURE_OR_FILE_TIME: "拍攝／檔案時間",
   ADDED_ORDER: "加入順序",
 };
+
+const ICON = { size: 16, strokeWidth: 1.5, "aria-hidden": true } as const;
 
 interface SourcesToolbarProps {
   sortMode: SortMode;
@@ -41,12 +45,41 @@ export function SourcesToolbar({
   onOpenBgm,
   onOpenSubtitles,
 }: SourcesToolbarProps) {
+  const moreItems: MenuEntry[] = [
+    {
+      id: "material",
+      label: "素材工作區",
+      icon: <Scissors {...ICON} />,
+      disabled: !hasAssets,
+      onSelect: onOpenMaterialWorkspace,
+    },
+    {
+      id: "concat",
+      label: "產出串連預覽",
+      icon: <ArrowLeftRight {...ICON} />,
+      disabled: !hasMainClips,
+      title: hasMainClips ? undefined : "正片沒有可供輸出的保留影片片段",
+      onSelect: onOpenConcatRender,
+    },
+    { id: "sep", kind: "separator" },
+    { id: "intro", label: "AI 精彩片頭", icon: <Sparkles {...ICON} />, onSelect: onOpenIntroStudio },
+    {
+      id: "bgm",
+      label: `配樂${bgmTrackCount ? ` (${bgmTrackCount})` : ""}`,
+      icon: <Music {...ICON} />,
+      onSelect: onOpenBgm,
+    },
+    {
+      id: "subtitles",
+      label: `CC 字幕${subtitleCueCount ? ` (${subtitleCueCount})` : ""}`,
+      icon: <Captions {...ICON} />,
+      onSelect: onOpenSubtitles,
+    },
+  ];
+
   return (
     <div className="library-toolbar">
-      <div>
-        <span className="eyebrow">PROJECT SOURCE MANIFEST</span>
-        <h2>素材清單</h2>
-      </div>
+      <h2>素材清單</h2>
       <div className="toolbar-actions">
         <label className="sort-control">
           <span>排序</span>
@@ -58,46 +91,37 @@ export function SourcesToolbar({
             ))}
           </select>
         </label>
-        <div className="segmented-control" aria-label="檢視方式">
+        <div className="segmented-control" role="group" aria-label="檢視方式">
           <button
             type="button"
             className={viewMode === "GRID" ? "active" : ""}
+            aria-pressed={viewMode === "GRID"}
             onClick={() => onViewModeChange("GRID")}
           >
+            <LayoutGrid {...ICON} />
             網格
           </button>
           <button
             type="button"
             className={viewMode === "LIST" ? "active" : ""}
+            aria-pressed={viewMode === "LIST"}
             onClick={() => onViewModeChange("LIST")}
           >
+            <List {...ICON} />
             清單
           </button>
         </div>
-        <button className="secondary-button" type="button" disabled={!hasAssets} onClick={onOpenMaterialWorkspace}>
-          素材工作區
+        <button className="btn btn--secondary btn--md" type="button" disabled={!hasMainClips} onClick={onOpenPlaylist}>
+          <Play {...ICON} />
+          總體預覽
         </button>
-        <button className="play-all-button" type="button" disabled={!hasMainClips} onClick={onOpenPlaylist}>
-          ▶ 總體預覽
-        </button>
-        <button
-          className="concat-button"
-          type="button"
-          disabled={!hasMainClips}
-          title={!hasMainClips ? "正片沒有可供輸出的保留影片片段" : undefined}
-          onClick={onOpenConcatRender}
-        >
-          ⇄ 產出串連預覽
-        </button>
-        <button className="ai-intro-button" type="button" onClick={onOpenIntroStudio}>
-          ✦ AI 精彩片頭
-        </button>
-        <button className="music-button" type="button" onClick={onOpenBgm}>
-          ♫ 配樂 {bgmTrackCount ? `(${bgmTrackCount})` : ""}
-        </button>
-        <button className="subtitle-button" type="button" onClick={onOpenSubtitles}>
-          CC 字幕 {subtitleCueCount ? `(${subtitleCueCount})` : ""}
-        </button>
+        <MenuButton
+          label="更多"
+          icon={<Ellipsis {...ICON} />}
+          items={moreItems}
+          align="end"
+          triggerClassName="btn btn--secondary btn--md"
+        />
       </div>
     </div>
   );

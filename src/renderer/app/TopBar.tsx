@@ -1,6 +1,33 @@
+import {
+  Check,
+  CircleAlert,
+  Clapperboard,
+  FilePlus,
+  FolderOpen,
+  Library,
+  LoaderCircle,
+  Monitor,
+  Play,
+  Redo2,
+  Save,
+  SaveAll,
+  Settings,
+  ShieldCheck,
+  Smartphone,
+  Sparkles,
+  Undo2,
+  Upload,
+  RefreshCw,
+} from "lucide-react";
+import { useEffect, useState } from "react";
 import type { ProjectManifest } from "../../shared/domain";
 import { UpdateCenter } from "../components/UpdateCenter";
-import type { LeaveAction, SaveState } from "./types";
+import { activeModal } from "../modal-focus";
+import { MenuButton, type MenuEntry } from "../ui/MenuButton";
+import type { LeaveAction, MainWorkspace, SaveState } from "./types";
+import { WorkspaceNav } from "./WorkspaceNav";
+
+const ICON = { size: 16, strokeWidth: 1.5, "aria-hidden": true } as const;
 
 interface FileMenuProps {
   project: ProjectManifest;
@@ -21,39 +48,53 @@ export function FileMenu({
   onRequestLeave,
   onSave,
 }: FileMenuProps) {
+  // Ctrl+S saves to the current project file (same as 檔案 > 儲存專案); it never opens a dialog.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!event.ctrlKey || event.altKey || event.shiftKey || event.metaKey || event.key.toLowerCase() !== "s") return;
+      if (activeModal()) return;
+      event.preventDefault();
+      if (projectFilePath && !projectFileBusy) void onSave(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [projectFilePath, projectFileBusy, onSave]);
+
+  const items: MenuEntry[] = [
+    {
+      kind: "header",
+      id: "project",
+      content: (
+        <>
+          <strong>{project.name}</strong>
+          <small title={projectFilePath}>{projectFilePath ?? "尚未另存為專案檔"}</small>
+        </>
+      ),
+    },
+    { id: "new", label: "新增專案", icon: <FilePlus {...ICON} />, onSelect: () => onRequestLeave("NEW") },
+    {
+      id: "save",
+      label: "儲存專案",
+      icon: <Save {...ICON} />,
+      shortcut: "Ctrl+S",
+      disabled: !projectFilePath,
+      onSelect: () => void onSave(false),
+    },
+    { id: "save-as", label: "另存專案…", icon: <SaveAll {...ICON} />, onSelect: () => void onSave(true) },
+    { id: "open", label: "開啟舊專案…", icon: <FolderOpen {...ICON} />, onSelect: () => onRequestLeave("OPEN") },
+  ];
+
   return (
-    <div className="file-menu">
-      <button
-        className="file-menu-button"
-        type="button"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        disabled={projectFileBusy}
-        onClick={onToggle}
-      >
-        檔案 ▾
-      </button>
-      {open && (
-        <div className="file-menu-popover" role="menu">
-          <div className="file-menu-project">
-            <strong>{project.name}</strong>
-            <small title={projectFilePath}>{projectFilePath ?? "尚未另存為專案檔"}</small>
-          </div>
-          <button role="menuitem" type="button" onClick={() => onRequestLeave("NEW")}>
-            新增專案
-          </button>
-          <button role="menuitem" type="button" disabled={!projectFilePath} onClick={() => void onSave(false)}>
-            儲存專案
-          </button>
-          <button role="menuitem" type="button" onClick={() => void onSave(true)}>
-            另存專案…
-          </button>
-          <button role="menuitem" type="button" onClick={() => onRequestLeave("OPEN")}>
-            開啟舊專案…
-          </button>
-        </div>
-      )}
-    </div>
+    <MenuButton
+      label="檔案"
+      items={items}
+      disabled={projectFileBusy}
+      open={open}
+      onOpenChange={(next) => {
+        if (next !== open) onToggle();
+      }}
+      triggerClassName="btn btn--secondary btn--md topbar-file-button"
+    />
   );
 }
 
@@ -66,25 +107,50 @@ interface HistoryControlsProps {
 
 export function HistoryControls({ canUndo, canRedo, busy, onRun }: HistoryControlsProps) {
   return (
-    <div className="history-controls" aria-label="復原與重做">
-      <button type="button" disabled={busy || !canUndo} title="復原上一步（Ctrl+Z）" onClick={() => onRun("UNDO")}>
-        ↶ 復原
+    <div className="history-controls" role="group" aria-label="復原與重做">
+      <button
+        type="button"
+        className="btn btn--quiet btn--icon btn--md"
+        aria-label="復原"
+        disabled={busy || !canUndo}
+        title="復原上一步（Ctrl+Z）"
+        aria-keyshortcuts="Control+Z"
+        onClick={() => onRun("UNDO")}
+      >
+        <Undo2 size={16} strokeWidth={1.5} aria-hidden="true" />
       </button>
-      <button type="button" disabled={busy || !canRedo} title="重做下一步（Ctrl+Y）" onClick={() => onRun("REDO")}>
-        ↷ 重做
+      <button
+        type="button"
+        className="btn btn--quiet btn--icon btn--md"
+        aria-label="重做"
+        disabled={busy || !canRedo}
+        title="重做下一步（Ctrl+Y）"
+        aria-keyshortcuts="Control+Y"
+        onClick={() => onRun("REDO")}
+      >
+        <Redo2 size={16} strokeWidth={1.5} aria-hidden="true" />
       </button>
     </div>
   );
 }
 
 export function SaveStateIndicator({ saveState, savedAt }: { saveState: SaveState; savedAt?: string }) {
+  const text =
+    saveState === "SAVING"
+      ? "保存中…"
+      : saveState === "ERROR"
+        ? "保存失敗"
+        : `已保存${savedAt ? ` ${new Date(savedAt).toLocaleTimeString("zh-TW", { hour: "2-digit", minute: "2-digit" })}` : ""}`;
   return (
-    <span className={`save-state save-state-${saveState}`} role="status">
-      {saveState === "SAVING"
-        ? "保存中…"
-        : saveState === "ERROR"
-          ? "保存失敗"
-          : `已保存${savedAt ? ` ${new Date(savedAt).toLocaleTimeString("zh-TW", { hour: "2-digit", minute: "2-digit" })}` : ""}`}
+    <span className={`save-state save-state-${saveState}`} role="status" title={text}>
+      {saveState === "SAVING" ? (
+        <LoaderCircle {...ICON} className="spin" />
+      ) : saveState === "ERROR" ? (
+        <CircleAlert {...ICON} />
+      ) : (
+        <Check {...ICON} />
+      )}
+      <span className="collapse-label">{text}</span>
     </span>
   );
 }
@@ -96,6 +162,11 @@ export interface TopBarProps {
   uiZoom: number;
   saveState: SaveState;
   savedAt?: string;
+  /** Workspace whose view is currently open; undefined when none (no step is highlighted). */
+  activeWorkspace?: MainWorkspace;
+  hasMainClips: boolean;
+  onOpenWorkspace(workspace: MainWorkspace): void;
+  onOpenConcatRender(): void;
   onOpenDisplaySettings(): void;
   onOpenAiSettings(): void;
   onOpenYoutubeSettings(): void;
@@ -111,6 +182,10 @@ export function TopBar({
   uiZoom,
   saveState,
   savedAt,
+  activeWorkspace,
+  hasMainClips,
+  onOpenWorkspace,
+  onOpenConcatRender,
   onOpenDisplaySettings,
   onOpenAiSettings,
   onOpenYoutubeSettings,
@@ -118,53 +193,73 @@ export function TopBar({
   onOpenPlayerSettings,
   onOpenRemoteControl,
 }: TopBarProps) {
+  const [updateOpen, setUpdateOpen] = useState(false);
+  const [updateAvailable, setUpdateAvailable] = useState(false);
+
+  const settingsItems: MenuEntry[] = [
+    { id: "display", label: "顯示", icon: <Monitor {...ICON} />, hint: `${uiZoom}%`, onSelect: onOpenDisplaySettings },
+    { id: "ai", label: "AI 帳號與故事", icon: <Sparkles {...ICON} />, onSelect: onOpenAiSettings },
+    { id: "player", label: "播放設定", icon: <Play {...ICON} />, onSelect: onOpenPlayerSettings },
+    { id: "platform", label: "平台上傳設定", icon: <Upload {...ICON} />, onSelect: onOpenYoutubeSettings },
+    { id: "remote", label: "iPhone 遠端", icon: <Smartphone {...ICON} />, onSelect: onOpenRemoteControl },
+    { id: "sep-library", kind: "separator" },
+    { id: "library", label: "預覽檔案庫", icon: <Library {...ICON} />, onSelect: onOpenOutputHistory },
+    {
+      id: "version",
+      label: "版本與更新",
+      icon: <RefreshCw {...ICON} />,
+      hint: `v${appVersion ?? "…"}${updateAvailable ? " · 有新版" : ""}`,
+      onSelect: () => setUpdateOpen(true),
+    },
+  ];
+
   return (
     <header className="topbar">
       <div className="topbar-left">
         <div className="brand-lockup">
-          <span className="brand-mark">SW</span>
-          <div>
-            <strong>SceneryWalker</strong>
-            <small>素材整理與預覽</small>
-          </div>
+          <span className="brand-mark" aria-hidden="true">
+            SW
+          </span>
+          <strong className="brand-name collapse-label">SceneryWalker</strong>
         </div>
+        <span className="topbar-project" title={fileMenu.project.name}>
+          {fileMenu.project.name}
+        </span>
         <FileMenu {...fileMenu} />
       </div>
+      <WorkspaceNav active={activeWorkspace} onOpen={onOpenWorkspace} />
       <div className="topbar-actions">
         <HistoryControls {...history} />
-        <UpdateCenter version={appVersion} />
-        <button
-          className="settings-button display-settings-button"
-          type="button"
-          aria-label="Aa 設定"
-          title="介面文字與縮放設定"
-          onClick={onOpenDisplaySettings}
-        >
-          Aa 設定 · {uiZoom}%
-        </button>
-        <button className="settings-button ai-settings-button" type="button" onClick={onOpenAiSettings}>
-          ✦ AI 帳號／故事
-        </button>
-        <button className="settings-button youtube-settings-button" type="button" onClick={onOpenYoutubeSettings}>
-          平台上傳設定
-        </button>
-        <button className="settings-button output-history-button" type="button" onClick={onOpenOutputHistory}>
-          ▣ 預覽檔案庫
-        </button>
-        <button className="settings-button" type="button" onClick={onOpenPlayerSettings}>
-          ⚙ 播放設定
-        </button>
-        <button className="settings-button remote-control-button" type="button" onClick={onOpenRemoteControl}>
-          ◉ iPhone 遠端
-        </button>
-        <div className="protection-pill">
-          <span>●</span>
-          <div>
-            <strong>來源唯讀保護已開啟</strong>
-            <small>移除清單 ≠ 刪除檔案</small>
-          </div>
-        </div>
+        <span className="protection-chip" title="來源檔案以唯讀方式使用；從清單移除不會刪除原始檔案">
+          <ShieldCheck {...ICON} />
+          <span className="collapse-label collapse-label--wide">來源唯讀保護已開啟</span>
+        </span>
         <SaveStateIndicator saveState={saveState} savedAt={savedAt} />
+        <MenuButton
+          label="設定"
+          iconOnly
+          icon={<Settings size={16} strokeWidth={1.5} aria-hidden="true" />}
+          items={settingsItems}
+          align="end"
+          triggerClassName={`btn btn--quiet btn--icon btn--md${updateAvailable ? " has-badge" : ""}`}
+        />
+        <UpdateCenter
+          version={appVersion}
+          hideTrigger
+          open={updateOpen}
+          onOpenChange={setUpdateOpen}
+          onAvailableChange={setUpdateAvailable}
+        />
+        <button
+          type="button"
+          className="btn btn--primary btn--md topbar-output"
+          disabled={!hasMainClips}
+          title={hasMainClips ? "輸出成品（串連預覽）" : "正片沒有可供輸出的保留影片片段"}
+          onClick={onOpenConcatRender}
+        >
+          <Clapperboard {...ICON} />
+          <span>輸出</span>
+        </button>
       </div>
     </header>
   );
