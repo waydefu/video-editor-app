@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
+import { isLocalAbsolutePath } from "../../shared/local-path";
 import type {
   AudioProtectionOptions,
   BgmScopeSelection,
@@ -83,6 +84,7 @@ function sanitizeTempLocations(value: unknown, legacyPrimaryPath?: string): Rend
       !/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(item.id) ||
       typeof item.path !== "string" ||
       !path.isAbsolute(item.path) ||
+      !isLocalAbsolutePath(item.path) ||
       (item.role !== "PRIMARY" && item.role !== "FALLBACK")
     )
       continue;
@@ -116,10 +118,16 @@ function sanitizeTempLocations(value: unknown, legacyPrimaryPath?: string): Rend
   }
   if (!locations.length) {
     const fallback = defaultRenderTempLocations();
-    if (legacyPrimaryPath && path.isAbsolute(legacyPrimaryPath)) fallback[0]!.path = path.resolve(legacyPrimaryPath);
+    if (legacyPrimaryPath && path.isAbsolute(legacyPrimaryPath) && isLocalAbsolutePath(legacyPrimaryPath))
+      fallback[0]!.path = path.resolve(legacyPrimaryPath);
     return fallback;
   }
-  if (legacyPrimaryPath && path.isAbsolute(legacyPrimaryPath) && (!Array.isArray(value) || value.length === 0)) {
+  if (
+    legacyPrimaryPath &&
+    path.isAbsolute(legacyPrimaryPath) &&
+    isLocalAbsolutePath(legacyPrimaryPath) &&
+    (!Array.isArray(value) || value.length === 0)
+  ) {
     const primary = locations.find((item) => item.role === "PRIMARY");
     if (primary) primary.path = path.resolve(legacyPrimaryPath);
   }
@@ -453,7 +461,9 @@ function sanitize(value: unknown): UserPreferences {
           : fallback.renderDefaults.youtubeFullAutoUpload,
       postSuccessPower: sanitizePostSuccessPowerPreference(render?.postSuccessPower),
       renderTemporaryFolder:
-        typeof render?.renderTemporaryFolder === "string" && path.isAbsolute(render.renderTemporaryFolder)
+        typeof render?.renderTemporaryFolder === "string" &&
+        path.isAbsolute(render.renderTemporaryFolder) &&
+        isLocalAbsolutePath(render.renderTemporaryFolder)
           ? path.resolve(render.renderTemporaryFolder)
           : undefined,
       tempLocations: sanitizeTempLocations(render?.tempLocations, render?.renderTemporaryFolder),
@@ -618,7 +628,11 @@ export class UserPreferencesStore {
         if (render.postSuccessPower !== undefined)
           next.renderDefaults.postSuccessPower = sanitizePostSuccessPowerPreference(render.postSuccessPower);
         if (render.renderTemporaryFolder !== undefined) {
-          if (typeof render.renderTemporaryFolder !== "string" || !path.isAbsolute(render.renderTemporaryFolder))
+          if (
+            typeof render.renderTemporaryFolder !== "string" ||
+            !path.isAbsolute(render.renderTemporaryFolder) ||
+            !isLocalAbsolutePath(render.renderTemporaryFolder)
+          )
             throw new Error("Render Temporary Folder 必須是絕對路徑。");
           next.renderDefaults.renderTemporaryFolder = path.resolve(render.renderTemporaryFolder);
           next.renderDefaults.tempLocations = sanitizeTempLocations(next.renderDefaults.tempLocations).map((item) =>

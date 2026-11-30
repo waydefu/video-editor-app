@@ -82,6 +82,7 @@ import { isValidYoutubeChapterSet, youtubeTextLength } from "../../shared/publis
 import { DEFAULT_WATERMARK_SETTINGS, normalizeWatermarkSettings } from "../../shared/watermark";
 import { finalizePartialOutput } from "./atomic-output";
 import { isFileVersion, sameFileVersion } from "./file-version";
+import { isLocalAbsolutePath } from "../../shared/local-path";
 import { assertOutputPathNotProtected, protectedProjectPaths } from "./protected-output-path";
 import {
   defaultInsertionAudioSettings,
@@ -286,11 +287,38 @@ async function backupBeforeMigration(filePath: string, oldSchemaVersion: unknown
   }
 }
 
+export const NON_LOCAL_SOURCE_ERROR =
+  "來源路徑不是本機磁碟路徑（例如網路 UNC 路徑），已停用以避免連線到外部主機；請重新連結本機檔案。";
+
+/**
+ * A project file is untrusted input: a UNC source path makes Windows authenticate to that host as soon as it is
+ * stat'ed. Non-local paths are moved to `blockedSourcePath` and the live path is emptied (stat("") fails like any
+ * other missing file), and the asset is flagged through the existing FAILED metadata state.
+ */
+function quarantineNonLocalSource(asset: SourceAsset): SourceAsset {
+  if (isLocalAbsolutePath(asset.sourcePath)) return asset;
+  return {
+    ...asset,
+    sourcePath: "",
+    blockedSourcePath: typeof asset.sourcePath === "string" && asset.sourcePath ? asset.sourcePath : undefined,
+    metadataState: "FAILED",
+    metadataError: NON_LOCAL_SOURCE_ERROR,
+  };
+}
+
 function migrateProject(raw: Record<string, unknown>): ProjectManifest {
   const aiPublishAssets = isAiPublishAssetsShape(raw.aiPublishAssets)
     ? structuredClone(raw.aiPublishAssets)
     : undefined;
-  const sources = (raw.sources as SourceAsset[]).map((asset) => ({
+  if (aiPublishAssets) {
+    for (const thumbnail of aiPublishAssets.thumbnails) {
+      if (thumbnail.outputPath !== undefined && !isLocalAbsolutePath(thumbnail.outputPath))
+        thumbnail.outputPath = undefined;
+      if (thumbnail.importedPath !== undefined && !isLocalAbsolutePath(thumbnail.importedPath))
+        thumbnail.importedPath = undefined;
+    }
+  }
+  const sources = (raw.sources as SourceAsset[]).map(quarantineNonLocalSource).map((asset) => ({
     ...asset,
     sourceFileVersion: isFileVersion(asset.sourceFileVersion) ? asset.sourceFileVersion : undefined,
     mainAudioGates: normalizeAudioTrackGates(asset.mainAudioGates),
@@ -465,19 +493,26 @@ function migrateProject(raw: Record<string, unknown>): ProjectManifest {
     }
   })();
   const bgmTracks = Array.isArray(raw.bgmTracks)
-    ? (raw.bgmTracks as BgmTrack[]).map((track) => ({
-        ...track,
-        sourceKind: track.sourceKind ?? ("LOCAL_FILE" as const),
-        resolutionStatus:
-          track.resolutionStatus ?? ((track.sourcePath ? "READY" : "NEEDS_LOCAL_FILE") as "READY" | "NEEDS_LOCAL_FILE"),
-        volumePercent: Math.max(
-          0,
-          Math.min(
-            MAX_MIX_VOLUME_PERCENT,
-            Number.isFinite(track.volumePercent) ? track.volumePercent : DEFAULT_BGM_VOLUME_PERCENT,
+    ? (raw.bgmTracks as BgmTrack[])
+        .map((original) =>
+          Boolean(original.sourcePath) && !isLocalAbsolutePath(original.sourcePath)
+            ? { ...original, sourcePath: "", resolutionStatus: "NEEDS_LOCAL_FILE" as const }
+            : original,
+        )
+        .map((track) => ({
+          ...track,
+          sourceKind: track.sourceKind ?? ("LOCAL_FILE" as const),
+          resolutionStatus:
+            track.resolutionStatus ??
+            ((track.sourcePath ? "READY" : "NEEDS_LOCAL_FILE") as "READY" | "NEEDS_LOCAL_FILE"),
+          volumePercent: Math.max(
+            0,
+            Math.min(
+              MAX_MIX_VOLUME_PERCENT,
+              Number.isFinite(track.volumePercent) ? track.volumePercent : DEFAULT_BGM_VOLUME_PERCENT,
+            ),
           ),
-        ),
-      }))
+        }))
     : [];
   const sourceAudioVolumePercent = Number.isFinite(raw.sourceAudioVolumePercent)
     ? Math.max(0, Math.min(MAX_MIX_VOLUME_PERCENT, Number(raw.sourceAudioVolumePercent)))

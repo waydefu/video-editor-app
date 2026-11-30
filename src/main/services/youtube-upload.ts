@@ -12,6 +12,9 @@ import type {
   YoutubeUploadRequest,
   YoutubeUploadResult,
 } from "../../shared/domain";
+
+/** Main-process view of an upload: the renderer's `thumbnailToken` has already been resolved to a trusted local path. */
+export type YoutubeUploadServiceRequest = Omit<YoutubeUploadRequest, "thumbnailToken"> & { thumbnailPath?: string };
 import type { CredentialProtector } from "./ai-settings";
 import { finalizePartialOutput } from "./atomic-output";
 import { SettingsTransaction } from "./settings-transaction";
@@ -486,7 +489,7 @@ export class YoutubeUploadService {
 
   async upload(
     outputPath: string,
-    request: YoutubeUploadRequest,
+    request: YoutubeUploadServiceRequest,
     signal?: AbortSignal,
     onProgress: (progress: YoutubeUploadProgress) => void = () => undefined,
     validateSource?: () => Promise<void>,

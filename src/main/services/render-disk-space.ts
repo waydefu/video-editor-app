@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { appendFile, mkdir, readdir, rm, stat, statfs, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { isLocalAbsolutePath } from "../../shared/local-path";
 import type {
   RenderDiskEstimateBreakdown,
   RenderDiskPressureLevel,
@@ -186,6 +187,9 @@ export async function validateRenderTemporaryFolder(targetPath: string): Promise
 }> {
   if (typeof targetPath !== "string" || !path.isAbsolute(targetPath))
     throw new Error("Render Temporary Folder 必須是絕對路徑。");
+  // UNC / device paths make Windows authenticate to a remote host when created or written.
+  if (!isLocalAbsolutePath(targetPath))
+    throw new Error("Render Temporary Folder 必須是本機磁碟機上的路徑，不可使用網路（UNC）路徑。");
   const resolved = path.resolve(targetPath);
   await mkdir(resolved, { recursive: true });
   const marker = path.join(resolved, `.scenerywalker-write-test-${randomUUID()}.tmp`);

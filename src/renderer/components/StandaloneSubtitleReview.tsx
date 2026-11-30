@@ -180,7 +180,7 @@ export function StandaloneSubtitleReview({
   useEffect(() => {
     let mounted = true;
     const api = window.sourceApp;
-    api.onSubtitleAiCheckProgress?.((progress) => {
+    const offAiCheckProgress = api.onSubtitleAiCheckProgress?.((progress) => {
       if (mounted) setAiProgress(progress);
       void api
         .getSubtitleAiCheckJob?.()
@@ -210,7 +210,7 @@ export function StandaloneSubtitleReview({
       });
     return () => {
       mounted = false;
-      api.clearSubtitleAiCheckProgressListeners?.();
+      offAiCheckProgress?.();
     };
   }, [workspace.id, onError]);
 

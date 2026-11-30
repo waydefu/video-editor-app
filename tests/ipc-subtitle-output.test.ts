@@ -8,6 +8,14 @@ import { SourceService } from "../src/main/services/source-service";
 import { registerIpc } from "../src/main/ipc";
 import type { SubtitleCue } from "../src/shared/domain";
 const mock = vi.hoisted(() => ({ handlers: new Map<string, Function>(), root: "", output: "" }));
+// These tests exercise admission and handler logic with synthetic events; sender trust has its own tests.
+vi.mock("../src/main/services/ipc-trust", () => ({
+  ipcTrust: {
+    guardHandle: (listener: unknown) => listener,
+    guardOn: (_channel: string, listener: unknown) => listener,
+  },
+}));
+
 vi.mock("electron", () => ({
   app: { getPath: () => mock.root },
   BrowserWindow: { fromWebContents: () => undefined, getAllWindows: () => [] },

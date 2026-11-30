@@ -777,6 +777,7 @@ describe("App source workflow", () => {
     let changed: ((change: ProjectChangedEvent) => void) | undefined;
     api.onProjectChanged = vi.fn((callback) => {
       changed = callback;
+      return () => undefined;
     });
     api.clearProjectChangedListeners = vi.fn();
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
@@ -831,6 +832,7 @@ describe("App source workflow", () => {
     let changed: ((change: ProjectChangedEvent) => void) | undefined;
     api.onProjectChanged = vi.fn((callback) => {
       changed = callback;
+      return () => undefined;
     });
     api.clearProjectChangedListeners = vi.fn();
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
@@ -877,6 +879,7 @@ describe("App source workflow", () => {
     let changed: ((change: ProjectChangedEvent) => void) | undefined;
     api.onProjectChanged = vi.fn((callback) => {
       changed = callback;
+      return () => undefined;
     });
     api.clearProjectChangedListeners = vi.fn();
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
@@ -907,6 +910,7 @@ describe("App source workflow", () => {
     let onProjectChanged: ((change: ProjectChangedEvent) => void) | undefined;
     api.onProjectChanged = vi.fn((callback: (change: ProjectChangedEvent) => void) => {
       onProjectChanged = callback;
+      return () => undefined;
     });
     api.clearProjectChangedListeners = vi.fn();
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
@@ -2035,6 +2039,7 @@ describe("App source workflow", () => {
     };
     const api = mockApi();
     api.getAiPublishAssets = vi.fn(async () => publishAssets);
+    api.authorizeYoutubeThumbnailCandidate = vi.fn(async () => ({ uploadToken: "thumb-token" }));
     vi.mocked(api.startConcatRender).mockImplementation(async (request) => ({
       jobId: "render-job",
       outputPath: "C:\\Output\\preview.mp4",
@@ -2082,7 +2087,7 @@ describe("App source workflow", () => {
         expect.objectContaining({
           title: "大雪山森林漫步 #Taiwan",
           description: expect.stringContaining("0:20 旅程 3"),
-          thumbnailPath: "C:\\Output\\thumb.jpg",
+          thumbnailToken: "thumb-token",
         }),
       ),
     );

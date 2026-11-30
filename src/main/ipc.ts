@@ -1,8 +1,10 @@
 import { RenderAdmission } from "./services/render-admission";
 import { IpcActivityGate } from "./services/ipc-activity-gate";
+import { ipcTrust } from "./services/ipc-trust";
 import { createHash, randomUUID } from "node:crypto";
 import { appendFile, copyFile, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { isLocalAbsolutePath } from "../shared/local-path";
 import { app, BrowserWindow, clipboard, dialog, ipcMain as electronIpcMain, shell as electronShell } from "electron";
 import type {
   AiAccountSaveInput,
@@ -183,12 +185,18 @@ export function registerIpc(
   const activity = new IpcActivityGate();
   const ipcMain = {
     handle: (channel: string, listener: Parameters<typeof electronIpcMain.handle>[1]) =>
-      electronIpcMain.handle(channel, (event, ...args) => activity.run(() => listener(event, ...args))),
+      electronIpcMain.handle(
+        channel,
+        ipcTrust.guardHandle((event, ...args) => activity.run(() => listener(event, ...args))),
+      ),
     // Direct project edits must claim the same admission as longer-running import jobs:
     // a queued mutation during new/open might otherwise be applied to the replacement project.
     handleProject: (channel: string, listener: Parameters<typeof electronIpcMain.handle>[1]) =>
-      electronIpcMain.handle(channel, (event, ...args) =>
-        activity.run(() => runProjectScopedJob(store.getProjectContext(), async () => listener(event, ...args))),
+      electronIpcMain.handle(
+        channel,
+        ipcTrust.guardHandle((event, ...args) =>
+          activity.run(() => runProjectScopedJob(store.getProjectContext(), async () => listener(event, ...args))),
+        ),
       ),
   };
   let importController: AbortController | undefined;
@@ -307,6 +315,25 @@ export function registerIpc(
     string,
     { outputPath: string; createdAt: number; format: "jpg" | "png"; context: ProjectContext }
   >();
+  // Opaque handles for thumbnail files the app itself rendered or the user picked in a dialog. The renderer never
+  // supplies a filesystem path to the YouTube upload sink; it can only present one of these tokens.
+  const youtubeThumbnailTokens = new Map<string, { path: string; createdAt: number }>();
+  // Video IDs returned by uploads performed by this app in this session; thumbnail retry is limited to them.
+  const uploadedYoutubeVideoIds = new Set<string>();
+  const registerYoutubeThumbnail = (thumbnailPath: string) => {
+    for (const [key, item] of youtubeThumbnailTokens)
+      if (Date.now() - item.createdAt > 6 * 60 * 60_000) youtubeThumbnailTokens.delete(key);
+    const token = randomUUID();
+    youtubeThumbnailTokens.set(token, { path: thumbnailPath, createdAt: Date.now() });
+    return token;
+  };
+  const resolveYoutubeThumbnail = (token: unknown): string => {
+    const item = typeof token === "string" ? youtubeThumbnailTokens.get(token) : undefined;
+    if (!item || Date.now() - item.createdAt > 6 * 60 * 60_000)
+      throw new Error("縮圖授權已失效，請重新選擇或重新產生縮圖。");
+    if (!isLocalAbsolutePath(item.path)) throw new Error("縮圖路徑必須是本機磁碟路徑。");
+    return item.path;
+  };
   const subtitleOutputTokens = new Map<
     string,
     {
@@ -701,6 +728,12 @@ export function registerIpc(
     return [...backgroundJobs.values()].sort((left, right) => right.startedAt.localeCompare(left.startedAt));
   });
   ipcMain.handle("preferences:update", async (_event, update: UserPreferencesUpdate) => {
+    // Render temp paths are created and written to; reject UNC/device paths and unwritable folders up front.
+    const requestedTempFolders = [
+      update?.renderDefaults?.renderTemporaryFolder,
+      ...(update?.renderDefaults?.tempLocations ?? []).map((item) => item?.path),
+    ].filter((value) => value !== undefined);
+    for (const folder of requestedTempFolders) await validateRenderTemporaryFolder(folder as string);
     const requestedPower = update?.renderDefaults?.postSuccessPower;
     if (requestedPower !== undefined) {
       const scheduled = postSuccessPower.status();
@@ -1636,9 +1669,26 @@ export function registerIpc(
     const extension = path.extname(result.filePaths[0]).toLowerCase();
     if (extension !== ".jpg" && extension !== ".jpeg" && extension !== ".png")
       throw new Error("只支援 JPG 或 PNG 縮圖。");
+    if (!isLocalAbsolutePath(result.filePaths[0])) throw new Error("縮圖必須位於本機磁碟機，不可使用網路（UNC）路徑。");
     const file = await stat(result.filePaths[0]);
     if (file.size > 2 * 1024 * 1024) throw new Error("縮圖超過 YouTube 2 MB 上限。");
-    return { path: result.filePaths[0], format: extension === ".png" ? ("png" as const) : ("jpg" as const) };
+    return {
+      path: result.filePaths[0],
+      format: extension === ".png" ? ("png" as const) : ("jpg" as const),
+      uploadToken: registerYoutubeThumbnail(result.filePaths[0]),
+    };
+  });
+  // Turns a saved thumbnail candidate (by id, never by path) into an upload token for the YouTube dialog.
+  ipcMain.handle("youtube:thumbnail:authorize-candidate", async (_event, candidateId: unknown) => {
+    if (typeof candidateId !== "string") throw new Error("縮圖候選無效。");
+    const candidate = store.getProject().aiPublishAssets?.thumbnails.find((item) => item.id === candidateId);
+    const thumbnailPath = candidate?.outputPath;
+    if (!thumbnailPath || !isLocalAbsolutePath(thumbnailPath)) return null;
+    const extension = path.extname(thumbnailPath).toLowerCase();
+    if (extension !== ".jpg" && extension !== ".jpeg" && extension !== ".png") return null;
+    const file = await stat(thumbnailPath).catch(() => undefined);
+    if (!file?.isFile() || file.size <= 0 || file.size > 2 * 1024 * 1024) return null;
+    return { uploadToken: registerYoutubeThumbnail(thumbnailPath) };
   });
   ipcMain.handleProject("publish:thumbnail:render", async (_event, request: ThumbnailRenderRequest) => {
     if (
@@ -1666,7 +1716,13 @@ export function registerIpc(
       protectedPaths: protectedProjectPaths(project),
       getProtectedPaths: () => protectedProjectPaths(store.getProject()),
     });
-    return { candidateId: candidate.id, outputPath: token.outputPath, ...result, format: request.format };
+    return {
+      candidateId: candidate.id,
+      outputPath: token.outputPath,
+      ...result,
+      format: request.format,
+      uploadToken: registerYoutubeThumbnail(token.outputPath),
+    };
   });
   ipcMain.handle("external-player:get-settings", () => playerSettings.snapshotWithCurrentAvailability());
   ipcMain.handle("external-player:update-settings", (_event, update: ExternalPlayerSettingsUpdate) =>
@@ -3276,15 +3332,17 @@ export function registerIpc(
       if (controller.signal.aborted) throw new DOMException("YouTube 上傳已取消。", "AbortError");
       postSuccessPower.cancel("偵測到新的 YouTube 上傳；已取消先前排定的電源動作。");
       releasePowerGuard = renderPowerGuard.acquire();
+      const thumbnailPath = request.thumbnailToken ? resolveYoutubeThumbnail(request.thumbnailToken) : undefined;
       const result = await youtubeUpload.upload(
         output.outputPath,
-        request,
+        { ...request, thumbnailPath },
         controller.signal,
         (progress) => {
           if (!event.sender.isDestroyed()) event.sender.send("youtube:upload-progress", progress);
         },
         output.validateSource,
       );
+      if (result?.videoId) uploadedYoutubeVideoIds.add(result.videoId);
       successfulUpload = completedYoutubeUploadQualifies(result);
       return result;
     } finally {
@@ -3303,8 +3361,11 @@ export function registerIpc(
     }
   });
   ipcMain.handle("youtube:cancel-upload", () => youtubeUploadController?.abort());
-  ipcMain.handle("youtube:retry-thumbnail", async (_event, videoId: string, thumbnailPath: string) => {
+  ipcMain.handle("youtube:retry-thumbnail", async (_event, videoId: string, thumbnailToken: string) => {
     assertYoutubeIdle();
+    if (typeof videoId !== "string" || !uploadedYoutubeVideoIds.has(videoId))
+      throw new Error("只能對本次執行中由本程式上傳的影片重試縮圖。");
+    const thumbnailPath = resolveYoutubeThumbnail(thumbnailToken);
     const controller = new AbortController();
     youtubeUploadController = controller;
     let releasePowerGuard: (() => void) | undefined;
