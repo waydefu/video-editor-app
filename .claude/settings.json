@@ -1,0 +1,31 @@
+{
+  "env": {
+    "RTK_SUPPRESS_HOOK_WARNING": "1",
+    "RTK_TELEMETRY_DISABLED": "1"
+  },
+  "enabledMcpjsonServers": ["serena"],
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v rtk >/dev/null 2>&1 && exec rtk hook claude || exit 0"
+          }
+        ]
+      }
+    ]
+  },
+  "enabledPlugins": {
+    "ponytail@ponytail": true
+  },
+  "extraKnownMarketplaces": {
+    "ponytail": {
+      "source": {
+        "source": "github",
+        "repo": "DietrichGebert/ponytail"
+      }
+    }
+  }
+}

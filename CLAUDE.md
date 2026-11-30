@@ -20,7 +20,11 @@ CI：`.github/workflows/ci.yml`（job `verify`，矩陣 ffmpeg `8.1.2` 與 `late
 
 ## 雲端（Linux）容器注意事項（省額度用）
 
-- 環境設定腳本會先跑 `npm ci`，開工時 `node_modules` 應已就緒，不必再裝；`npm ci` 本身只要約 4 秒。
+- 雲端環境 `video-editor-app` 的設定腳本會先跑 `npm ci` 並安裝 `rtk`，開工時應已就緒，不必再裝；`npm ci` 本身只要約 4 秒。
+- 省額度工具（設定在 `.claude/settings.json`、`.mcp.json`）：
+  - **RTK**：PreToolUse hook 會把 Bash 指令改寫成 `rtk …` 來壓縮輸出；沒裝 `rtk` 時 hook 直接略過。要看原始輸出就用 `rtk bypass <指令>`，省了多少看 `rtk gain`。
+  - **Serena**（MCP）：大檔案（如 `concat-render.ts`）優先用 Serena 依符號查找／讀取，不要整份讀。設定與快取在 `.serena/`（已被 gitignore）。
+  - **Ponytail**（plugin）：要求最精簡的實作；`/ponytail` 可切換模式。
 - 只跑跟改動有關的測試：`npx vitest run --changed origin/main`（或直接指定檔案）。完整測試約 47 秒，交給 CI。
 - 容器的 ffmpeg 是 Ubuntu 的 6.1，CI 是 Windows + 8.1.2，Electron 執行檔也沒下載（需要時跑 `node node_modules/electron/install.js`，約 10 秒）。
 - 以下 12 個測試檔在 Linux 容器內**原本就會失敗**（Windows 路徑如 `C:\`、Windows 字型、ffmpeg 6.1 不認得 `-/filter_complex`），不是你的改動造成，不要花時間調查；要驗證就看 CI：
