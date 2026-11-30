@@ -12,5 +12,8 @@ updates:
     schedule:
       interval: weekly
     groups:
+      # vitest and its plugins must share one version, or `npm ci` fails on the peer dependency.
+      vitest:
+        patterns: ["vitest", "@vitest/*"]
       npm-minor-patch:
         update-types: [minor, patch]
