@@ -1094,13 +1094,10 @@
 .cue-editor__times .timecode-input {
   gap: 2px;
 }
-/* Doubled classes outweigh forms.css's long :not() chain; drop once that rule uses :where(). */
-:is(#root, body)
-  .cue-editor__times.cue-editor__times.cue-editor__times.cue-editor__times.cue-editor__times.cue-editor__times
-  .timecode-input
-  input {
+:is(#root, body) .cue-editor__times .timecode-input input {
   height: 28px;
-  padding-inline: 2px;
+  /* shortcut: !important beats forms.css's 8-:not() selector; remove once that rule is wrapped in :where(). */
+  padding-inline: 2px !important;
   text-align: center;
 }
 :is(#root, body) .cue-editor__times .timecode-input input:first-of-type {
