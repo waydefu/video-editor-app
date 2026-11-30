@@ -300,17 +300,6 @@ button.danger-text,
   font-size: var(--fs-xs);
   line-height: 1.6;
 }
-
-.intro-analysis-note {
-  padding: 9px 10px;
-  margin-bottom: 10px;
-  border: 1px solid rgba(255, 195, 105, 0.2);
-  border-radius: 8px;
-  color: #d8bd8e;
-  background: rgba(255, 195, 105, 0.05);
-  font-size: var(--fs-xs);
-  line-height: 1.5;
-}
 .semantic-summary {
   margin-top: 4px !important;
   color: #96a7af !important;

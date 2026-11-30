@@ -94,13 +94,18 @@ export function OutputRecordActions({
   const disabled = !output.exists || busy;
   return (
     <div className="output-record-actions">
-      <button type="button" disabled={disabled} onClick={() => void run("PLAY")}>
+      <button className="btn btn--secondary btn--md" type="button" disabled={disabled} onClick={() => void run("PLAY")}>
         ▶ 播放
       </button>
-      <button type="button" disabled={disabled} onClick={() => void run("REVEAL")}>
+      <button
+        className="btn btn--secondary btn--md"
+        type="button"
+        disabled={disabled}
+        onClick={() => void run("REVEAL")}
+      >
         開啟位置
       </button>
-      <button type="button" disabled={disabled} onClick={() => void run("COPY")}>
+      <button className="btn btn--secondary btn--md" type="button" disabled={disabled} onClick={() => void run("COPY")}>
         複製路徑
       </button>
       {showPublish && onYoutube && (

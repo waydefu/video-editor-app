@@ -15,14 +15,10 @@ export function useProjectViews() {
   const [showPlaylist, setShowPlaylist] = useState(false);
   const [showConcatRender, setShowConcatRender] = useState(false);
   const [concatRenderPurpose, setConcatRenderPurpose] = useState<"CONCAT" | "INTRO">("CONCAT");
-  const [showIntroStudio, setShowIntroStudio] = useState(false);
   const [showPlayerSettings, setShowPlayerSettings] = useState(false);
   const [showAiSettings, setShowAiSettings] = useState(false);
   const [showDisplaySettings, setShowDisplaySettings] = useState(false);
-  const [showYoutubeSettings, setShowYoutubeSettings] = useState(false);
-  const [showOutputHistory, setShowOutputHistory] = useState(false);
   const [showRemoteControl, setShowRemoteControl] = useState(false);
-  const [showAiPublish, setShowAiPublish] = useState(false);
   const [externalAsset, setExternalAsset] = useState<SourceAsset>();
   const [externalOpeningId, setExternalOpeningId] = useState<string>();
   const [volumeAsset, setVolumeAssetState] = useState<SourceAsset>();
@@ -73,7 +69,6 @@ export function useProjectViews() {
     setSelectedAsset(undefined);
     setShowPlaylist(false);
     setShowConcatRender(false);
-    setShowIntroStudio(false);
     setExternalAsset(undefined);
     setVolumeAssetState(undefined);
     setUnsavedSubtitles(false);
@@ -83,9 +78,6 @@ export function useProjectViews() {
     setMaterialAnalysisAsset(undefined);
     setMediaInsertionVideoState(undefined);
     setShowAiSettings(false);
-    setShowYoutubeSettings(false);
-    setShowOutputHistory(false);
-    setShowAiPublish(false);
     setMaterialEditorAsset(undefined);
     setShowFileMenu(false);
     setExternalOpeningId(undefined);
@@ -101,10 +93,6 @@ export function useProjectViews() {
     if (allowed !== true && !(await allowed)) return;
     closeProjectViews();
     if (WORKSPACE_REGISTRY[workspace].kind === "page") router.setPage(workspace);
-    if (workspace === "INTRO") setShowIntroStudio(true);
-    else if (workspace === "OUTPUTS") setShowOutputHistory(true);
-    else if (workspace === "PUBLISH") setShowYoutubeSettings(true);
-    else if (workspace === "AI_PUBLISH") setShowAiPublish(true);
   };
   const handleCardOpenMaterialAnalysis = useCallback((item: SourceAsset) => {
     setMaterialAnalysisScope("MAIN");
@@ -120,22 +108,14 @@ export function useProjectViews() {
     setShowConcatRender,
     concatRenderPurpose,
     setConcatRenderPurpose,
-    showIntroStudio,
-    setShowIntroStudio,
     showPlayerSettings,
     setShowPlayerSettings,
     showAiSettings,
     setShowAiSettings,
     showDisplaySettings,
     setShowDisplaySettings,
-    showYoutubeSettings,
-    setShowYoutubeSettings,
-    showOutputHistory,
-    setShowOutputHistory,
     showRemoteControl,
     setShowRemoteControl,
-    showAiPublish,
-    setShowAiPublish,
     externalAsset,
     setExternalAsset,
     externalOpeningId,

@@ -171,8 +171,8 @@ function AppShell() {
         }}
         onOpenDisplaySettings={() => views.setShowDisplaySettings(true)}
         onOpenAiSettings={() => views.setShowAiSettings(true)}
-        onOpenYoutubeSettings={() => views.setShowYoutubeSettings(true)}
-        onOpenOutputHistory={() => views.setShowOutputHistory(true)}
+        onOpenYoutubeSettings={() => void views.openWorkspace("PUBLISH")}
+        onOpenOutputHistory={() => void views.openWorkspace("OUTPUTS")}
         onOpenPlayerSettings={() => views.setShowPlayerSettings(true)}
         onOpenRemoteControl={() => views.setShowRemoteControl(true)}
       />
@@ -224,7 +224,7 @@ function AppShell() {
                     views.setConcatRenderPurpose("CONCAT");
                     views.setShowConcatRender(true);
                   }}
-                  onOpenIntroStudio={() => views.setShowIntroStudio(true)}
+                  onOpenIntroStudio={() => void views.openWorkspace("INTRO")}
                   onOpenBgm={() => void views.openWorkspace("BGM")}
                   onOpenSubtitles={() => void views.openWorkspace("SUBTITLES")}
                 />

@@ -364,7 +364,7 @@ function createWindow(): BrowserWindow {
               await writeFile(screenshotPath, image.toPNG());
               const rowsScreenshotPath = screenshotPath.replace(/\.png$/i, "-rows.png");
               const rowsReady = await window.webContents.executeJavaScript(`(() => {
-                const pane = document.querySelector('.intro-suggestions');
+                const pane = document.querySelector('.ws-page__body');
                 const lastRow = pane?.querySelector('.suggestion-list li:last-child');
                 if (!pane || !lastRow) return false;
                 pane.scrollTop = pane.scrollHeight;

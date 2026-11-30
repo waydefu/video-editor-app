@@ -1,32 +1,51 @@
 import { COLOR_PRESETS } from "../../../shared/color-presets";
+import { IconCheck } from "../../ui/icons";
+import { introThumbnailSignature } from "./helpers";
 import type { IntroStudioModel } from "./useIntroStudioModel";
 
-/** Intro colour preset selection. */
+/** Intro colour preset selection; swatches are the first segment's thumbnail under each preset's CSS filter. */
 export function ColorSettingsPanel({
   busy,
+  introThumbnails,
   project,
   saveColorSettings,
-}: Pick<IntroStudioModel, "busy" | "project" | "saveColorSettings">) {
+  suggestions,
+}: Pick<IntroStudioModel, "busy" | "introThumbnails" | "project" | "saveColorSettings" | "suggestions">) {
+  const first = suggestions[0];
+  const thumb = first ? introThumbnails[first.id] : undefined;
+  const sample = first && thumb?.signature === introThumbnailSignature(first) ? thumb.url : undefined;
   return (
     <section className="intro-color-settings" aria-label="片頭色溫與增豔">
-      <h3>片頭色溫／增豔</h3>
-      <p>先在右側看片頭素材效果；輸出使用同一組固定參數。</p>
-      <div>
-        {COLOR_PRESETS.map((preset) => (
-          <button
-            key={preset.id}
-            className={preset.id === project.colorSettings.introPresetId ? "is-selected" : ""}
-            type="button"
-            disabled={busy}
-            onClick={() => void saveColorSettings(preset.id)}
-          >
-            <strong>{preset.label}</strong>
-            <small>
-              {preset.temperatureLabel} · 彩度 {preset.saturationPercent}%
-            </small>
-            <span>{preset.description}</span>
-          </button>
-        ))}
+      <header>
+        <h2>片頭色彩</h2>
+        <small>輸出時使用同一組固定參數</small>
+      </header>
+      <div className="intro-color-presets">
+        {COLOR_PRESETS.map((preset) => {
+          const selected = preset.id === project.colorSettings.introPresetId;
+          return (
+            <button
+              key={preset.id}
+              className={selected ? "is-selected" : ""}
+              type="button"
+              disabled={busy}
+              aria-pressed={selected}
+              title={preset.description}
+              onClick={() => void saveColorSettings(preset.id)}
+            >
+              <span
+                className={`intro-swatch${sample ? "" : " is-sample"}`}
+                style={{ filter: preset.cssFilter, backgroundImage: sample ? `url("${sample}")` : undefined }}
+              >
+                {selected && <IconCheck size={12} />}
+              </span>
+              <strong>{preset.label}</strong>
+              <small>
+                {preset.temperatureLabel} · 彩度 {preset.saturationPercent}%
+              </small>
+            </button>
+          );
+        })}
       </div>
       <label>
         <input

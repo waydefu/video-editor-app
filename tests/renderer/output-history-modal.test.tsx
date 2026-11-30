@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+afterEach(cleanup);
 import { OutputHistoryModal } from "../../src/renderer/components/OutputHistoryModal";
 import type { PreviewOutputIdentityState, PreviewOutputRecord } from "../../src/shared/domain";
 
@@ -31,14 +33,15 @@ function mountModal(initial: PreviewOutputRecord) {
     copyPreviewOutputPath: vi.fn(),
   };
   Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
-  const view = render(<OutputHistoryModal onClose={vi.fn()} onOpenYoutubeSettings={vi.fn()} />);
+  const view = render(<OutputHistoryModal onOpenYoutubeSettings={vi.fn()} />);
   return { api, view };
 }
 
 describe("output history identity confirmation", () => {
   it("shows the confirm action for an UNVERIFIED legacy record and hides publish buttons until confirmed", async () => {
     const { api, view } = mountModal(record("UNVERIFIED"));
-    const article = (await screen.findByRole("heading", { name: "legacy.mp4" })).closest("article") as HTMLElement;
+    await screen.findByRole("heading", { name: "legacy.mp4" });
+    const article = screen.getByRole("complementary", { name: "成品詳細資料" });
     expect(within(article).getByRole("button", { name: "確認此檔案" })).toBeTruthy();
     expect(within(article).queryByRole("button", { name: "YouTube API" })).toBeNull();
     expect(api.confirmPreviewOutputIdentity).not.toHaveBeenCalled();
@@ -47,7 +50,8 @@ describe("output history identity confirmation", () => {
 
   it("shows a confirmation step for a CHANGED record with 取消 as the default, then confirms and reveals publish buttons", async () => {
     const { api, view } = mountModal(record("CHANGED"));
-    const article = (await screen.findByRole("heading", { name: "legacy.mp4" })).closest("article") as HTMLElement;
+    await screen.findByRole("heading", { name: "legacy.mp4" });
+    const article = screen.getByRole("complementary", { name: "成品詳細資料" });
     expect(within(article).getByText(/大小、修改時間或內容與登錄時不同/)).toBeTruthy();
     expect(within(article).queryByRole("button", { name: "YouTube API" })).toBeNull();
 
@@ -68,7 +72,8 @@ describe("output history identity confirmation", () => {
 
   it("closes the confirmation step with 取消 without calling the main process", async () => {
     const { api, view } = mountModal(record("UNVERIFIED"));
-    const article = (await screen.findByRole("heading", { name: "legacy.mp4" })).closest("article") as HTMLElement;
+    await screen.findByRole("heading", { name: "legacy.mp4" });
+    const article = screen.getByRole("complementary", { name: "成品詳細資料" });
     fireEvent.click(within(article).getByRole("button", { name: "確認此檔案" }));
     fireEvent.click(within(article).getByRole("button", { name: "取消" }));
     expect(within(article).getByRole("button", { name: "確認此檔案" })).toBeTruthy();
@@ -79,7 +84,8 @@ describe("output history identity confirmation", () => {
 
   it("does not offer confirmation for a verified record", async () => {
     const { view } = mountModal(record("VERIFIED"));
-    const article = (await screen.findByRole("heading", { name: "legacy.mp4" })).closest("article") as HTMLElement;
+    await screen.findByRole("heading", { name: "legacy.mp4" });
+    const article = screen.getByRole("complementary", { name: "成品詳細資料" });
     expect(within(article).queryByRole("button", { name: "確認此檔案" })).toBeNull();
     expect(within(article).getByRole("button", { name: "YouTube API" })).toBeTruthy();
     view.unmount();

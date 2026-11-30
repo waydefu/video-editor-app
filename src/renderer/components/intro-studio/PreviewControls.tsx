@@ -1,3 +1,4 @@
+import { IconPause, IconPlay } from "../../ui/icons";
 import { formatDuration } from "../../format";
 import type { IntroStudioModel } from "./useIntroStudioModel";
 
@@ -32,8 +33,8 @@ export function PreviewControls({
 }) {
   return (
     <div className="intro-preview-controls">
-      <button type="button" onClick={toggleIntroPlayback}>
-        {previewPlaying ? "❚❚ 暫停" : "▶ 播放"}
+      <button className="btn btn--secondary btn--sm" type="button" onClick={toggleIntroPlayback}>
+        {previewPlaying ? <IconPause /> : <IconPlay />} {previewPlaying ? "暫停" : "播放"}
       </button>
       <span>
         {selectedAsset.kind === "VIDEO"

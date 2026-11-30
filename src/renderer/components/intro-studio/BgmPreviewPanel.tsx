@@ -20,7 +20,7 @@ export function BgmPreviewPanel({
   return (
     <section className="intro-bgm-preview-panel" aria-label="片頭配樂同步預覽">
       <header>
-        <label>
+        <label title="建立共用 480P 檢看檔，精確套用配樂 Timeline／source IN-OUT／淡入淡出／音量，以及素材原音比例與 limiter。">
           <input
             type="checkbox"
             checked={includeBgmPreview}
