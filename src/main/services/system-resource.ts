@@ -7,6 +7,8 @@ import { runProcess } from "./process-runner";
 
 const GIB = 1024 ** 3;
 const MINIMUM_STAGE_INPUTS = 3;
+/** Free-space sentinel for a volume whose probe failed (never triggers a low-space pause). */
+export const UNKNOWN_FREE_BYTES = Number.MAX_SAFE_INTEGER;
 
 interface WindowsMemoryJson {
   availableBytes?: number;
@@ -28,13 +30,29 @@ interface WindowsMemoryJson {
   diskWriteBytesPerSecond?: number;
 }
 
-async function diskSpaceFor(targetPath: string): Promise<{ freeBytes: number; capacityBytes: number }> {
-  const targetDirectory = path.extname(targetPath) ? path.dirname(path.resolve(targetPath)) : path.resolve(targetPath);
-  const disk = await statfs(targetDirectory);
-  return {
-    freeBytes: Number(disk.bavail) * Number(disk.bsize),
-    capacityBytes: Number(disk.blocks) * Number(disk.bsize),
-  };
+/** Resolves the directory whose volume holds targetPath; a missing path falls back to its parent. */
+async function volumeDirectoryFor(targetPath: string): Promise<string> {
+  const resolved = path.resolve(targetPath);
+  try {
+    return (await stat(resolved)).isDirectory() ? resolved : path.dirname(resolved);
+  } catch {
+    return path.dirname(resolved);
+  }
+}
+
+export async function diskSpaceFor(
+  targetPath: string,
+): Promise<{ freeBytes: number; capacityBytes: number } | undefined> {
+  try {
+    const disk = await statfs(await volumeDirectoryFor(targetPath));
+    return {
+      freeBytes: Number(disk.bavail) * Number(disk.bsize),
+      capacityBytes: Number(disk.blocks) * Number(disk.bsize),
+    };
+  } catch {
+    // One unreadable volume must not hide the other one's low-space condition.
+    return undefined;
+  }
 }
 
 async function workingBytes(targetPath: string): Promise<number> {
@@ -52,7 +70,7 @@ async function workingBytes(targetPath: string): Promise<number> {
   }
 }
 
-async function windowsMemory(ffmpegPids: number[] = []): Promise<WindowsMemoryJson | undefined> {
+async function windowsMemory(ffmpegPids: number[] = [], signal?: AbortSignal): Promise<WindowsMemoryJson | undefined> {
   if (process.platform !== "win32") return undefined;
   const safePids = ffmpegPids.filter((pid) => Number.isInteger(pid) && pid > 0).slice(0, 16);
   const pidLiteral = safePids.length ? `@(${safePids.join(",")})` : "@()";
@@ -80,7 +98,7 @@ async function windowsMemory(ffmpegPids: number[] = []): Promise<WindowsMemoryJs
     const result = await runProcess(
       "powershell.exe",
       ["-NoProfile", "-NonInteractive", "-Command", script],
-      AbortSignal.timeout(30_000),
+      signal ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000),
     );
     return JSON.parse(result.stdout.trim()) as WindowsMemoryJson;
   } catch {
@@ -102,11 +120,13 @@ export async function captureSystemResources(
     workingPaths?: string[];
     /** Selected render work volume, which may intentionally differ from OS TEMP. */
     tempPath?: string;
+    /** Aborts the in-flight PowerShell sample (e.g. when the render finishes or is cancelled). */
+    signal?: AbortSignal;
   } = {},
 ): Promise<SystemResourceSnapshot> {
   const tempPath = options.tempPath ? path.resolve(options.tempPath) : os.tmpdir();
   const [memory, tempDrive, outputDrive, renderWorkingBytes] = await Promise.all([
-    windowsMemory(options.ffmpegPids ?? (options.ffmpegPid ? [options.ffmpegPid] : [])),
+    windowsMemory(options.ffmpegPids ?? (options.ffmpegPid ? [options.ffmpegPid] : []), options.signal),
     diskSpaceFor(tempPath),
     diskSpaceFor(outputPath),
     Promise.all((options.workingPaths ?? []).map((item) => workingBytes(item))).then((items) =>
@@ -129,10 +149,20 @@ export async function captureSystemResources(
     pagefileUsedBytes: Math.max(0, memory?.pagefileUsedMb ?? 0) * 1024 ** 2,
     pagefilePeakUsedBytes: Math.max(0, memory?.pagefilePeakMb ?? 0) * 1024 ** 2,
     tempPath,
-    tempDriveFreeBytes: tempDrive.freeBytes,
-    tempDriveCapacityBytes: tempDrive.capacityBytes,
-    outputDriveFreeBytes: outputDrive.freeBytes,
-    outputDriveCapacityBytes: outputDrive.capacityBytes,
+    // An unreadable volume reports "unknown" (a non-blocking sentinel) instead of failing the whole snapshot,
+    // so the other volume's low-space condition can still reach the disk-pause logic.
+    tempDriveFreeBytes: tempDrive?.freeBytes ?? UNKNOWN_FREE_BYTES,
+    ...(tempDrive ? { tempDriveCapacityBytes: tempDrive.capacityBytes } : {}),
+    outputDriveFreeBytes: outputDrive?.freeBytes ?? UNKNOWN_FREE_BYTES,
+    ...(outputDrive ? { outputDriveCapacityBytes: outputDrive.capacityBytes } : {}),
+    ...(!tempDrive || !outputDrive
+      ? {
+          unavailableVolumes: [
+            ...(!tempDrive ? (["TEMP"] as const) : []),
+            ...(!outputDrive ? (["OUTPUT"] as const) : []),
+          ],
+        }
+      : {}),
     ...(renderWorkingBytes ? { renderWorkingBytes } : {}),
     ...(memory?.ffmpegWorkingSetBytes ? { ffmpegWorkingSetBytes: memory.ffmpegWorkingSetBytes } : {}),
     ...(memory?.ffmpegPrivateBytes ? { ffmpegPrivateBytes: memory.ffmpegPrivateBytes } : {}),
