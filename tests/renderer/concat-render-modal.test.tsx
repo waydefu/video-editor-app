@@ -285,7 +285,7 @@ describe("concat render background mode", () => {
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<ConcatRenderModal assets={[asset]} onClose={vi.fn()} />);
     expect((await screen.findAllByText("C:/", { exact: false })).length).toBeGreaterThan(0);
-    expect(screen.getByText("低於 Soft Reserve（警告）")).toBeInTheDocument();
+    expect(screen.getByText("低於預留空間（警告）")).toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: /新工作 TEMP 選址/ })).toHaveValue("AUTO");
     await waitFor(() =>
       expect(api.estimateConcatRender).toHaveBeenCalledWith(
@@ -301,7 +301,7 @@ describe("concat render background mode", () => {
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<ConcatRenderModal assets={[asset]} onClose={vi.fn()} />);
 
-    const primaryReserve = await screen.findByRole("spinbutton", { name: "E:/ Soft Reserve GB" });
+    const primaryReserve = await screen.findByRole("spinbutton", { name: "E:/ 預留空間 GB" });
     expect(primaryReserve).toHaveValue(20);
     fireEvent.change(primaryReserve, { target: { value: "0.5" } });
     fireEvent.blur(primaryReserve);
@@ -317,7 +317,7 @@ describe("concat render background mode", () => {
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<ConcatRenderModal assets={[asset]} onClose={vi.fn()} />);
 
-    const primaryReserve = await screen.findByRole("spinbutton", { name: "E:/ Soft Reserve GB" });
+    const primaryReserve = await screen.findByRole("spinbutton", { name: "E:/ 預留空間 GB" });
     fireEvent.change(primaryReserve, { target: { value: "2000" } });
     fireEvent.blur(primaryReserve);
 
@@ -700,7 +700,7 @@ describe("concat render background mode", () => {
     expect(offer).toHaveTextContent("片段階段已完成 100%");
     expect(offer).toHaveTextContent("可重用資料");
     expect(offer).toHaveTextContent("上次磁碟紀錄（非即時");
-    expect(offer).toHaveTextContent("v0.79 原 checkpoint 與片段受保護");
+    expect(offer).toHaveTextContent("原始檢查點與片段受保護");
     expect(screen.getByRole("button", { name: "捨棄舊進度" })).toBeDisabled();
     expect(discardConcatRenderResume).not.toHaveBeenCalled();
   });
@@ -848,10 +848,10 @@ describe("concat render background mode", () => {
         onClose={vi.fn()}
       />,
     );
-    const introHeading = await screen.findByRole("heading", { name: "片頭＋正片串接" });
+    const introHeading = await screen.findByRole("heading", { name: "片頭＋正片串連" });
     const transitionHeading = screen.getByRole("heading", { name: "交接疊化秒數" });
     expect(introHeading.compareDocumentPosition(transitionHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.getByRole("checkbox", { name: "自動串接已確認片頭加正片" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "自動串連已確認片頭加正片" })).toBeChecked();
     expect(screen.getByRole("radio", { name: "低記憶體分段轉檔模式" })).toBeChecked();
     expect(screen.getByRole("radio", { name: "一般轉檔模式" })).not.toBeChecked();
     expect(screen.getByRole("radio", { name: "高速轉檔模式" })).not.toBeChecked();
@@ -895,10 +895,10 @@ describe("concat render background mode", () => {
         onClose={onClose}
       />,
     );
-    const startButton = await screen.findByRole("button", { name: "OK，開始產出" });
+    const startButton = await screen.findByRole("button", { name: "OK，開始輸出" });
     await waitFor(() => expect(startButton).not.toBeDisabled());
     fireEvent.click(startButton);
-    await screen.findByRole("button", { name: "取消產出" });
+    await screen.findByRole("button", { name: "取消輸出" });
     const closeButton = screen.getByRole("button", { name: "關閉" });
     expect(closeButton).not.toBeDisabled();
     fireEvent.click(closeButton);
@@ -931,7 +931,7 @@ describe("concat render background mode", () => {
         onClose={vi.fn()}
       />,
     );
-    const startButton = await screen.findByRole("button", { name: "OK，開始產出" });
+    const startButton = await screen.findByRole("button", { name: "OK，開始輸出" });
     await waitFor(() => expect(startButton).not.toBeDisabled());
     fireEvent.click(startButton);
     await waitFor(() => expect(api.startConcatRender).toHaveBeenCalledTimes(1));
@@ -1000,7 +1000,7 @@ describe("concat render background mode", () => {
           onClose={vi.fn()}
         />,
       );
-      const startButton = await screen.findByRole("button", { name: "OK，開始產出" });
+      const startButton = await screen.findByRole("button", { name: "OK，開始輸出" });
       await waitFor(() => expect(startButton).not.toBeDisabled());
       fireEvent.click(startButton);
       await waitFor(() => expect(api.startConcatRender).toHaveBeenCalledTimes(1));
@@ -1032,7 +1032,7 @@ describe("concat render background mode", () => {
         onClose={vi.fn()}
       />,
     );
-    const startButton = await screen.findByRole("button", { name: "OK，開始產出" });
+    const startButton = await screen.findByRole("button", { name: "OK，開始輸出" });
     await waitFor(() => expect(startButton).not.toBeDisabled());
     fireEvent.click(startButton);
     fireEvent.click(startButton);
@@ -1055,11 +1055,11 @@ describe("concat render background mode", () => {
         onClose={vi.fn()}
       />,
     );
-    const startButton = await screen.findByRole("button", { name: "OK，開始產出" });
+    const startButton = await screen.findByRole("button", { name: "OK，開始輸出" });
     await waitFor(() => expect(startButton).not.toBeDisabled());
     fireEvent.click(startButton);
     await waitFor(() => expect(getOffer).toHaveBeenCalledTimes(2));
     expect(await screen.findByText(/FFmpeg 崩潰/)).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole("button", { name: "OK，開始產出" })).not.toBeDisabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "OK，開始輸出" })).not.toBeDisabled());
   });
 });

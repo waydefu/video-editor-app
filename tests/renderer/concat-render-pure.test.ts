@@ -206,7 +206,7 @@ describe("render-plan", () => {
 
   it("maps cancellation failures to the friendly message", () => {
     expect(renderFailureMessage(new Error("使用者取消"))).toEqual({
-      message: "已取消產出；未留下不完整的輸出檔。",
+      message: "已取消輸出；未留下不完整的輸出檔。",
       cancelled: true,
     });
     expect(renderFailureMessage("boom")).toEqual({ message: "boom", cancelled: false });

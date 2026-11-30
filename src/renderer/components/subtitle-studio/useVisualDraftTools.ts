@@ -3,6 +3,7 @@ import type { SubtitleCue, SubtitleVisualAnalysisOptions } from "../../../shared
 import { cueScope } from "./helpers";
 import type { useStudioState } from "./useStudioState";
 import type { useCuePersistence } from "./useCuePersistence";
+import { userErrorMessage } from "../../user-error";
 
 type FromStudioState = ReturnType<typeof useStudioState>;
 type FromCuePersistence = ReturnType<typeof useCuePersistence>;
@@ -137,7 +138,7 @@ export function useVisualDraftTools(
       await persistCueList(next, `已依指示重新產生 ${replacements.size} 筆畫面字幕草稿；仍需逐筆確認。`);
       setLocalCorrectionText("");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setBusy(false);
     }

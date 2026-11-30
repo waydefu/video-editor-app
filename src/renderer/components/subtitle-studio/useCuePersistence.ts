@@ -2,6 +2,7 @@ import type { ProjectManifest, SubtitleCue, SubtitleCueReviewStatus } from "../.
 import { projectSubtitleSnapshotToken } from "../../../shared/subtitle-snapshot-token";
 import type { useStudioState } from "./useStudioState";
 import type { SubtitleStudioProps } from "./types";
+import { userErrorMessage } from "../../user-error";
 
 type FromStudioState = ReturnType<typeof useStudioState>;
 
@@ -87,7 +88,7 @@ export function useCuePersistence(
       setNotice(successMessage);
       return updated;
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
       return undefined;
     } finally {
       if (!keepBusy) setBusy(false);

@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import type { CSSProperties } from "react";
 import type { ProjectManifest, WatermarkCorner, WatermarkSettings, WatermarkTextLayout } from "../../shared/domain";
 import { DEFAULT_WATERMARK_SETTINGS, normalizeWatermarkSettings, watermarkRenderedText } from "../../shared/watermark";
+import { userErrorMessage } from "../user-error";
 
 interface Props {
   project: ProjectManifest;
@@ -68,7 +69,7 @@ export function WatermarkSettingsModal({ project, onProjectUpdated, onClose }: P
       onProjectUpdated(updated);
       setNotice("浮水印設定已保存；下一次正片／片頭預覽輸出會依此排程套用，不改寫來源檔。");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setBusy(false);
     }
@@ -79,7 +80,7 @@ export function WatermarkSettingsModal({ project, onProjectUpdated, onClose }: P
       <section className="watermark-settings-modal" role="dialog" aria-modal="true" aria-label="浮水印設定">
         <header className="modal-header">
           <div>
-            <span className="eyebrow">BRANDING WATERMARK · PROJECT SETTINGS</span>
+            <span className="eyebrow">品牌浮水印 · 專案設定</span>
             <h2>浮水印設定</h2>
             <p>參照「草漯沙丘地質公園」已驗證版式；設定只保存到目前專案，輸出時才寫入新 MP4。</p>
           </div>
@@ -123,7 +124,7 @@ export function WatermarkSettingsModal({ project, onProjectUpdated, onClose }: P
                 disabled={!draft.enabled}
                 onChange={(event) => patch("applyToMain", event.target.checked)}
               />{" "}
-              正片完成輸出（含已串接片頭）
+              正片完成輸出（含已串連片頭）
             </label>
             <label>
               <input

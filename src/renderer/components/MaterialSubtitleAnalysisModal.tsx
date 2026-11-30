@@ -9,6 +9,7 @@ import type {
 } from "../../shared/domain";
 import { projectSubtitleSnapshotToken } from "../../shared/subtitle-snapshot-token";
 import { formatDuration } from "../format";
+import { userErrorMessage } from "../user-error";
 
 interface MaterialSubtitleAnalysisModalProps {
   asset: SourceAsset;
@@ -113,7 +114,7 @@ export function MaterialSubtitleAnalysisModal({
           : "分析完成，但沒有產生可用字幕草稿。請調整時間或補充辨識文字。 ",
       );
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setBusy(false);
     }
@@ -148,7 +149,7 @@ export function MaterialSubtitleAnalysisModal({
       if (hasOverlap && onOpenSubtitleReview) onOpenSubtitleReview(updated);
       else onClose();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setBusy(false);
     }
@@ -163,7 +164,7 @@ export function MaterialSubtitleAnalysisModal({
       <section className="material-analysis-modal" role="dialog" aria-modal="true" aria-label="影像分析字幕">
         <header className="modal-header">
           <div>
-            <span className="eyebrow">VISUAL TO SUBTITLE</span>
+            <span className="eyebrow">畫面轉字幕</span>
             <h2>{asset.fileName}</h2>
             <p>先分析物種、物品、地點與事件，再讓你修改文字與時間，確認後才加入字幕頁。</p>
           </div>
@@ -268,7 +269,7 @@ export function MaterialSubtitleAnalysisModal({
             <section className="material-analysis-drafts">
               <div className="material-analysis-drafts-heading">
                 <div>
-                  <span className="eyebrow">EDIT BEFORE INSERT</span>
+                  <span className="eyebrow">插入前先編輯</span>
                   <h3>字幕建議 · {drafts.length} 筆</h3>
                   {overlapByDraft.size > 0 && (
                     <p className="material-overlap-summary">

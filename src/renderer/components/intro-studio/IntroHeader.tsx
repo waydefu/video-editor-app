@@ -32,7 +32,7 @@ export function IntroHeader({
   return (
     <header className="intro-studio-header">
       <div>
-        <span className="eyebrow">STORY-MATCH INTRO · SOURCE TRACEABLE</span>
+        <span className="eyebrow">故事比對片頭 · 可追溯來源</span>
         <h2>AI 精彩片頭建議</h2>
         <p>本機先挑候選；只有顯示「OpenAI 人物／事件／故事比對」才代表雲端 AI 成功。</p>
       </div>

@@ -42,7 +42,7 @@ export function ResumeStorageAnalysisView({
                   {volume.role === "FINAL_OUTPUT" ? "成品" : volume.role === "PRIMARY" ? "主要 TEMP" : "備援 TEMP"}
                 </strong>
                 <span>
-                  可用 {formatBytes(volume.freeBytes)} · Soft Reserve {formatBytes(volume.softReserveBytes)} · Hard
+                  可用 {formatBytes(volume.freeBytes)} · 磁碟預留空間 {formatBytes(volume.softReserveBytes)} · Hard
                   Safety Limit {formatBytes(volume.hardSafetyLimitBytes)}
                 </span>
                 <span>
