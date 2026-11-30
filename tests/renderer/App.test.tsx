@@ -3041,7 +3041,7 @@ describe("App source workflow", () => {
     expect(within(dialog).getByLabelText("素材原音音量")).toHaveValue(80);
     const percentages = within(dialog).getAllByRole("spinbutton");
     fireEvent.change(percentages.at(-1)!, { target: { value: "200" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "保存此曲" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() =>
       expect(api.updateBgmTrack).toHaveBeenCalledWith(expect.objectContaining({ volumePercent: 200 })),
     );
