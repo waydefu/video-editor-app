@@ -1,0 +1,390 @@
+// @vitest-environment jsdom
+import "@testing-library/jest-dom/vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type {
+  AppApi,
+  BackgroundJobSnapshot,
+  ImportProgress,
+  ProjectChangedEvent,
+  ProjectManifest,
+  SourceAsset,
+} from "../../src/shared/domain";
+import { App } from "../../src/renderer/App";
+
+// The real SubtitleStudio is huge; the shell only cares about its props contract.
+vi.mock("../../src/renderer/components/SubtitleStudio", () => ({
+  SubtitleStudio: (props: { onUnsavedChange?(dirty: boolean): void; onClose(): void }) => (
+    <div role="dialog" aria-label="字幕工作區（測試替身）">
+      <button type="button" onClick={() => props.onUnsavedChange?.(true)}>
+        標記未儲存
+      </button>
+      <button type="button" onClick={() => props.onUnsavedChange?.(false)}>
+        標記已儲存
+      </button>
+      <button type="button" onClick={props.onClose}>
+        關閉字幕
+      </button>
+    </div>
+  ),
+}));
+
+const video: SourceAsset = {
+  id: "a".repeat(64),
+  sourcePath: "C:\\Media\\clip01.mp4",
+  sourceIdentity: "b".repeat(64),
+  fileName: "clip01.mp4",
+  extension: ".mp4",
+  kind: "VIDEO",
+  sizeBytes: 123456,
+  fileCreatedAt: "2026-08-01T01:00:00.000Z",
+  fileModifiedAt: "2026-08-01T01:00:00.000Z",
+  addedAt: "2026-08-01T01:00:00.000Z",
+  addedOrder: 0,
+  sourcePolicy: "READ_ONLY",
+  previewPolicy: "DERIVED_CACHE_ONLY_NOT_MASTER",
+  previewCacheKey: "c".repeat(64),
+  metadataState: "READY",
+  mediaInfo: { width: 1920, height: 1080, durationMs: 12_000, frameRate: "30000/1001", videoCodec: "h264" },
+};
+
+const project = {
+  schemaVersion: 13,
+  id: "project",
+  name: "殼層專案",
+  sourcePolicy: "READ_ONLY",
+  previewPolicy: "DERIVED_CACHE_ONLY_NOT_MASTER",
+  previewerVersion: "preview-v5-orientation-planar-safe",
+  sortMode: "SMART_SEQUENCE",
+  createdAt: "2026-08-01T00:00:00.000Z",
+  updatedAt: "2026-08-01T00:00:00.000Z",
+  sources: [video],
+  timelineOrder: [video.id],
+  timelineTransitionSeconds: 0.3,
+  pendingAssetIds: [],
+  excludedMainAssetIds: [],
+  recentMainRemovals: [],
+  introSegments: [],
+  introTargetDurationMs: 90_000,
+  introSegmentMaxDurationMs: 15_000,
+  colorSettings: { introPresetId: "NATURAL", applyToMain: false },
+  introExcludedSegmentIds: [],
+  recentIntroRemovals: [],
+  placementDecisions: [],
+  mediaInsertions: [],
+  mainStartCue: { enabled: true, durationMs: 650 },
+  bgmTracks: [],
+  sourceAudioVolumePercent: 80,
+  subtitleCues: [],
+  timelineRevision: 1,
+  subtitleTimelineRevision: 1,
+  audioMixPolicy: "ORIGINAL_PLUS_BGM_LIMITED_0_95",
+} as unknown as ProjectManifest;
+
+class ImmediateIntersectionObserver {
+  constructor(private readonly callback: IntersectionObserverCallback) {}
+  observe(element: Element) {
+    this.callback([{ isIntersecting: true, target: element } as IntersectionObserverEntry], this as never);
+  }
+  disconnect() {}
+  unobserve() {}
+  takeRecords() {
+    return [];
+  }
+}
+
+type Listener<T> = ((value: T) => void) | undefined;
+interface Harness {
+  api: AppApi;
+  unsubscribes: Record<string, ReturnType<typeof vi.fn>>;
+  emit: {
+    importProgress: Listener<ImportProgress>;
+    projectChanged: Listener<ProjectChangedEvent>;
+    appClose: Listener<void>;
+    jobs: Listener<BackgroundJobSnapshot[]>;
+  };
+}
+
+/** Minimal API double: unknown `on*` return an unsubscribe, unknown calls resolve undefined. */
+function createHarness(overrides: Record<string, unknown> = {}): Harness {
+  const unsubscribes: Harness["unsubscribes"] = {};
+  const emit: Harness["emit"] = {
+    importProgress: undefined,
+    projectChanged: undefined,
+    appClose: undefined,
+    jobs: undefined,
+  };
+  const subscribe = (name: string, store?: keyof Harness["emit"]) =>
+    vi.fn((callback: (value: never) => void) => {
+      if (store) (emit as Record<string, unknown>)[store] = callback;
+      unsubscribes[name] = vi.fn();
+      return unsubscribes[name];
+    });
+  const base: Record<string, unknown> = {
+    getProject: vi.fn(async () => structuredClone(project)),
+    getProjectFileState: vi.fn(async () => ({ filePath: undefined })),
+    getAppInfo: vi.fn(async () => ({ version: "0.0.0-test" })),
+    getUserPreferences: vi.fn(async () => ({ viewMode: "GRID", renderDefaults: undefined })),
+    getProjectHistoryState: vi.fn(async () => ({ canUndo: false, canRedo: false, undoCount: 0, redoCount: 0 })),
+    getBackgroundJobs: vi.fn(async () => []),
+    getPostSuccessPowerStatus: vi.fn(async () => ({ state: "IDLE" })),
+    onImportProgress: subscribe("onImportProgress", "importProgress"),
+    onProjectChanged: subscribe("onProjectChanged", "projectChanged"),
+    onAppCloseRequested: subscribe("onAppCloseRequested", "appClose"),
+    onBackgroundJobs: subscribe("onBackgroundJobs", "jobs"),
+    onPostSuccessPowerStatus: subscribe("onPostSuccessPowerStatus"),
+    confirmAppClose: vi.fn(),
+    cancelImport: vi.fn(),
+    ...overrides,
+  };
+  const api = new Proxy(base, {
+    get(target, key: string) {
+      if (key in target) return target[key];
+      return key.startsWith("on") ? vi.fn(() => () => undefined) : vi.fn(async () => undefined);
+    },
+  }) as unknown as AppApi;
+  return { api, unsubscribes, emit };
+}
+
+function install(harness: Harness) {
+  Object.defineProperty(window, "sourceApp", { configurable: true, value: harness.api });
+}
+
+const changeEvent = (patch: Partial<ProjectChangedEvent> = {}): ProjectChangedEvent => ({
+  projectId: "project",
+  revision: 1,
+  updatedAt: "2026-11-22T08:30:00.000Z",
+  changedSections: ["字幕", "配樂"],
+  project: { ...structuredClone(project), name: "同步後專案" },
+  filePath: "C:\\Projects\\sync.swproj",
+  ...patch,
+});
+
+beforeEach(() => {
+  window.localStorage.clear();
+  vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
+  Object.defineProperty(window, "IntersectionObserver", { configurable: true, value: ImmediateIntersectionObserver });
+  Object.defineProperty(globalThis, "IntersectionObserver", {
+    configurable: true,
+    value: ImmediateIntersectionObserver,
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe("App shell characterization (M3-03 safety net)", () => {
+  it("announces a same-project change event with notice, file path and saved state", async () => {
+    const harness = createHarness();
+    install(harness);
+    render(<App />);
+    await screen.findByText("素材清單");
+    act(() => harness.emit.projectChanged?.(changeEvent()));
+    expect(await screen.findByText("專案「同步後專案」已同步保存（字幕、配樂）。")).toBeInTheDocument();
+    const footer = screen.getByText(/專案：同步後專案/);
+    expect(footer).toHaveTextContent("已連結專案檔");
+    expect(footer).toHaveAttribute("title", "C:\\Projects\\sync.swproj");
+    expect(document.querySelector(".save-state")).toHaveClass("save-state-SAVED");
+    expect(document.querySelector(".save-state")?.textContent).toMatch(/^已保存 /);
+  });
+
+  it("ignores a project event older than the current generation", async () => {
+    const harness = createHarness();
+    install(harness);
+    render(<App />);
+    await screen.findByText("素材清單");
+    act(() => harness.emit.projectChanged?.(changeEvent({ generation: 5 })));
+    await screen.findByText(/專案：同步後專案/);
+    act(() =>
+      harness.emit.projectChanged?.(
+        changeEvent({ generation: 4, project: { ...structuredClone(project), name: "過期專案" } }),
+      ),
+    );
+    expect(screen.queryByText(/專案：過期專案/)).not.toBeInTheDocument();
+    expect(screen.getByText(/專案：同步後專案/)).toBeInTheDocument();
+  });
+
+  it("unsubscribes every IPC listener it registered on unmount", async () => {
+    const harness = createHarness();
+    install(harness);
+    const view = render(<App />);
+    await screen.findByText("素材清單");
+    view.unmount();
+    for (const name of [
+      "onImportProgress",
+      "onProjectChanged",
+      "onAppCloseRequested",
+      "onBackgroundJobs",
+      "onPostSuccessPowerStatus",
+    ]) {
+      expect(harness.unsubscribes[name], name).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("switches workspaces, marks the active tab, and resets to 素材 when the project changes", async () => {
+    const harness = createHarness();
+    install(harness);
+    render(<App />);
+    await screen.findByText("素材清單");
+    const nav = screen.getByRole("navigation", { name: "主要工作區" });
+    expect(within(nav).getAllByRole("button")).toHaveLength(8);
+    expect(within(nav).getByRole("button", { name: "01 素材與順序" })).toHaveClass("active");
+    fireEvent.click(within(nav).getByRole("button", { name: "04 字幕" }));
+    expect(await screen.findByRole("dialog", { name: "字幕工作區（測試替身）" })).toBeInTheDocument();
+    expect(within(nav).getByRole("button", { name: "04 字幕" })).toHaveClass("active");
+    expect(within(nav).getByRole("button", { name: "01 素材與順序" })).not.toHaveClass("active");
+    fireEvent.click(within(nav).getByRole("button", { name: "01 素材與順序" }));
+    expect(screen.queryByRole("dialog", { name: "字幕工作區（測試替身）" })).not.toBeInTheDocument();
+    expect(within(nav).getByRole("button", { name: "01 素材與順序" })).toHaveClass("active");
+
+    fireEvent.click(within(nav).getByRole("button", { name: "04 字幕" }));
+    await screen.findByRole("dialog", { name: "字幕工作區（測試替身）" });
+    act(() => harness.emit.projectChanged?.(changeEvent({ projectId: "other", project: { ...project, id: "other" } })));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "字幕工作區（測試替身）" })).not.toBeInTheDocument(),
+    );
+    expect(within(nav).getByRole("button", { name: "01 素材與順序" })).toHaveClass("active");
+  });
+
+  it("shows import progress only for the active import and clears it afterwards", async () => {
+    let complete!: (value: unknown) => void;
+    const harness = createHarness({
+      chooseFiles: vi.fn(() => new Promise((resolve) => (complete = resolve))),
+    });
+    install(harness);
+    render(<App />);
+    await screen.findByText("素材清單");
+    // No import running yet: progress events are dropped.
+    act(() => harness.emit.importProgress?.({ phase: "ADDING", discovered: 9, processed: 9, currentName: "早到.mp4" }));
+    expect(document.querySelector(".progress-banner")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /選擇多個檔案/ }));
+    const banner = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>(".progress-banner");
+      expect(found).not.toBeNull();
+      return found as HTMLElement;
+    });
+    expect(banner).toHaveTextContent("正在找尋支援的媒體");
+    expect(banner).toHaveTextContent("請稍候…");
+    expect(banner).toHaveTextContent("0 / 0");
+    expect(screen.getByRole("button", { name: /選擇多個檔案/ })).toBeDisabled();
+
+    act(() =>
+      harness.emit.importProgress?.({ phase: "ADDING", discovered: 5, processed: 3, currentName: "clip03.mp4" }),
+    );
+    expect(banner).toHaveTextContent("正在加入來源清單");
+    expect(banner).toHaveTextContent("clip03.mp4");
+    expect(banner).toHaveTextContent("3 / 5");
+    // Progress of another project is ignored.
+    act(() =>
+      harness.emit.importProgress?.({
+        phase: "ADDING",
+        discovered: 8,
+        processed: 8,
+        currentName: "別的專案.mp4",
+        projectId: "someone-else",
+      }),
+    );
+    expect(banner).toHaveTextContent("3 / 5");
+
+    fireEvent.click(screen.getByRole("button", { name: "取消載入" }));
+    expect(harness.api.cancelImport).toHaveBeenCalledTimes(1);
+
+    await act(async () =>
+      complete({
+        cancelled: false,
+        addedCount: 2,
+        duplicateCount: 1,
+        unsupportedCount: 0,
+        errors: [],
+        project,
+        addedAssetIds: [],
+      }),
+    );
+    expect(document.querySelector(".progress-banner")).toBeNull();
+    expect(screen.getByText("已加入 2 項，略過 1 個重複項目。")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /選擇多個檔案/ })).toBeEnabled();
+  });
+
+  it("disables undo and redo when history is empty and does not call IPC from shortcuts", async () => {
+    const harness = createHarness();
+    install(harness);
+    render(<App />);
+    await screen.findByText("素材清單");
+    expect(screen.getByRole("button", { name: "↶ 復原" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "↷ 重做" })).toBeDisabled();
+    fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+    expect(harness.api.undoProject).not.toHaveBeenCalled();
+  });
+
+  it("locks undo while a restore runs, shows the notice and ignores shortcuts typed into inputs", async () => {
+    let finishUndo!: (value: ProjectManifest) => void;
+    const harness = createHarness({
+      getProjectHistoryState: vi.fn(async () => ({ canUndo: true, canRedo: false, undoCount: 1, redoCount: 0 })),
+      undoProject: vi.fn(() => new Promise((resolve) => (finishUndo = resolve))),
+    });
+    install(harness);
+    render(<App />);
+    await screen.findByText("素材清單");
+    const undo = screen.getByRole("button", { name: "↶ 復原" });
+    await waitFor(() => expect(undo).toBeEnabled());
+    fireEvent.click(undo);
+    await waitFor(() => expect(undo).toBeDisabled());
+    await act(async () => finishUndo({ ...structuredClone(project), name: "已復原專案" }));
+    expect(await screen.findByText("已復原上一步專案修改；來源媒體未受影響。")).toBeInTheDocument();
+    expect(screen.getByText(/專案：已復原專案/)).toBeInTheDocument();
+
+    const input = document.createElement("input");
+    document.body.appendChild(input);
+    fireEvent.keyDown(input, { key: "z", ctrlKey: true });
+    expect(harness.api.undoProject).toHaveBeenCalledTimes(1);
+    input.remove();
+  });
+
+  it("blocks 確定關閉 while the subtitle workspace has unsaved edits", async () => {
+    const harness = createHarness();
+    install(harness);
+    render(<App />);
+    await screen.findByText("素材清單");
+    fireEvent.click(screen.getByRole("button", { name: "04 字幕" }));
+    fireEvent.click(await screen.findByRole("button", { name: "標記未儲存" }));
+    act(() => harness.emit.appClose?.());
+    let dialog = screen.getByRole("dialog", { name: "再次確認關閉軟體" });
+    expect(within(dialog).getByText("請先處理尚未儲存的字幕")).toBeInTheDocument();
+    expect(within(dialog).getByText("返回字幕審核，儲存或放棄修改後再關閉。")).toBeInTheDocument();
+    const confirm = within(dialog).getByRole("button", { name: "確定關閉" });
+    expect(confirm).toBeDisabled();
+    fireEvent.click(confirm);
+    expect(harness.api.confirmAppClose).not.toHaveBeenCalled();
+
+    // Continue editing, then save: the guard releases.
+    fireEvent.click(within(dialog).getByRole("button", { name: "繼續剪輯" }));
+    expect(screen.queryByRole("dialog", { name: "再次確認關閉軟體" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "標記已儲存" }));
+    act(() => harness.emit.appClose?.());
+    dialog = screen.getByRole("dialog", { name: "再次確認關閉軟體" });
+    expect(within(dialog).getByText("今天的剪輯先保存到這裡嗎？")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "確定關閉" })).toBeEnabled();
+  });
+
+  it("explains an active power countdown in the close confirmation and the banner", async () => {
+    const harness = createHarness({
+      getPostSuccessPowerStatus: vi.fn(async () => ({
+        state: "SCHEDULED",
+        action: "SLEEP",
+        secondsRemaining: 42,
+        message: "轉檔完成",
+      })),
+    });
+    install(harness);
+    render(<App />);
+    await screen.findByText("42 秒後自動睡眠");
+    act(() => harness.emit.appClose?.());
+    const dialog = screen.getByRole("dialog", { name: "再次確認關閉軟體" });
+    expect(within(dialog).getByText("關閉會取消自動電源倒數")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "確定關閉" })).toBeEnabled();
+  });
+});
