@@ -17,7 +17,7 @@ import { mainRenderSelections } from "../shared/editing-rules";
 import { buildMainTimelineGroups, buildTimelinePlan } from "../shared/timeline-plan";
 import { formatRenderClock } from "./format";
 import { activeModal, useModalFocus } from "./modal-focus";
-import { AssetCard } from "./components/AssetCard";
+import { AssetCard, type AssetCardInsertion } from "./components/AssetCard";
 import { ConcatRenderModal } from "./components/ConcatRenderModal";
 import { IntroStudio } from "./components/IntroStudio";
 import { PlaylistModal } from "./components/PlaylistModal";
@@ -70,6 +70,8 @@ function projectScopeNeedsReview(project: ProjectManifest, scope: "MAIN" | "INTR
 }
 
 type MainWorkspace = "SOURCES" | "INTRO" | "BGM" | "SUBTITLES" | "WATERMARK" | "OUTPUTS" | "PUBLISH" | "AI_PUBLISH";
+
+const NO_CARD_INSERTIONS: AssetCardInsertion[] = [];
 
 const SORT_LABELS: Record<SortMode, string> = {
   MANUAL_ORDER: "自訂順序",
@@ -414,23 +416,76 @@ export function App() {
   );
   const replaceProject = useCallback((updated: ProjectManifest) => setProject(structuredClone(updated)), [setProject]);
 
+  const sourceById = useMemo(
+    () => new Map((project?.sources ?? []).map((asset) => [asset.id, asset] as const)),
+    [project?.sources],
+  );
   const sortedAssets = useMemo(
     () =>
       project
-        ? project.timelineOrder
-            .map((id) => project.sources.find((asset) => asset.id === id))
-            .filter((asset): asset is SourceAsset => Boolean(asset))
+        ? project.timelineOrder.map((id) => sourceById.get(id)).filter((asset): asset is SourceAsset => Boolean(asset))
         : [],
-    [project],
+    [project, sourceById],
   );
+  /** Per-asset insertion data computed once per project change instead of once per card per render. */
+  const insertionDataByAsset = useMemo(() => {
+    const data = new Map<string, { insertions: AssetCardInsertion[]; occurrences: number }>();
+    if (!project) return data;
+    const entry = (id: string) => {
+      let value = data.get(id);
+      if (!value) {
+        value = { insertions: [], occurrences: 0 };
+        data.set(id, value);
+      }
+      return value;
+    };
+    for (const item of project.mediaInsertions) {
+      const inserted = sourceById.get(item.insertedAssetId);
+      entry(item.anchorVideoAssetId).insertions.push({
+        ...item,
+        insertedFileName: inserted?.fileName ?? "找不到素材",
+        insertedKind: inserted?.kind ?? "IMAGE",
+      });
+      entry(item.insertedAssetId).occurrences += 1;
+    }
+    for (const item of project.introSegments) entry(item.assetId).occurrences += 1;
+    return data;
+  }, [project, sourceById]);
+  const gridHandlersRef = useRef<{
+    sortedAssets: SourceAsset[];
+    moveAsset(assetId: string, toIndex: number): Promise<void>;
+    openExternalDirect(asset: SourceAsset): Promise<void>;
+    beginGridDrag(assetId: string): void;
+    moveGridDragOver(assetId: string): void;
+    finishGridDrag(): Promise<void>;
+  }>(undefined);
+  const handleCardMove = useCallback((assetId: string, delta: -1 | 1) => {
+    const latest = gridHandlersRef.current;
+    if (!latest) return;
+    const index = latest.sortedAssets.findIndex((item) => item.id === assetId);
+    void latest.moveAsset(assetId, index + delta);
+  }, []);
+  const handleCardOpenExternalDirect = useCallback((asset: SourceAsset) => {
+    void gridHandlersRef.current?.openExternalDirect(asset);
+  }, []);
+  const handleCardGridDragStart = useCallback((assetId: string) => gridHandlersRef.current?.beginGridDrag(assetId), []);
+  const handleCardGridDragEnter = useCallback(
+    (assetId: string) => gridHandlersRef.current?.moveGridDragOver(assetId),
+    [],
+  );
+  const handleCardGridDragEnd = useCallback(() => void gridHandlersRef.current?.finishGridDrag(), []);
+  const handleCardOpenMaterialAnalysis = useCallback((item: SourceAsset) => {
+    setMaterialAnalysisScope("MAIN");
+    setMaterialAnalysisAsset(item);
+  }, []);
   const pendingAssets = useMemo(
     () =>
       project
         ? project.pendingAssetIds
-            .map((id) => project.sources.find((asset) => asset.id === id))
+            .map((id) => sourceById.get(id))
             .filter((asset): asset is SourceAsset => Boolean(asset))
         : [],
-    [project],
+    [project, sourceById],
   );
   const totalBytes = useMemo(
     () => project?.sources.reduce((sum, asset) => sum + asset.sizeBytes, 0) ?? 0,
@@ -438,7 +493,11 @@ export function App() {
   );
   const sortedVideos = useMemo(() => sortedAssets.filter((asset) => asset.kind === "VIDEO"), [sortedAssets]);
   const mainClips = useMemo(() => (project ? mainRenderSelections(project) : []), [project]);
-  const timelineDurationMs = useMemo(() => (project ? buildTimelinePlan(project).durationMs : 0), [project]);
+  const timelineDurationMs = useMemo(
+    () =>
+      project ? buildTimelinePlan(project, { transitionSeconds: project.timelineTransitionSeconds }).durationMs : 0,
+    [project],
+  );
   /**
    * Lead time before the first Main clip in a CONCAT render: confirmed intro
    * output plus the main-start card, following the current render defaults.
@@ -448,11 +507,11 @@ export function App() {
     try {
       const plan = buildTimelinePlan(project, {
         includeIntro: true,
-        transitionSeconds: renderDefaults.transitionSeconds,
+        transitionSeconds: project.timelineTransitionSeconds,
       });
       const firstMainStartMs = plan.clips.find((clip) => clip.scope === "MAIN")?.outputStartMs ?? 0;
       const cardMs = Math.max(0, Math.round((renderDefaults.mainStartCard?.durationSeconds ?? 0) * 1000));
-      const transitionMs = Math.round(renderDefaults.transitionSeconds * 1000);
+      const transitionMs = Math.round(project.timelineTransitionSeconds * 1000);
       const cardAdjustmentMs =
         renderDefaults.mainStartCard?.transitionStyle === "HARD_CUT"
           ? cardMs + transitionMs
@@ -470,7 +529,7 @@ export function App() {
     >();
     if (!project || !showGridOutputTimes) return ranges;
     const groups = buildMainTimelineGroups(project, {
-      transitionSeconds: renderDefaults?.transitionSeconds,
+      transitionSeconds: project.timelineTransitionSeconds,
     });
     const offset = gridOutputIncludeIntro ? gridOutputOffsetMs : 0;
     for (const group of groups) {
@@ -484,7 +543,7 @@ export function App() {
       ]);
     }
     return ranges;
-  }, [project, showGridOutputTimes, gridOutputIncludeIntro, gridOutputOffsetMs, renderDefaults?.transitionSeconds]);
+  }, [project, showGridOutputTimes, gridOutputIncludeIntro, gridOutputOffsetMs]);
 
   const changeShowGridOutputTimes = (visible: boolean) => {
     applyGridOutputTimesVisible(visible);
@@ -875,6 +934,15 @@ export function App() {
     } finally {
       if (isCurrent()) setExternalOpeningId(undefined);
     }
+  };
+
+  gridHandlersRef.current = {
+    sortedAssets,
+    moveAsset,
+    openExternalDirect,
+    beginGridDrag,
+    moveGridDragOver,
+    finishGridDrag,
   };
 
   if (!project) {
@@ -1303,41 +1371,26 @@ export function App() {
                 nextFileName={sortedAssets[index + 1]?.fileName}
                 viewMode={viewMode}
                 onOpen={setSelectedAsset}
-                onOpenExternalDirect={(item) => void openExternalDirect(item)}
+                onOpenExternalDirect={handleCardOpenExternalDirect}
                 onOpenExternalOptions={setExternalAsset}
                 externalOpening={externalOpeningId === asset.id}
                 onOpenVolume={setVolumeAsset}
-                onOpenMaterialAnalysis={(item) => {
-                  setMaterialAnalysisScope("MAIN");
-                  setMaterialAnalysisAsset(item);
-                }}
+                onOpenMaterialAnalysis={handleCardOpenMaterialAnalysis}
                 onOpenMediaInsertion={setMediaInsertionVideo}
-                mediaInsertions={project.mediaInsertions
-                  .filter((item) => item.anchorVideoAssetId === asset.id)
-                  .map((item) => {
-                    const inserted = project.sources.find((candidate) => candidate.id === item.insertedAssetId);
-                    return {
-                      ...item,
-                      insertedFileName: inserted?.fileName ?? "找不到素材",
-                      insertedKind: inserted?.kind ?? "IMAGE",
-                    };
-                  })}
+                mediaInsertions={insertionDataByAsset.get(asset.id)?.insertions ?? NO_CARD_INSERTIONS}
                 availableMediaCount={Math.max(0, project.timelineOrder.length + project.pendingAssetIds.length - 1)}
-                insertionOccurrenceCount={
-                  project.mediaInsertions.filter((item) => item.insertedAssetId === asset.id).length +
-                  project.introSegments.filter((item) => item.assetId === asset.id).length
-                }
+                insertionOccurrenceCount={insertionDataByAsset.get(asset.id)?.occurrences ?? 0}
                 onRemove={setConfirmRemoveAsset}
                 onAssetUpdated={updateAsset}
                 onProjectUpdated={replaceProject}
                 canMoveUp={index > 0}
                 canMoveDown={index < sortedAssets.length - 1}
-                onMove={(delta) => void moveAsset(asset.id, index + delta)}
+                onMove={handleCardMove}
                 dragging={draggingAssetId === asset.id}
                 dragTarget={Boolean(draggingAssetId && dragTargetAssetId === asset.id && draggingAssetId !== asset.id)}
-                onGridDragStart={beginGridDrag}
-                onGridDragEnter={moveGridDragOver}
-                onGridDragEnd={() => void finishGridDrag()}
+                onGridDragStart={handleCardGridDragStart}
+                onGridDragEnter={handleCardGridDragEnter}
+                onGridDragEnd={handleCardGridDragEnd}
                 outputRanges={assetOutputRanges.get(asset.id)}
                 outputRangeScopeLabel={
                   gridOutputIncludeIntro

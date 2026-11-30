@@ -45,15 +45,52 @@ export function buildTimelinePlan(project: ProjectManifest, options: TimelinePla
   for (const clip of mainRenderSelections(project))
     source.push({ ...clip, scope: "MAIN", outputStartMs: 0, outputEndMs: 0 });
   let cursor = 0;
+  let previousSpan = 0;
   source.forEach((clip, index) => {
     const span = Math.max(0, clip.outMs - clip.inMs);
-    const overlap = index ? Math.min(transitionMs, span) : 0;
+    // Never overlap by more than either neighbour lasts, or a clip would start before its predecessor.
+    const overlap = index ? Math.min(transitionMs, span, previousSpan) : 0;
+    previousSpan = span;
     const start = Math.max(0, cursor - overlap);
     clip.outputStartMs = start;
     clip.outputEndMs = start + span;
     cursor = clip.outputEndMs;
   });
   return { clips: source, durationMs: cursor, transitionMs };
+}
+
+export interface ClipTooShortForTransition {
+  /** Position in the plan (0-based, after optional Intro clips). */
+  index: number;
+  scope: "MAIN" | "INTRO";
+  assetId: string;
+  durationMs: number;
+}
+
+/** Same margin the renderer (concat-render.ts buildConcatFilterPlan) adds to the transition. */
+export const TRANSITION_DURATION_MARGIN_MS = 50;
+
+/**
+ * Pure mirror of the render rule: with 2+ clips, every clip must be longer than
+ * `transitionMs + 50 ms`, otherwise the render throws before encoding.
+ */
+export function findClipsTooShortForTransition(
+  project: ProjectManifest,
+  transitionMs: number,
+  options: Pick<TimelinePlanOptions, "includeIntro"> = {},
+): ClipTooShortForTransition[] {
+  const plan = buildTimelinePlan(project, {
+    includeIntro: options.includeIntro,
+    transitionSeconds: transitionMs / 1000,
+  });
+  if (plan.clips.length < 2) return [];
+  const limit = Math.max(0, transitionMs) + TRANSITION_DURATION_MARGIN_MS;
+  const result: ClipTooShortForTransition[] = [];
+  plan.clips.forEach((clip, index) => {
+    const durationMs = Math.max(0, clip.outMs - clip.inMs);
+    if (durationMs <= limit) result.push({ index, scope: clip.scope, assetId: clip.assetId, durationMs });
+  });
+  return result;
 }
 
 /**

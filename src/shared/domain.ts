@@ -1311,6 +1311,8 @@ export interface SubtitleImportResult {
   filePath: string;
   fileName: string;
   cues: SubtitleCue[];
+  /** Detected source encoding (e.g. "utf-8", "big5"); informational only. */
+  encoding?: string;
 }
 
 export interface PreviewResult {

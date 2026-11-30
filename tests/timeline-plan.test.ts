@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { buildMainTimelineGroups, buildTimelinePlan } from "../src/shared/timeline-plan";
+import {
+  buildMainTimelineGroups,
+  buildTimelinePlan,
+  findClipsTooShortForTransition,
+} from "../src/shared/timeline-plan";
 import type { ProjectManifest } from "../src/shared/domain";
 
 function project(): ProjectManifest {
@@ -196,5 +200,37 @@ describe("canonical timeline plan", () => {
     });
     expect(groups[1].outputStartMs).toBe(10_000);
     expect(buildTimelinePlan(p, { transitionSeconds: 0 }).durationMs).toBe(14_000);
+  });
+});
+
+describe("transition overlap clamping", () => {
+  function spansProject(spans: number[]): ProjectManifest {
+    const base = project();
+    base.sources = spans.map((span, i) => ({
+      id: `a${i}`,
+      kind: "VIDEO",
+      fileName: `a${i}.mp4`,
+      sourcePath: `C:/a${i}`,
+      sizeBytes: 1,
+      modifiedAt: "",
+      addedAt: "",
+      sourcePolicy: "READ_ONLY",
+      mediaInfo: { durationMs: span },
+    })) as ProjectManifest["sources"];
+    base.timelineOrder = base.sources.map((source) => source.id);
+    return base;
+  }
+  it("never starts a clip before the previous one when the previous is shorter than the transition", () => {
+    const plan = buildTimelinePlan(spansProject([100, 5000]), { transitionSeconds: 0.5 });
+    expect(plan.clips[0].outputEndMs).toBe(100);
+    expect(plan.clips[1].outputStartMs).toBe(0);
+    expect(plan.clips[1].outputStartMs).toBeGreaterThanOrEqual(plan.clips[0].outputStartMs);
+    expect(plan.durationMs).toBe(5000);
+  });
+  it("reports clips the renderer would reject (duration <= transition + 50 ms, 2+ clips)", () => {
+    const short = findClipsTooShortForTransition(spansProject([550, 5000]), 500);
+    expect(short).toEqual([expect.objectContaining({ index: 0, assetId: "a0", durationMs: 550 })]);
+    expect(findClipsTooShortForTransition(spansProject([551, 5000]), 500)).toEqual([]);
+    expect(findClipsTooShortForTransition(spansProject([100]), 500)).toEqual([]);
   });
 });

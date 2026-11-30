@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { exportSrt, serializeSrt } from "../src/main/services/subtitle-export";
-import { importSrtFile, parseSrt } from "../src/main/services/subtitle-import";
+import { decodeSrtBuffer, importSrtFile, parseSrt } from "../src/main/services/subtitle-import";
 
 const roots: string[] = [];
 afterEach(async () => Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))));
@@ -126,4 +126,61 @@ it("performs final approval validation before replacing the SRT", async () => {
   ).rejects.toThrow("review stale");
   expect(await readFile(output, "utf8")).toBe("old");
   expect(await readdir(root)).toEqual(["existing.srt"]);
+});
+
+describe("SRT encoding detection and timing-driven parsing", () => {
+  const body = "1\n00:00:01,000 --> 00:00:02,000\n中文字幕\n";
+  it("decodes UTF-8, UTF-8 BOM, UTF-16LE/BE BOM and Big5", () => {
+    expect(decodeSrtBuffer(Buffer.from(body, "utf8"))).toEqual({ text: body, encoding: "utf-8" });
+    expect(decodeSrtBuffer(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(body, "utf8")]))).toEqual({
+      text: body,
+      encoding: "utf-8-bom",
+    });
+    expect(decodeSrtBuffer(Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(body, "utf16le")]))).toEqual({
+      text: body,
+      encoding: "utf-16le",
+    });
+    const be = Buffer.from(body, "utf16le");
+    be.swap16();
+    expect(decodeSrtBuffer(Buffer.concat([Buffer.from([0xfe, 0xff]), be]))).toEqual({
+      text: body,
+      encoding: "utf-16be",
+    });
+    // Big5 bytes for 中文字幕: a4 a4 a4 e5 a6 72 b9 f5
+    const big5 = Buffer.concat([
+      Buffer.from("1\n00:00:01,000 --> 00:00:02,000\n", "ascii"),
+      Buffer.from([0xa4, 0xa4, 0xa4, 0xe5, 0xa6, 0x72, 0xb9, 0xf5]),
+      Buffer.from("\n", "ascii"),
+    ]);
+    expect(decodeSrtBuffer(big5)).toEqual({ text: body, encoding: "big5" });
+  });
+  it("importSrtFile reads a Big5 file and records the encoding", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "srt-big5-"));
+    roots.push(root);
+    const input = path.join(root, "big5.srt");
+    await writeFile(
+      input,
+      Buffer.concat([
+        Buffer.from("1\n00:00:01,000 --> 00:00:02,000\n", "ascii"),
+        Buffer.from([0xa4, 0xa4, 0xa4, 0xe5]),
+      ]),
+    );
+    const result = await importSrtFile(input);
+    expect(result.encoding).toBe("big5");
+    expect(result.cues[0].text).toBe("中文");
+  });
+  it("tolerates blank lines inside cue text, missing indexes and trailing numbered blocks", () => {
+    const cues = parseSrt(
+      "1\n00:00:01,000 --> 00:00:02,000\n第一行\n\n第二行\n\n00:00:03,000 --> 00:00:04,000\n沒有編號\n\n3\n",
+    );
+    expect(cues.map((cue) => cue.text)).toEqual(["第一行\n\n第二行", "沒有編號"]);
+    expect(cues[1]).toMatchObject({ startMs: 3000, endMs: 4000 });
+  });
+  it("treats short fractions as fractions of a second (',5' is 500 ms) and keeps tags verbatim", () => {
+    const cues = parseSrt("1\n00:00:01,5 --> 00:00:02,25\n<i>斜體</i>");
+    expect(cues[0]).toMatchObject({ startMs: 1500, endMs: 2250, text: "<i>斜體</i>" });
+  });
+  it("still rejects a file without any timing line", () => {
+    expect(() => parseSrt("1\nhello\n\n2\nworld")).toThrow(/缺少時間範圍/);
+  });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import {
   DEFAULT_IMAGE_DURATION_MS,
   type MediaInsertion,
@@ -12,6 +12,8 @@ import { ClipRangeControl } from "./ClipRangeControl";
 import { retainedDurationMs } from "../../shared/editing-rules";
 import { filenameDisplayPriority } from "../filename-display";
 import { normalizeAudioTrackGates } from "../../shared/insertion-audio-plan";
+
+export type AssetCardInsertion = MediaInsertion & { insertedFileName: string; insertedKind: "VIDEO" | "IMAGE" };
 
 interface AssetCardProps {
   asset: SourceAsset;
@@ -28,11 +30,11 @@ interface AssetCardProps {
   onOpenVolume(asset: SourceAsset): void;
   onOpenMaterialAnalysis(asset: SourceAsset): void;
   onOpenMediaInsertion(asset: SourceAsset): void;
-  mediaInsertions: Array<MediaInsertion & { insertedFileName: string; insertedKind: "VIDEO" | "IMAGE" }>;
+  mediaInsertions: AssetCardInsertion[];
   availableMediaCount: number;
   insertionOccurrenceCount?: number;
   onProjectUpdated(project: import("../../shared/domain").ProjectManifest): void;
-  onMove(delta: -1 | 1): void;
+  onMove(assetId: string, delta: -1 | 1): void;
   canMoveUp: boolean;
   canMoveDown: boolean;
   dragging: boolean;
@@ -50,7 +52,7 @@ interface AssetCardProps {
   outputRangeScopeLabel?: string;
 }
 
-export function AssetCard({
+function AssetCardImpl({
   asset,
   index,
   previousFileName,
@@ -608,7 +610,7 @@ export function AssetCard({
                 disabled={!canMoveUp}
                 title="上移"
                 aria-label={`上移 ${asset.fileName}`}
-                onClick={() => onMove(-1)}
+                onClick={() => onMove(asset.id, -1)}
               >
                 ↑
               </button>
@@ -618,7 +620,7 @@ export function AssetCard({
                 disabled={!canMoveDown}
                 title="下移"
                 aria-label={`下移 ${asset.fileName}`}
-                onClick={() => onMove(1)}
+                onClick={() => onMove(asset.id, 1)}
               >
                 ↓
               </button>
@@ -667,7 +669,7 @@ export function AssetCard({
                 disabled={!canMoveUp}
                 title="上移"
                 aria-label={`上移 ${asset.fileName}`}
-                onClick={() => onMove(-1)}
+                onClick={() => onMove(asset.id, -1)}
               >
                 ↑
               </button>
@@ -677,7 +679,7 @@ export function AssetCard({
                 disabled={!canMoveDown}
                 title="下移"
                 aria-label={`下移 ${asset.fileName}`}
-                onClick={() => onMove(1)}
+                onClick={() => onMove(asset.id, 1)}
               >
                 ↓
               </button>
@@ -744,3 +746,5 @@ export function AssetCard({
     </article>
   );
 }
+
+export const AssetCard = memo(AssetCardImpl);
