@@ -394,18 +394,22 @@
   cursor: pointer;
 }
 /* switch look for the four audio-track toggles */
-.sw-inspector .main-audio-gates input {
+:is(#root, body) .sw-inspector .main-audio-gates input {
   order: 2;
   width: 28px;
   height: 16px;
+  min-width: 28px;
+  min-height: 16px;
   margin: 0;
   position: relative;
   appearance: none;
+  border: 0 !important;
   border-radius: 8px;
-  background: var(--s4);
+  background-color: var(--s4);
+  background-image: none;
   cursor: pointer;
 }
-.sw-inspector .main-audio-gates input::before {
+:is(#root, body) .sw-inspector .main-audio-gates input::before {
   content: "";
   position: absolute;
   left: 2px;
@@ -416,13 +420,14 @@
   background: #fff;
   transition: transform 0.12s ease;
 }
-.sw-inspector .main-audio-gates input:checked {
-  background: var(--primary-color);
+:is(#root, body) .sw-inspector .main-audio-gates input:checked {
+  background-color: var(--primary-color);
+  background-image: none;
 }
-.sw-inspector .main-audio-gates input:checked::before {
+:is(#root, body) .sw-inspector .main-audio-gates input:checked::before {
   transform: translateX(12px);
 }
-.sw-inspector .main-audio-gates input:focus-visible {
+:is(#root, body) .sw-inspector .main-audio-gates input:focus-visible {
   outline: 2px solid var(--focus-color);
   outline-offset: 2px;
 }

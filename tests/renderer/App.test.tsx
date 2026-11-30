@@ -1007,9 +1007,9 @@ describe("App source workflow", () => {
     render(<App />);
     fireEvent.click(await screen.findByRole("article", { name: `影片 ${video.fileName}，順序 1` }));
     const inspector = await screen.findByRole("complementary", { name: "片段設定" });
-    expect(within(inspector).getByRole("checkbox", { name: "原音 ✓" })).toBeChecked();
-    expect(within(inspector).getByRole("checkbox", { name: "配音 ✓" })).toBeChecked();
-    const bgm = within(inspector).getByRole("checkbox", { name: "BGM ✓" });
+    expect(within(inspector).getByRole("checkbox", { name: "原音" })).toBeChecked();
+    expect(within(inspector).getByRole("checkbox", { name: "配音" })).toBeChecked();
+    const bgm = within(inspector).getByRole("checkbox", { name: "BGM" });
     fireEvent.click(bgm);
     await waitFor(() =>
       expect(api.setMainAudioGates).toHaveBeenCalledWith(video.id, {

@@ -202,15 +202,7 @@ export function ClipInspector({
         </div>
 
         {isVideo ? (
-          <Section
-            icon={<IconScissors />}
-            title="片段範圍"
-            aside={
-              range && durationMs
-                ? `使用 ${formatDuration(range.outMs - range.inMs)} / ${formatDuration(durationMs)}`
-                : undefined
-            }
-          >
+          <Section icon={<IconScissors />} title="片段範圍">
             {range && durationMs ? (
               <ClipRangeControl
                 durationMs={durationMs}
@@ -251,7 +243,7 @@ export function ClipInspector({
                   checked={mainAudioGates[key]}
                   onChange={(event) => void editing.saveMainAudioGate(key, event.target.checked)}
                 />
-                {GATE_LABELS[key]} {mainAudioGates[key] ? "✓" : "–"}
+                {GATE_LABELS[key]}
               </label>
             ))}
           </div>
@@ -301,7 +293,9 @@ export function ClipInspector({
               <IconImagePlus />
               {hasInsertionEdits ? "已設安插" : "安插"}
               {mediaInsertions.length ? ` (${mediaInsertions.length})` : ""}
-              <small>安插照片或影片</small>
+              <small>
+                {insertionOccurrenceCount > 0 ? `插入混音 ${insertionOccurrenceCount} 次` : "安插照片或影片"}
+              </small>
             </button>
             {mediaInsertions.length > 0 && (
               <div className="photo-insertion-summary" aria-label={`${asset.fileName} 已安插素材`}>
@@ -318,11 +312,6 @@ export function ClipInspector({
                     </button>
                   ))}
               </div>
-            )}
-            {insertionOccurrenceCount > 0 && (
-              <button className="btn btn--secondary btn--sm" type="button" onClick={() => onOpen(asset)}>
-                插入混音 {insertionOccurrenceCount} 次
-              </button>
             )}
             {availableMediaCount === 0 && mediaInsertions.length === 0 && (
               <small className="external-open-hint">加入並排定其他照片或影片後，即可指定插入這支影片的時段。</small>

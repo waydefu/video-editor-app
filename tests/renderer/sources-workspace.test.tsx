@@ -228,8 +228,8 @@ describe("SourcesWorkspace inspector", () => {
     const api = installApi();
     const { props } = renderWorkspace();
     const inspector = screen.getByRole("complementary", { name: "片段設定" });
-    expect(within(inspector).getByRole("checkbox", { name: "原音 –" })).not.toBeChecked();
-    fireEvent.click(within(inspector).getByRole("checkbox", { name: "BGM ✓" }));
+    expect(within(inspector).getByRole("checkbox", { name: "原音" })).not.toBeChecked();
+    fireEvent.click(within(inspector).getByRole("checkbox", { name: "BGM" }));
     await waitFor(() =>
       expect(api.setMainAudioGates).toHaveBeenCalledWith("a", {
         original: false,
@@ -240,6 +240,7 @@ describe("SourcesWorkspace inspector", () => {
     );
     await waitFor(() => expect(props.onProjectUpdated).toHaveBeenCalledWith(project));
     expect(await within(inspector).findByText(/BGM已關閉/)).toBeInTheDocument();
+    expect(within(inspector).queryByText(/[✓–]/)).not.toBeInTheDocument();
   });
 
   it("changing IN in the inspector persists the range through setPreviewRange", async () => {
