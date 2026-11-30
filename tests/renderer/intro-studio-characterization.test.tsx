@@ -148,10 +148,10 @@ describe("IntroStudio characterization", () => {
     });
 
     it("reorders by dragging a card onto another and saves once on drop", async () => {
-      const { api, view } = setup(makeProject([segment("s1", videoA), segment("s2", videoB)]));
+      const { api } = setup(makeProject([segment("s1", videoA), segment("s2", videoB)]));
       const dataTransfer = { effectAllowed: "", dropEffect: "", setData: vi.fn() };
       const handle = screen.getByRole("button", { name: /選擇並拖曳片頭第 1 段 a\.mp4/ });
-      const target = view.container.querySelector('[data-segment-id="s2"]') as HTMLElement;
+      const target = document.querySelector('[data-segment-id="s2"]') as HTMLElement;
       fireEvent.dragStart(handle, { dataTransfer });
       fireEvent.dragOver(target, { dataTransfer });
       expect(api.setIntroSegments).not.toHaveBeenCalled();

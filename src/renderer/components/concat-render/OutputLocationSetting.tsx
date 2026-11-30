@@ -20,7 +20,7 @@ export function OutputLocationSetting({
   return (
     <section className="setting-block">
       <div>
-        <span className="setting-step">{isClip ? "07" : isMain ? "11" : "10"}</span>
+        <span className="setting-step">{isClip ? "06" : isMain ? "12" : "11"}</span>
         <div>
           <h3>輸出位置</h3>
           <p>自動沿用上一次指定的資料夾並產生不覆寫舊檔的名稱；只有按下此欄才另外指定。</p>

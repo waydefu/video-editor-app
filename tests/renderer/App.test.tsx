@@ -134,6 +134,12 @@ class ImmediateIntersectionObserver {
   thresholds = [0];
 }
 
+/** Confirms the in-app "delete subtitle" dialog through its explicit verb button. */
+async function answerDeleteConfirm() {
+  const confirmDialog = await screen.findByRole("alertdialog", { name: /刪除/ });
+  fireEvent.click(within(confirmDialog).getByRole("button", { name: "刪除字幕" }));
+}
+
 function mockApi(initialProject: ProjectManifest = project): AppApi {
   let currentIntroSegments = structuredClone(initialProject.introSegments);
   let currentIntroTargetDurationMs = initialProject.introTargetDurationMs;
@@ -3597,13 +3603,13 @@ describe("App source workflow", () => {
       reviewStatus: "CONFIRMED" as const,
     };
     const api = mockApi({ ...structuredClone(project), subtitleCues: [cue] });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: /CC 字幕/ }));
     const dialog = await screen.findByRole("dialog", { name: "AI 字幕審核與 SRT" });
     expect(within(dialog).getByLabelText("直接編輯第 1 筆字幕")).toHaveValue("可刪除字幕");
     fireEvent.keyDown(window, { key: "Delete" });
+    await answerDeleteConfirm();
     await waitFor(() => expect(api.setSubtitleCues).toHaveBeenCalledWith([], expect.any(String)));
     expect(await within(dialog).findByText(/已刪除該筆字幕並保存/)).toBeInTheDocument();
   });
@@ -3639,7 +3645,6 @@ describe("App source workflow", () => {
       },
     ];
     const api = mockApi({ ...structuredClone(project), subtitleCues: cues });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     vi.mocked(api.setSubtitleCues).mockImplementation(async (next) => ({
       ...structuredClone(project),
       subtitleCues: next,
@@ -3690,6 +3695,7 @@ describe("App source workflow", () => {
       ),
     );
     fireEvent.click(within(dialog).getByRole("button", { name: "刪除選取" }));
+    await answerDeleteConfirm();
     await waitFor(() => expect(api.setSubtitleCues).toHaveBeenCalledWith([], expect.any(String)));
   });
 
@@ -3715,7 +3721,6 @@ describe("App source workflow", () => {
       },
     ];
     const api = mockApi({ ...structuredClone(project), subtitleCues: cues });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     vi.mocked(api.setSubtitleCues).mockImplementation(async (next) => ({
       ...structuredClone(project),
       subtitleCues: next,
@@ -3727,6 +3732,7 @@ describe("App source workflow", () => {
     const rowDeleteButtons = within(dialog).getAllByRole("button", { name: "刪除這筆字幕" });
     expect(rowDeleteButtons).toHaveLength(2);
     fireEvent.click(rowDeleteButtons[1]);
+    await answerDeleteConfirm();
     await waitFor(() =>
       expect(api.setSubtitleCues).toHaveBeenCalledWith(
         [expect.objectContaining({ id: "row-delete-1" })],

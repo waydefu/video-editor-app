@@ -36,7 +36,7 @@ export function RenderFooterActions({
     <div className="concat-footer-actions">
       {rendering ? (
         <button
-          className="cancel-button render-cancel"
+          className="btn btn--danger btn--md"
           type="button"
           disabled={cancelling}
           onClick={() => void cancelRender()}
@@ -45,11 +45,11 @@ export function RenderFooterActions({
         </button>
       ) : (
         <>
-          <button className="secondary-button" type="button" onClick={onClose}>
+          <button className="btn btn--secondary btn--md" type="button" onClick={onClose}>
             返回
           </button>
           <button
-            className="purple-button"
+            className="btn btn--secondary btn--md"
             type="button"
             disabled={!output || !renderEstimate || renderItems.length < 1 || estimateBusy || Boolean(estimateError)}
             onClick={() => void prepareRemoteRender()}
@@ -57,7 +57,7 @@ export function RenderFooterActions({
             {remotePreparedAt ? "已準備 iPhone 啟動" : "準備 iPhone 遠端啟動"}
           </button>
           <button
-            className={resumeOffer ? "secondary-button" : "primary-button"}
+            className={`btn btn--md ${resumeOffer ? "btn--secondary" : "btn--primary"}`}
             type="button"
             aria-busy={estimateBusy}
             disabled={

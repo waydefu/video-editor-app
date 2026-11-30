@@ -36,7 +36,7 @@ export function SubtitleBurnSetting({
   return (
     <section className="setting-block subtitle-burn-setting">
       <div>
-        <span className="setting-step">{isMain ? "09" : "08"}</span>
+        <span className="setting-step">{isMain ? "10" : "09"}</span>
         <div>
           <h3>嵌入影片字幕（最多兩種語言）</h3>
           <p>

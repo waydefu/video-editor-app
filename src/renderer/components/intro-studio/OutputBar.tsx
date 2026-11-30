@@ -61,9 +61,9 @@ export function OutputBar({
           </small>
         )}
       </div>
-      <div className="concat-footer-actions">
+      <div className="intro-output-actions">
         <button
-          className="secondary-button"
+          className="btn btn--secondary btn--md"
           type="button"
           disabled={busy || suggestions.length === 0}
           onClick={() => setShowShorts(true)}
@@ -71,7 +71,7 @@ export function OutputBar({
           製作 Shorts
         </button>
         <button
-          className="primary-button"
+          className="btn btn--primary btn--md"
           type="button"
           disabled={busy || !suggestions.length || introLimitExceeded || parsedTargetDurationMs === undefined}
           onClick={() => setShowOutput(true)}

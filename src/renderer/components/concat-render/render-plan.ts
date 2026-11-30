@@ -172,7 +172,7 @@ export function resourceWarningPrompt(warnings: readonly string[]): string {
     "",
     ...warnings.map((warning) => `• ${warning}`),
     "",
-    "按『確定』仍繼續；按『取消』先返回並關閉其他大型程式。",
+    "可以繼續轉檔，也可以先返回並關閉其他大型程式。",
   ].join("\n");
 }
 

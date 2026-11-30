@@ -2,6 +2,7 @@ import type { SubtitleGenerationScope, SubtitleTimelineScope } from "../../../sh
 import { cueScope, fileName } from "./helpers";
 import type { useStudioState } from "./useStudioState";
 import type { useCuePersistence } from "./useCuePersistence";
+import { useConfirm } from "../../ui/ConfirmProvider";
 
 type FromStudioState = ReturnType<typeof useStudioState>;
 type FromCuePersistence = ReturnType<typeof useCuePersistence>;
@@ -38,6 +39,7 @@ export function useSubtitleFiles(
   > &
     Pick<FromCuePersistence, "persistCueList" | "save">,
 ) {
+  const confirm = useConfirm();
   const {
     busy,
     cues,
@@ -198,7 +200,13 @@ export function useSubtitleFiles(
     const message = savedDraftToken.officialExists
       ? "正式 SRT 已存在。繼續會先建立時間戳備份，再升級已逐筆確認的草稿。"
       : "將已逐筆確認的 AI 草稿升級為正式 SRT？";
-    if (!window.confirm(message)) return;
+    const proceed = await confirm({
+      title: "升級為正式 SRT",
+      message,
+      confirmLabel: "升級為正式 SRT",
+      cancelLabel: "先返回",
+    });
+    if (!proceed) return;
     setBusy(true);
     try {
       if (localDirty && !(await persistCueList(cues, "目前字幕修改已保存。", true))) return;
@@ -230,7 +238,15 @@ export function useSubtitleFiles(
     setError(undefined);
     setNotice(undefined);
     try {
-      if (cues.length && !window.confirm("匯入 SRT 會加入所選字幕範圍並保留另一範圍；來源 SRT 不會被修改。是否繼續？"))
+      if (
+        cues.length &&
+        !(await confirm({
+          title: "匯入 SRT",
+          message: "匯入 SRT 會加入所選字幕範圍並保留另一範圍；來源 SRT 不會被修改。",
+          confirmLabel: "繼續匯入",
+          cancelLabel: "先返回",
+        }))
+      )
         return;
       const result = await window.sourceApp.chooseSubtitleInput();
       if (!result) return;

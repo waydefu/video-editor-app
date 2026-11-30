@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SubtitleStudio } from "../../src/renderer/components/SubtitleStudio";
+import { ConfirmProvider } from "../../src/renderer/ui/ConfirmProvider";
 import type { AiAnalysisProgress, AppApi, ProjectManifest, SubtitleCue } from "../../src/shared/domain";
 
 function makeCue(id: string, startMs: number, text: string, overrides: Partial<SubtitleCue> = {}): SubtitleCue {
@@ -60,7 +61,11 @@ function setup(cues: SubtitleCue[], apiOverrides: Partial<AppApi> = {}) {
     onUnsavedChange: vi.fn(),
     onClose: vi.fn(),
   };
-  const rendered = render(<SubtitleStudio project={project} timelineDurationMs={20_000} {...callbacks} />);
+  const rendered = render(
+    <ConfirmProvider>
+      <SubtitleStudio project={project} timelineDurationMs={20_000} {...callbacks} />
+    </ConfirmProvider>,
+  );
   return { project, api, setSubtitleCues, unsubscribeAi, unsubscribePreview, listeners, callbacks, rendered };
 }
 
@@ -189,16 +194,15 @@ describe("SubtitleStudio characterization", () => {
     });
 
     it("deletes a cue only after the user confirms", async () => {
-      const confirm = vi.spyOn(window, "confirm");
       const { setSubtitleCues } = setup([makeCue("a", 0, "甲"), makeCue("b", 5_000, "乙")]);
-      confirm.mockReturnValueOnce(false);
       fireEvent.click(screen.getAllByRole("button", { name: "刪除這筆字幕" })[0]);
+      fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "保留" }));
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
       expect(setSubtitleCues).not.toHaveBeenCalled();
-      confirm.mockReturnValueOnce(true);
       fireEvent.click(screen.getAllByRole("button", { name: "刪除這筆字幕" })[0]);
+      fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "刪除字幕" }));
       await waitFor(() => expect(setSubtitleCues).toHaveBeenCalledTimes(1));
       expect((setSubtitleCues.mock.calls[0][0] as SubtitleCue[]).map((cue) => cue.id)).toEqual(["b"]);
-      confirm.mockRestore();
     });
   });
 

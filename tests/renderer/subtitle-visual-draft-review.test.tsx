@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SubtitleStudio } from "../../src/renderer/components/SubtitleStudio";
+import { ConfirmProvider } from "../../src/renderer/ui/ConfirmProvider";
 import { projectSubtitleSnapshotToken } from "../../src/shared/subtitle-snapshot-token";
 import type { AppApi, ProjectManifest, SubtitleCue } from "../../src/shared/domain";
 
@@ -57,13 +58,15 @@ function setup(
   } as unknown as AppApi;
   Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
   const studio = (snapshot: ProjectManifest) => (
-    <SubtitleStudio
-      project={snapshot}
-      timelineDurationMs={20_000}
-      onProjectUpdated={vi.fn()}
-      onOpenAiSettings={vi.fn()}
-      onClose={vi.fn()}
-    />
+    <ConfirmProvider>
+      <SubtitleStudio
+        project={snapshot}
+        timelineDurationMs={20_000}
+        onProjectUpdated={vi.fn()}
+        onOpenAiSettings={vi.fn()}
+        onClose={vi.fn()}
+      />
+    </ConfirmProvider>
   );
   const rendered = render(studio(project));
   return {
@@ -253,11 +256,15 @@ describe("SubtitleStudio AI visual draft review tools", () => {
       ]),
     );
 
-    vi.spyOn(window, "confirm").mockReturnValueOnce(true);
     fireEvent.change(screen.getByRole("textbox", { name: "本機修正指示" }), {
       target: { value: "更精簡且只描述可見內容" },
     });
     fireEvent.click(screen.getByRole("button", { name: /依指示用附近畫面重新產生/ }));
+    fireEvent.click(
+      within(await screen.findByRole("alertdialog", { name: "重新產生字幕草稿" })).getByRole("button", {
+        name: "開始重新產生",
+      }),
+    );
     await waitFor(() =>
       expect(regenerateSubtitleVisualCue).toHaveBeenCalledWith(
         expect.objectContaining({ cueId: "visual-a", instruction: "更精簡且只描述可見內容", displayLanguage: "en" }),

@@ -24,6 +24,7 @@ import { ConcatRenderModal } from "./ConcatRenderModal";
 import { TimeRangeFields } from "./MinuteSecondFields";
 import { SafeDefaultButton } from "./SafeDefaultButton";
 import { buildInsertionAudioPlan } from "../../shared/insertion-audio-plan";
+import { useConfirm } from "../ui/ConfirmProvider";
 
 function formatPlayerTime(milliseconds: number): string {
   const value = Math.max(0, Math.round(milliseconds));
@@ -72,6 +73,7 @@ export function PreviewModal({
   outputAspect = "LANDSCAPE_16_9",
   outputResolution = "1080P",
 }: PreviewModalProps) {
+  const confirm = useConfirm();
   const [preview, setPreview] = useState<PreviewResult>();
   const [previewError, setPreviewError] = useState<string>();
   const [editorError, setEditorError] = useState<string>();
@@ -151,8 +153,22 @@ export function PreviewModal({
   const editsDirty =
     JSON.stringify(ranges) !== JSON.stringify(asset.mainExclusionRanges ?? []) ||
     JSON.stringify(zoomSegments) !== JSON.stringify(asset.zoomSegments ?? []);
-  const requestClose = () => {
-    if (editsDirty && !window.confirm("有尚未儲存的排除區段或局部放大修改，確定要關閉並放棄嗎？")) return;
+  const closeConfirmOpen = useRef(false);
+  const requestClose = async () => {
+    if (editsDirty) {
+      if (closeConfirmOpen.current) return;
+      closeConfirmOpen.current = true;
+      const discard = await confirm({
+        title: "放棄尚未儲存的修改",
+        message: "有尚未儲存的排除區段或局部放大修改，關閉後這些修改會消失。",
+        confirmLabel: "放棄並關閉",
+        cancelLabel: "繼續編輯",
+        tone: "danger",
+      }).finally(() => {
+        closeConfirmOpen.current = false;
+      });
+      if (!discard) return;
+    }
     onClose();
   };
   const requestCloseRef = useRef(requestClose);
@@ -160,7 +176,7 @@ export function PreviewModal({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") requestCloseRef.current();
+      if (event.key === "Escape" && !event.defaultPrevented) void requestCloseRef.current();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);

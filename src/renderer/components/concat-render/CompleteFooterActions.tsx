@@ -1,4 +1,5 @@
 import type { ConcatRenderResult } from "../../../shared/domain";
+import { Upload } from "lucide-react";
 import type { Dispatch, SetStateAction } from "react";
 
 export interface CompleteFooterActionsProps {
@@ -55,12 +56,18 @@ export function CompleteFooterActions({
           </button>
           {isYoutubeEligible && (
             <button
-              className="youtube-connect-button"
+              className="btn btn--secondary btn--md"
               type="button"
               disabled={Boolean(platformHandoffBusy)}
               onClick={() => void openYoutubeChromeHandoff()}
             >
-              {platformHandoffBusy === "YOUTUBE" ? "正在準備…" : "用 Chrome 拖放上傳（預設）"}
+              {platformHandoffBusy === "YOUTUBE" ? (
+                "正在準備…"
+              ) : (
+                <>
+                  <Upload size={16} strokeWidth={1.5} aria-hidden="true" /> 用 Chrome 拖放上傳（預設）
+                </>
+              )}
             </button>
           )}
           {isYoutubeEligible && (
@@ -78,7 +85,7 @@ export function CompleteFooterActions({
           )}
           {isMain && (
             <button
-              className="bilibili-upload-button"
+              className="btn btn--secondary btn--md"
               type="button"
               disabled={Boolean(platformHandoffBusy)}
               onClick={() => void openPlatformHandoff("BILIBILI")}
@@ -88,7 +95,7 @@ export function CompleteFooterActions({
           )}
           {isMain && (
             <button
-              className="tiktok-upload-button"
+              className="btn btn--secondary btn--md"
               type="button"
               disabled={Boolean(platformHandoffBusy)}
               onClick={() => void openPlatformHandoff("TIKTOK")}

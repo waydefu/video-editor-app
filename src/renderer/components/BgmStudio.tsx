@@ -11,6 +11,7 @@ import { formatDuration } from "../format";
 import { useProjectOperationLifetime } from "../project-operation-lifetime";
 import { TimecodeInput } from "./TimecodeInput";
 import { SafeDefaultButton } from "./SafeDefaultButton";
+import { useConfirm } from "../ui/ConfirmProvider";
 
 interface Props {
   project: ProjectManifest;
@@ -24,6 +25,7 @@ type EditableTrackField =
 type TrackPatch = Partial<Pick<BgmTrack, EditableTrackField>>;
 
 export function BgmStudio({ project, timelineDurationMs, onProjectUpdated, onClose }: Props) {
+  const confirm = useConfirm();
   const captureOperation = useProjectOperationLifetime(project.id);
   // Keep only the user's edited fields; other tracks and untouched metadata follow the newest project.
   const [trackPatches, setTrackPatches] = useState<Map<string, TrackPatch>>(() => new Map());
@@ -166,7 +168,14 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated, onClo
     }
   };
   const remove = async (track: BgmTrack) => {
-    if (!confirm(`只從專案移除配樂「${track.fileName}」？\n本機 MP3 不會刪除。`)) return;
+    const proceed = await confirm({
+      title: "從專案移除配樂",
+      message: `只從專案移除配樂「${track.fileName}」。\n本機 MP3 不會刪除。`,
+      confirmLabel: "移除",
+      cancelLabel: "保留",
+      tone: "danger",
+    });
+    if (!proceed) return;
     setBusy(true);
     setError(undefined);
     try {

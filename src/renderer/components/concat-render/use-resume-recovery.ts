@@ -19,6 +19,7 @@ import {
   selectWizardMoves,
   totalMoveBytes,
 } from "./storage-derivations";
+import { useConfirm } from "../../ui/ConfirmProvider";
 
 /**
  * Unfinished-render recovery: the resume offer, its compatibility/storage analysis, the TEMP space
@@ -52,6 +53,7 @@ export function useResumeRecovery({
   tempLocationStatuses: RenderTempLocationStatus[];
   setTempLocationStatuses: Dispatch<SetStateAction<RenderTempLocationStatus[]>>;
 }) {
+  const confirm = useConfirm();
   const [resumeOffer, setResumeOffer] = useState<RenderResumeOffer>();
   const [resumeCompatibility, setResumeCompatibility] = useState<ResumeCompatibilityReport>();
   const [resumeStorageAnalysis, setResumeStorageAnalysis] = useState<ResumeStorageAnalysis>();
@@ -93,9 +95,12 @@ export function useResumeRecovery({
         : "";
     if (
       confirmBeforeResume &&
-      !window.confirm(
-        `${resumeSummary}\n${recoveryNotice ? `${recoveryNotice}\n` : ""}輸出：${resumeOffer.outputPath}\n\n是否繼續？`,
-      )
+      !(await confirm({
+        title: "接續上次轉檔",
+        message: `${resumeSummary}\n${recoveryNotice ? `${recoveryNotice}\n` : ""}輸出：${resumeOffer.outputPath}`,
+        confirmLabel: "繼續轉檔",
+        cancelLabel: "先返回",
+      }))
     )
       return;
     setRendering(true);
@@ -161,11 +166,18 @@ export function useResumeRecovery({
         (item) => `${item.appVersion ?? "未知版本"} · ${item.path} · ${formatBytes(item.sizeBytes)} · ${item.reason}`,
       )
       .join("\n");
-    const prompt =
+    const message =
       action === "DELETE"
         ? `確認刪除以下 ${selected.length} 個已標記可安全刪除的暫存項目，共 ${formatBytes(size)}？\n\n${paths}`
         : `確認將以下 ${selected.length} 個暫存項目複製並驗證後搬移至 ${destinationRoot}？共 ${formatBytes(size)}。\n\n${paths}`;
-    if (!window.confirm(prompt)) return;
+    const proceed = await confirm({
+      title: action === "DELETE" ? "刪除暫存項目" : "搬移暫存項目",
+      message,
+      confirmLabel: action === "DELETE" ? "刪除暫存" : "複製並搬移",
+      cancelLabel: "先返回",
+      tone: action === "DELETE" ? "danger" : "default",
+    });
+    if (!proceed) return;
     setStorageActionBusy(true);
     setError(undefined);
     try {
@@ -318,8 +330,14 @@ export function useResumeRecovery({
       setError("v0.79 原始續轉資料受保護，不能在此刪除。請先選擇接續上次轉檔，由 v0.80 驗證後建立獨立工作狀態。");
       return;
     }
-    if (!window.confirm("捨棄後會刪除可重建的轉檔中繼片段與診斷 checkpoint，不會刪除來源或既有成品。是否捨棄？"))
-      return;
+    const proceed = await confirm({
+      title: "捨棄上次轉檔進度",
+      message: "捨棄後會刪除可重建的轉檔中繼片段與診斷 checkpoint，不會刪除來源或既有成品。",
+      confirmLabel: "捨棄進度",
+      cancelLabel: "保留",
+      tone: "danger",
+    });
+    if (!proceed) return;
     try {
       await window.sourceApp.discardConcatRenderResume(resumeOffer.checkpointId);
       setResumeOffer(undefined);
@@ -330,12 +348,14 @@ export function useResumeRecovery({
 
   const discardReusableMaster = async () => {
     if (!window.sourceApp.discardConcatVideoMaster) return;
-    if (
-      !window.confirm(
-        "刪除此專案最近一份可重建的畫面 Master？來源與既有輸出不會刪除；下次只改音訊時將需要重新編碼畫面。",
-      )
-    )
-      return;
+    const proceed = await confirm({
+      title: "刪除可重用的畫面 Master",
+      message: "來源與既有輸出不會刪除；下次只改音訊時將需要重新編碼畫面。",
+      confirmLabel: "刪除 Master",
+      cancelLabel: "保留",
+      tone: "danger",
+    });
+    if (!proceed) return;
     try {
       await window.sourceApp.discardConcatVideoMaster();
     } catch (reason) {

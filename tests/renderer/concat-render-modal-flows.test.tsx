@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConcatRenderModal } from "../../src/renderer/components/ConcatRenderModal";
+import { ConfirmProvider } from "../../src/renderer/ui/ConfirmProvider";
 
 // Characterization tests for the start / cancel / output-choice / estimate-error / resume-offer
 // flows of ConcatRenderModal. They pin behavior so the modal can be modularized safely.
@@ -99,7 +100,18 @@ function install(api: ReturnType<typeof makeApi>) {
 }
 
 function renderMain(extra: Record<string, unknown> = {}) {
-  return render(<ConcatRenderModal assets={[asset]} mainClips={mainClips} onClose={vi.fn()} {...extra} />);
+  return render(
+    <ConfirmProvider>
+      <ConcatRenderModal assets={[asset]} mainClips={mainClips} onClose={vi.fn()} {...extra} />
+    </ConfirmProvider>,
+  );
+}
+
+/** Answers the in-app confirm dialog by clicking its explicit verb button. */
+async function answerConfirm(label: string) {
+  const dialog = await screen.findByRole("alertdialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: label }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
 }
 
 async function startButtonReady() {
@@ -176,10 +188,11 @@ describe("ConcatRenderModal estimate errors", () => {
     renderMain();
     const button = await startButtonReady();
     api.estimateConcatRender!.mockImplementationOnce(async () => warned);
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     fireEvent.click(button);
-    await waitFor(() => expect(confirm).toHaveBeenCalled());
-    expect(confirm.mock.calls[0]![0]).toContain("可用記憶體偏低");
+    const dialog = await screen.findByRole("alertdialog", { name: "轉檔前提醒" });
+    expect(within(dialog).getByText(/可用記憶體偏低/)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "先返回" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
     expect(api.startConcatRender).not.toHaveBeenCalled();
   });
 });
@@ -372,10 +385,6 @@ describe("ConcatRenderModal resume offer", () => {
     updatedAt: "2026-09-29T00:00:00Z",
   };
 
-  beforeEach(() => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
-  });
-
   it("shows segment counts and the failure reason", async () => {
     install(makeApi({ getConcatRenderResumeOffer: vi.fn(async () => offer) }));
     renderMain();
@@ -389,16 +398,17 @@ describe("ConcatRenderModal resume offer", () => {
     install(makeApi({ getConcatRenderResumeOffer: vi.fn(async () => offer), discardConcatRenderResume: discard }));
     renderMain();
     fireEvent.click(await screen.findByRole("button", { name: "捨棄舊進度" }));
+    await answerConfirm("捨棄進度");
     await waitFor(() => expect(discard).toHaveBeenCalledWith("cp-1"));
     await waitFor(() => expect(screen.queryByText("偵測到上一次未完成的轉檔")).not.toBeInTheDocument());
   });
 
   it("keeps the offer when the user declines the discard confirmation", async () => {
     const discard = vi.fn(async () => undefined);
-    vi.spyOn(window, "confirm").mockReturnValue(false);
     install(makeApi({ getConcatRenderResumeOffer: vi.fn(async () => offer), discardConcatRenderResume: discard }));
     renderMain();
     fireEvent.click(await screen.findByRole("button", { name: "捨棄舊進度" }));
+    await answerConfirm("保留");
     expect(discard).not.toHaveBeenCalled();
     expect(screen.getByText("偵測到上一次未完成的轉檔")).toBeInTheDocument();
   });
@@ -412,6 +422,7 @@ describe("ConcatRenderModal resume offer", () => {
     );
     renderMain();
     fireEvent.click(await screen.findByRole("button", { name: "捨棄舊進度" }));
+    await answerConfirm("捨棄進度");
     expect(await screen.findByText("刪除失敗")).toBeInTheDocument();
     expect(screen.getByText("偵測到上一次未完成的轉檔")).toBeInTheDocument();
   });
@@ -432,6 +443,7 @@ describe("ConcatRenderModal resume offer", () => {
     install(makeApi({ getConcatRenderResumeOffer: vi.fn(async () => offer), resumeConcatRender: resume }));
     renderMain();
     fireEvent.click(await screen.findByRole("button", { name: "從上次進度繼續" }));
+    await answerConfirm("繼續轉檔");
     expect(await screen.findByText("轉檔完成")).toBeInTheDocument();
     expect(resume).toHaveBeenCalledWith("cp-1");
     expect(screen.queryByText("偵測到上一次未完成的轉檔")).not.toBeInTheDocument();
@@ -439,10 +451,10 @@ describe("ConcatRenderModal resume offer", () => {
 
   it("does not resume when the user declines the confirmation", async () => {
     const resume = vi.fn(async () => completedResult);
-    vi.spyOn(window, "confirm").mockReturnValue(false);
     install(makeApi({ getConcatRenderResumeOffer: vi.fn(async () => offer), resumeConcatRender: resume }));
     renderMain();
     fireEvent.click(await screen.findByRole("button", { name: "從上次進度繼續" }));
+    await answerConfirm("先返回");
     expect(resume).not.toHaveBeenCalled();
   });
 
@@ -452,6 +464,7 @@ describe("ConcatRenderModal resume offer", () => {
     install(makeApi({ getConcatRenderResumeOffer: getOffer, resumeConcatRender: resume }));
     renderMain();
     fireEvent.click(await screen.findByRole("button", { name: "從上次進度繼續" }));
+    await answerConfirm("繼續轉檔");
     expect(await screen.findByText("續轉失敗")).toBeInTheDocument();
     expect(getOffer).toHaveBeenCalledTimes(2);
   });

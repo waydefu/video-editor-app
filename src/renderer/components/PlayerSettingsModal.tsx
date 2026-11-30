@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ExternalPlayerId, ExternalPlayerSettingsSnapshot } from "../../shared/domain";
+import { useConfirm } from "../ui/ConfirmProvider";
 
 interface PlayerSettingsModalProps {
   onClose(): void;
@@ -8,6 +9,7 @@ interface PlayerSettingsModalProps {
 const STARTER_EXTENSIONS = [".mp4", ".mov"];
 
 export function PlayerSettingsModal({ onClose }: PlayerSettingsModalProps) {
+  const confirm = useConfirm();
   const [snapshot, setSnapshot] = useState<ExternalPlayerSettingsSnapshot>();
   const [defaultPlayerId, setDefaultPlayerId] = useState<ExternalPlayerId>("SYSTEM_DEFAULT");
   const [overrides, setOverrides] = useState<Record<string, ExternalPlayerId>>({});
@@ -66,7 +68,14 @@ export function PlayerSettingsModal({ onClose }: PlayerSettingsModalProps) {
   };
 
   const removeCustom = async (playerId: ExternalPlayerId) => {
-    if (!window.confirm("要移除這個自訂播放器嗎？只會移除設定，不會刪除程式本身；需要時可重新新增。")) return;
+    const proceed = await confirm({
+      title: "移除自訂播放器",
+      message: "只會移除設定，不會刪除程式本身；需要時可重新新增。",
+      confirmLabel: "移除",
+      cancelLabel: "保留",
+      tone: "danger",
+    });
+    if (!proceed) return;
     setBusy(true);
     setError(undefined);
     try {

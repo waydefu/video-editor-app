@@ -3,6 +3,7 @@ import type { Dispatch, SetStateAction } from "react";
 import type { ConcatRenderEstimate, ConcatRenderRequest, OutputSelection } from "../../../shared/domain";
 import { remoteModeWarnings, remoteWarningPrompt } from "./render-plan";
 import type { RenderResourceProfile } from "./render-plan";
+import { useConfirm } from "../../ui/ConfirmProvider";
 
 /**
  * Prepares a render for the iPhone remote start. The preparation is bound to a fingerprint of every
@@ -31,6 +32,7 @@ export function useRemoteRenderPreparation({
   setShowMainStartCard: Dispatch<SetStateAction<boolean>>;
   setError: Dispatch<SetStateAction<string | undefined>>;
 }) {
+  const confirm = useConfirm();
   const [remotePreparedAt, setRemotePreparedAt] = useState<string>();
   const [remotePreparedFingerprint, setRemotePreparedFingerprint] = useState<string>();
 
@@ -53,7 +55,16 @@ export function useRemoteRenderPreparation({
       return;
     }
     const warnings = remoteModeWarnings(renderEstimate, resourceProfile);
-    if (warnings?.length && !window.confirm(remoteWarningPrompt(warnings))) return;
+    if (
+      warnings?.length &&
+      !(await confirm({
+        title: "準備 iPhone 遠端啟動",
+        message: remoteWarningPrompt(warnings),
+        confirmLabel: "準備遠端啟動",
+        cancelLabel: "先返回",
+      }))
+    )
+      return;
     try {
       const prepared = await window.sourceApp.prepareRemoteRender(currentRenderRequest(true));
       setRemotePreparedAt(prepared.preparedAt);
