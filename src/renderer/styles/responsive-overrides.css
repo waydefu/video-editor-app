@@ -78,18 +78,6 @@
   max-height: 100%;
   min-width: 0;
 }
-.subtitle-studio-toolbar,
-.subtitle-studio-toolbar > div {
-  flex-wrap: wrap;
-}
-.subtitle-studio-toolbar > div:first-child {
-  flex: 0 1 auto;
-}
-.subtitle-analysis-disclosure > summary {
-  padding: 12px 16px;
-  color: var(--text-primary);
-  cursor: pointer;
-}
 .standalone-subtitle-review__header {
   position: sticky;
   top: 0;
@@ -110,26 +98,13 @@
 .standalone-subtitle-review :is(time, .standalone-subtitle-review__list, .standalone-subtitle-review__playback) {
   font-variant-numeric: tabular-nums;
 }
-.subtitle-review-modal :is(input, textarea, select, button),
-.standalone-subtitle-review__editor label {
-  min-width: 0;
-  max-width: 100%;
-}
-.subtitle-review-modal button {
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.subtitle-review-modal .inline-close-guard {
-  max-width: calc(100% - 16px);
-  max-height: 100%;
-  overflow: auto;
-}
 
 @media (max-width: 900px) {
   .standalone-subtitle-review__right {
     position: static;
   }
 }
+
 @media (max-width: 725px) {
   .app-shell .topbar {
     position: static;

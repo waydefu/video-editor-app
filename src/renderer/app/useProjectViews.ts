@@ -23,7 +23,6 @@ export function useProjectViews() {
   const [externalOpeningId, setExternalOpeningId] = useState<string>();
   const [volumeAsset, setVolumeAssetState] = useState<SourceAsset>();
   const [placementQueue, setPlacementQueue] = useState<string[]>([]);
-  const [showSubtitles, setShowSubtitles] = useState(false);
   const [unsavedSubtitles, setUnsavedSubtitles] = useState(false);
   const [materialAnalysisAsset, setMaterialAnalysisAsset] = useState<SourceAsset>();
   const [materialAnalysisScope, setMaterialAnalysisScope] = useState<SubtitleTimelineScope>("MAIN");
@@ -72,7 +71,6 @@ export function useProjectViews() {
     setShowConcatRender(false);
     setExternalAsset(undefined);
     setVolumeAssetState(undefined);
-    setShowSubtitles(false);
     setUnsavedSubtitles(false);
     setConfirmRemoveAsset(undefined);
     setPlacementQueue([]);
@@ -95,7 +93,6 @@ export function useProjectViews() {
     if (allowed !== true && !(await allowed)) return;
     closeProjectViews();
     if (WORKSPACE_REGISTRY[workspace].kind === "page") router.setPage(workspace);
-    if (workspace === "SUBTITLES") setShowSubtitles(true);
   };
   const handleCardOpenMaterialAnalysis = useCallback((item: SourceAsset) => {
     setMaterialAnalysisScope("MAIN");
@@ -127,8 +124,6 @@ export function useProjectViews() {
     setVolumeAsset,
     placementQueue,
     setPlacementQueue,
-    showSubtitles,
-    setShowSubtitles,
     unsavedSubtitles,
     setUnsavedSubtitles,
     materialAnalysisAsset,

@@ -10,7 +10,6 @@ import { MaterialEditorModal } from "../components/MaterialEditorModal";
 import { MaterialSubtitleAnalysisModal } from "../components/MaterialSubtitleAnalysisModal";
 import { PlacementModal } from "../components/PlacementModal";
 import { PreviewModal } from "../components/PreviewModal";
-import { SubtitleStudio } from "../components/SubtitleStudio";
 import { concatSubtitleSummary } from "./selectors";
 import type { ProjectViews } from "./useProjectViews";
 
@@ -182,33 +181,4 @@ export function PlacementPanel({ project, views, anchors, onDecide }: PlacementP
       onDecide={(placement) => onDecide(asset.id, placement)}
     />
   ) : null;
-}
-
-interface SubtitlesPanelProps {
-  project: ProjectManifest;
-  views: ProjectViews;
-  timelineDurationMs: number;
-  onProjectUpdated: ProjectUpdater;
-}
-
-export function SubtitlesPanel({ project, views, timelineDurationMs, onProjectUpdated }: SubtitlesPanelProps) {
-  const { showSubtitles, setShowSubtitles, setUnsavedSubtitles, setShowAiSettings } = views;
-  if (!showSubtitles) return null;
-  return (
-    <SubtitleStudio
-      project={project}
-      timelineDurationMs={timelineDurationMs}
-      onProjectUpdated={onProjectUpdated}
-      onUnsavedChange={setUnsavedSubtitles}
-      onOpenAiSettings={() => {
-        setUnsavedSubtitles(false);
-        setShowSubtitles(false);
-        setShowAiSettings(true);
-      }}
-      onClose={() => {
-        setUnsavedSubtitles(false);
-        setShowSubtitles(false);
-      }}
-    />
-  );
 }

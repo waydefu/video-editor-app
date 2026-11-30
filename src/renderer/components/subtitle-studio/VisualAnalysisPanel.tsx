@@ -222,7 +222,7 @@ export function VisualAnalysisPanel({
             visualProgress.status === "CANCELLED" ||
             visualProgress.status === "FAILED") && (
             <button
-              className="ai-intro-button"
+              className="btn btn--secondary btn--md"
               type="button"
               disabled={(!analysisVideo?.outputPath && !canGenerate) || generating || busy}
               onClick={() => void startVisualAnalysis()}
@@ -231,17 +231,29 @@ export function VisualAnalysisPanel({
             </button>
           )}
           {visualProgress.status === "RUNNING" && (
-            <button className="secondary-button" type="button" onClick={() => void controlVisualAnalysis("pause")}>
+            <button
+              className="btn btn--secondary btn--sm"
+              type="button"
+              onClick={() => void controlVisualAnalysis("pause")}
+            >
               暫停
             </button>
           )}
           {(visualProgress.status === "PAUSED" || visualProgress.status === "FAILED") && (
-            <button className="secondary-button" type="button" onClick={() => void controlVisualAnalysis("resume")}>
+            <button
+              className="btn btn--secondary btn--sm"
+              type="button"
+              onClick={() => void controlVisualAnalysis("resume")}
+            >
               繼續
             </button>
           )}
           {(visualProgress.status === "RUNNING" || visualProgress.status === "PAUSED") && (
-            <button className="cancel-button" type="button" onClick={() => void controlVisualAnalysis("cancel")}>
+            <button
+              className="btn btn--danger btn--sm"
+              type="button"
+              onClick={() => void controlVisualAnalysis("cancel")}
+            >
               取消分析
             </button>
           )}
@@ -263,7 +275,7 @@ export function VisualAnalysisPanel({
           </details>
           <button
             type="button"
-            className="secondary-button"
+            className="btn btn--secondary btn--sm"
             disabled={!projectAiCheckEnabled || busy || analysisVideo?.reason !== "PROJECT_CONCAT"}
             onClick={() => void prepareProjectAiCheck()}
           >
@@ -271,7 +283,7 @@ export function VisualAnalysisPanel({
           </button>
           <button
             type="button"
-            className="secondary-button"
+            className="btn btn--secondary btn--sm"
             disabled={busy || !analysisVideo?.outputPath}
             onClick={() => void importStandaloneSrtReview()}
           >

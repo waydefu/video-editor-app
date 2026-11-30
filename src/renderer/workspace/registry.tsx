@@ -1,10 +1,10 @@
 import { AiPublishStudio } from "../components/AiPublishStudio";
 import { BgmStudio } from "../components/BgmStudio";
 import { IntroStudio } from "../components/IntroStudio";
+import { SubtitleStudio } from "../components/SubtitleStudio";
 import { OutputHistoryModal } from "../components/OutputHistoryModal";
 import { WatermarkSettingsModal } from "../components/WatermarkSettingsModal";
 import { YoutubeSettingsModal } from "../components/YoutubeSettingsModal";
-import { SubtitlesPanel } from "../app/WorkspacePanels";
 import type { ProjectViews } from "../app/useProjectViews";
 import type { WorkspaceEntry, WorkspaceEntryProps, WorkspaceId } from "./types";
 
@@ -52,15 +52,15 @@ function AiPublishPage({ ctx }: WorkspaceEntryProps) {
   return <AiPublishStudio project={ctx.project} onProjectUpdated={ctx.onProjectUpdated} />;
 }
 
-/* ---- legacy dialog entries (still modals over 01; convert one at a time) ---- */
-
-function SubtitlesDialog({ ctx }: WorkspaceEntryProps) {
+function SubtitlesPage({ ctx }: WorkspaceEntryProps) {
+  const { views } = ctx;
   return (
-    <SubtitlesPanel
+    <SubtitleStudio
       project={ctx.project}
-      views={ctx.views}
       timelineDurationMs={ctx.timelineDurationMs}
       onProjectUpdated={ctx.onProjectUpdated}
+      onUnsavedChange={views.setUnsavedSubtitles}
+      onOpenAiSettings={() => views.setShowAiSettings(true)}
     />
   );
 }
@@ -73,7 +73,7 @@ export const WORKSPACE_REGISTRY: Record<WorkspaceId, WorkspaceEntry> = {
   SOURCES: { kind: "home" },
   INTRO: { kind: "page", Component: IntroPage },
   BGM: { kind: "page", Component: BgmPage },
-  SUBTITLES: { kind: "dialog", Component: SubtitlesDialog, isOpen: (v) => v.showSubtitles },
+  SUBTITLES: { kind: "page", Component: SubtitlesPage },
   WATERMARK: { kind: "page", Component: WatermarkPage },
   OUTPUTS: { kind: "page", Component: OutputsPage },
   PUBLISH: { kind: "page", Component: PublishPage },

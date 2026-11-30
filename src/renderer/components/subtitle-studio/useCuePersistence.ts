@@ -6,13 +6,12 @@ import { userErrorMessage } from "../../user-error";
 
 type FromStudioState = ReturnType<typeof useStudioState>;
 
-/** Cue list persistence (stale-snapshot guard), review status, save and close guard. */
+/** Cue list persistence (stale-snapshot guard), review status and save. */
 export function useCuePersistence(
-  ctx: Pick<SubtitleStudioProps, "onClose" | "onOpenAiSettings" | "onProjectUpdated"> &
+  ctx: Pick<SubtitleStudioProps, "onProjectUpdated" | "project"> &
     Pick<
       FromStudioState,
       | "busy"
-      | "closePrompt"
       | "cues"
       | "draftBaseSignatureRef"
       | "latestSubtitleSignatureRef"
@@ -20,7 +19,6 @@ export function useCuePersistence(
       | "overlappingIds"
       | "savedSubtitleSignatureRef"
       | "setBusy"
-      | "setClosePrompt"
       | "setCues"
       | "setError"
       | "setLocalDirty"
@@ -31,18 +29,15 @@ export function useCuePersistence(
 ) {
   const {
     busy,
-    closePrompt,
     cues,
     draftBaseSignatureRef,
     latestSubtitleSignatureRef,
     localDirty,
-    onClose,
-    onOpenAiSettings,
     onProjectUpdated,
     overlappingIds,
+    project,
     savedSubtitleSignatureRef,
     setBusy,
-    setClosePrompt,
     setCues,
     setError,
     setLocalDirty,
@@ -51,14 +46,27 @@ export function useCuePersistence(
     subtitleSignature,
   } = ctx;
   const patchCue = (id: string, field: "startMs" | "endMs" | "text", value: string | number) => {
-    setLocalDirty(true);
-    setCues((current) =>
-      current.map((cue) =>
-        cue.id === id
-          ? { ...cue, userEdited: true, [field]: field === "text" ? value : Math.round(Number(value) * 1000) }
-          : cue,
-      ),
+    const edit = (cue: SubtitleCue) =>
+      cue.id === id
+        ? { ...cue, userEdited: true, [field]: field === "text" ? value : Math.round(Number(value) * 1000) }
+        : cue;
+    // Typing the original value back leaves nothing to save (compare with the saved project list).
+    const next = cues.map(edit);
+    const saved = project.subtitleCues;
+    setLocalDirty(
+      next.length !== saved.length ||
+        next.some((cue, i) => {
+          const base = saved[i];
+          return (
+            cue.id !== base.id ||
+            cue.text !== base.text ||
+            cue.startMs !== base.startMs ||
+            cue.endMs !== base.endMs ||
+            cue.reviewStatus !== base.reviewStatus
+          );
+        }),
     );
+    setCues((current) => current.map(edit));
   };
 
   const persistCueList = async (
@@ -116,17 +124,5 @@ export function useCuePersistence(
     return Boolean(await persistCueList(cues, "所有尚未確認的文字／時間修改已保存，並綁定目前 timeline revision。"));
   };
 
-  const requestClose = (destination: "close" | "settings" = "close") => {
-    if (standaloneDraft.busy || busy) return;
-    if (localDirty || standaloneDraft.dirty) setClosePrompt(destination);
-    else if (destination === "settings") onOpenAiSettings();
-    else onClose();
-  };
-
-  const leaveReview = () => {
-    if (closePrompt === "settings") onOpenAiSettings();
-    else onClose();
-  };
-
-  return { patchCue, persistCueList, setStatus, save, requestClose, leaveReview };
+  return { patchCue, persistCueList, setStatus, save };
 }

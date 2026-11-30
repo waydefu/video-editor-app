@@ -13,14 +13,13 @@ type FromCueEditing = ReturnType<typeof useCueEditing>;
 type FromStudioNavigation = ReturnType<typeof useStudioNavigation>;
 type FromStudioPlayback = ReturnType<typeof useStudioPlayback>;
 
-/** Window keyboard shortcuts (Escape, Ctrl+Enter, Space, arrows, Delete). */
+/** Window keyboard shortcuts (Ctrl+Enter, Space, arrows, Delete). */
 export function useStudioKeyboard(
   ctx: Pick<
     FromStudioState,
     | "activeSourcePreview"
     | "buildingPreview"
     | "busy"
-    | "closePrompt"
     | "cues"
     | "cursor"
     | "forceReviewPrompt"
@@ -37,7 +36,7 @@ export function useStudioKeyboard(
     | "standaloneDraft"
     | "standaloneWorkspace"
   > &
-    Pick<FromCuePersistence, "requestClose" | "save"> &
+    Pick<FromCuePersistence, "save"> &
     Pick<FromCueEditing, "deleteSelectedCue" | "selectCue"> &
     Pick<FromStudioNavigation, "jumpToProjectTime"> &
     Pick<FromStudioPlayback, "togglePlayback">,
@@ -46,7 +45,6 @@ export function useStudioKeyboard(
     activeSourcePreview,
     buildingPreview,
     busy,
-    closePrompt,
     cues,
     cursor,
     deleteSelectedCue,
@@ -59,7 +57,6 @@ export function useStudioKeyboard(
     playbackScope,
     playbackSegments,
     positionCueId,
-    requestClose,
     save,
     selectCue,
     selected,
@@ -73,13 +70,8 @@ export function useStudioKeyboard(
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
       const target = event.target instanceof Element ? event.target : undefined;
-      if (target?.closest("[role=dialog], [role=alertdialog]") && !target.closest(".subtitle-review-modal")) return;
-      if (event.key === "Escape" && !closePrompt && !lineWidthCueId && !positionCueId && !forceReviewPrompt) {
-        event.preventDefault();
-        requestClose();
-        return;
-      }
-      if (standaloneWorkspace || closePrompt || lineWidthCueId || positionCueId || forceReviewPrompt) return;
+      if (target?.closest("[role=dialog], [role=alertdialog]") && !target.closest(".subtitle-page")) return;
+      if (standaloneWorkspace || lineWidthCueId || positionCueId || forceReviewPrompt) return;
       const editing = isTextEditingTarget(event.target);
       if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
         event.preventDefault();
@@ -107,7 +99,6 @@ export function useStudioKeyboard(
   }, [
     standaloneWorkspace,
     standaloneDraft,
-    closePrompt,
     localDirty,
     lineWidthCueId,
     positionCueId,

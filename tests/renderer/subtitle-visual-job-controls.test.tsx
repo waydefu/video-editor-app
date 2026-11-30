@@ -47,9 +47,9 @@ describe("SubtitleStudio visual analysis controls", () => {
         timelineDurationMs={60_000}
         onProjectUpdated={vi.fn()}
         onOpenAiSettings={vi.fn()}
-        onClose={vi.fn()}
       />,
     );
+    fireEvent.click(screen.getByRole("button", { name: "AI 設定" })); // the drawer starts closed
 
     expect(screen.getByRole("combobox", { name: "字幕畫面分析服務" })).toHaveValue("CHATGPT");
     expect(screen.getByRole("spinbutton", { name: "畫面取樣間隔" })).toHaveValue(2);
@@ -155,9 +155,9 @@ describe("SubtitleStudio visual analysis controls", () => {
         timelineDurationMs={600_000}
         onProjectUpdated={onProjectUpdated}
         onOpenAiSettings={vi.fn()}
-        onClose={vi.fn()}
       />,
     );
+    fireEvent.click(screen.getByRole("button", { name: "AI 設定" })); // the drawer starts closed
 
     fireEvent.click(screen.getByRole("button", { name: "選擇影片／重新分析" }));
     await waitFor(() => expect(screen.getByText("selected-video.mp4")).toBeInTheDocument());
@@ -237,9 +237,9 @@ describe("SubtitleStudio visual analysis controls", () => {
         timelineDurationMs={60_000}
         onProjectUpdated={onProjectUpdated}
         onOpenAiSettings={vi.fn()}
-        onClose={vi.fn()}
       />,
     );
+    fireEvent.click(screen.getByRole("button", { name: "AI 設定" })); // the drawer starts closed
 
     fireEvent.click(screen.getByRole("button", { name: "開始畫面分析" }));
     fireEvent.click(await screen.findByRole("button", { name: "確認並開始分析" }));
@@ -294,9 +294,9 @@ describe("SubtitleStudio visual analysis controls", () => {
         timelineDurationMs={60_000}
         onProjectUpdated={vi.fn()}
         onOpenAiSettings={vi.fn()}
-        onClose={vi.fn()}
       />,
     );
+    fireEvent.click(screen.getByRole("button", { name: "AI 設定" })); // the drawer starts closed
 
     progressListener?.({
       status: "RUNNING",

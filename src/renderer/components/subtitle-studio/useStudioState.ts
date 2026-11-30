@@ -122,8 +122,6 @@ export function useStudioState(ctx: Pick<SubtitleStudioProps, "onUnsavedChange" 
 
   const [localDirty, setLocalDirty] = useState(false);
 
-  const [closePrompt, setClosePrompt] = useState<"close" | "settings">();
-
   const [standaloneDraft, setStandaloneDraft] = useState({ dirty: false, busy: false });
 
   const standaloneDraftRef = useRef<StandaloneSubtitleDraftHandle>(null);
@@ -154,7 +152,7 @@ export function useStudioState(ctx: Pick<SubtitleStudioProps, "onUnsavedChange" 
 
   const positionNudgeRef = useRef<HTMLDivElement>(null);
 
-  const cueListRef = useRef<HTMLElement>(null);
+  const cueListRef = useRef<HTMLDivElement>(null);
 
   const cueRowRefs = useRef(new Map<string, HTMLDivElement>());
 
@@ -365,8 +363,6 @@ export function useStudioState(ctx: Pick<SubtitleStudioProps, "onUnsavedChange" 
     setSavedDraftToken,
     localDirty,
     setLocalDirty,
-    closePrompt,
-    setClosePrompt,
     standaloneDraft,
     setStandaloneDraft,
     standaloneDraftRef,
