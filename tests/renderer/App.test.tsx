@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_AUDIO_PROTECTION_OPTIONS,
@@ -15,6 +15,9 @@ import {
 import { App } from "../../src/renderer/App";
 import { UI_ZOOM_STORAGE_KEY } from "../../src/renderer/ui-preferences";
 import { chooseMoreItem, chooseSettingsItem, openMoreMenu, openSettingsMenu } from "./shell-menus";
+
+// Full-app flows chain several async IPC steps; the 1s default is too tight on the Windows CI runners.
+configure({ asyncUtilTimeout: 5000 });
 
 const video: SourceAsset = {
   id: "a".repeat(64),
