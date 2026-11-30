@@ -32,8 +32,8 @@
   color: #aebbc2;
   font-size: var(--fs-xs);
 }
-.youtube-setting-section input,
-.youtube-upload-field input,
+.youtube-setting-section input:where(:not([type="checkbox"], [type="radio"])),
+.youtube-upload-field input:where(:not([type="checkbox"], [type="radio"])),
 .youtube-upload-field textarea {
   width: 100%;
   padding: var(--space-2) var(--space-3);
@@ -46,10 +46,9 @@
 .youtube-upload-field textarea {
   min-height: 76px;
   resize: vertical;
-  font: inherit;
 }
-.youtube-setting-section input:focus,
-.youtube-upload-field input:focus,
+.youtube-setting-section input:where(:not([type="checkbox"], [type="radio"])):focus,
+.youtube-upload-field input:where(:not([type="checkbox"], [type="radio"])):focus,
 .youtube-upload-field textarea:focus {
   border-color: rgba(120, 215, 221, 0.52);
 }
@@ -82,8 +81,6 @@
 }
 .youtube-browser-option input,
 .youtube-upload-options input {
-  width: auto;
-  margin: var(--space-1) 0 0;
   accent-color: var(--accent);
 }
 .youtube-browser-option span,
@@ -429,7 +426,6 @@
   cursor: pointer;
 }
 .youtube-review-confirm input {
-  margin-top: 3px;
   accent-color: var(--accent);
 }
 .youtube-review-confirm span {
@@ -519,7 +515,6 @@
   cursor: not-allowed;
 }
 .post-render-options input {
-  margin-top: 3px;
   accent-color: var(--accent);
 }
 .post-render-options span {

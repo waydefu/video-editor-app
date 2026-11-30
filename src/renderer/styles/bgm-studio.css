@@ -52,7 +52,7 @@
   border-radius: 9px;
   background: #111c23;
 }
-.editable-row input,
+.editable-row input:where(:not([type="checkbox"], [type="radio"])),
 .editable-row textarea,
 .anchor-select select,
 .bgm-fields input {
@@ -62,7 +62,6 @@
   border: 1px solid var(--line);
   border-radius: 7px;
   color: #e8eef1;
-  background: #0c151b;
   outline: none;
 }
 .editable-row textarea {
@@ -364,7 +363,6 @@
   border-radius: 7px;
   color: #eef3f5;
   background: #111d25;
-  font: inherit;
   font-size: var(--fs-xs);
 }
 .bgm-import-panel button {
@@ -543,7 +541,6 @@
   cursor: pointer;
 }
 .bgm-rights-resolution input {
-  margin-top: 3px;
   accent-color: var(--accent);
 }
 .bgm-rights-resolution button {

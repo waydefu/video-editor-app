@@ -57,8 +57,6 @@
   border: 1px solid var(--line);
   border-radius: 7px;
   color: var(--text);
-  background: #0b141a;
-  font: inherit;
 }
 .subtitle-visual-job-fields .subtitle-visual-context:last-of-type {
   grid-column: span 2;
@@ -167,7 +165,7 @@
   display: grid;
   gap: 4px;
 }
-.standalone-subtitle-review__editor input,
+.standalone-subtitle-review__editor input:where(:not([type="checkbox"], [type="radio"])),
 .standalone-subtitle-review__editor textarea {
   color: var(--text);
   background: #0b141a;
@@ -235,7 +233,6 @@
 .standalone-subtitle-review__ai-options select,
 .standalone-subtitle-review__proposals input {
   color: var(--text);
-  background: #0b141a;
   border: 1px solid var(--line);
   padding: 7px;
 }
@@ -325,7 +322,6 @@
   border-radius: 8px;
   color: #f1f6f7;
   background: #0c171e;
-  font: inherit;
   font-size: var(--fs-lg);
   text-align: center;
 }
@@ -1096,8 +1092,7 @@
 }
 :is(#root, body) .cue-editor__times .timecode-input input {
   height: 28px;
-  /* shortcut: !important beats forms.css's 8-:not() selector; remove once that rule is wrapped in :where(). */
-  padding-inline: 2px !important;
+  padding-inline: 2px;
   text-align: center;
 }
 :is(#root, body) .cue-editor__times .timecode-input input:first-of-type {

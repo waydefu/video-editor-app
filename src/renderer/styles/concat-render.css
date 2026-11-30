@@ -35,7 +35,6 @@
   cursor: not-allowed;
 }
 .preview-purpose-selector input {
-  margin-top: 3px;
   accent-color: var(--accent);
 }
 .preview-purpose-selector span {
@@ -144,7 +143,7 @@
   margin-bottom: var(--space-2);
   font-weight: 750;
 }
-.main-start-card-form > label input,
+.main-start-card-form > label input:where(:not([type="checkbox"], [type="radio"])),
 .main-start-card-numbers input {
   min-width: 0;
   padding: var(--space-2) var(--space-3);
@@ -166,7 +165,6 @@
   border: 1px solid var(--line);
   border-radius: 8px;
   color: #eef3f5;
-  background: #14222b;
 }
 .main-start-background-source small {
   margin-top: 6px;
@@ -342,7 +340,7 @@
   color: #71838e;
   font-size: var(--fs-sm);
 }
-.publish-topic-grid input,
+.publish-topic-grid input:where(:not([type="checkbox"], [type="radio"])),
 .publish-topic-grid textarea {
   width: 100%;
   box-sizing: border-box;
@@ -351,7 +349,6 @@
   border-radius: 7px;
   color: #e8eef1;
   background: #0c151b;
-  font: inherit;
 }
 .publish-topic-grid textarea {
   min-height: 72px;

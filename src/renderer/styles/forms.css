@@ -1,10 +1,9 @@
 /*
  * Form controls: one 32px look for input / select / textarea / checkbox / radio.
- * Applied by element selectors scoped to #root (specificity beats legacy per-component looks on
- * colour, border, radius and font only; width, margin and grid placement stay with the component).
- * Excluded: range, color, file, hidden and button-like inputs.
+ * Scoped with :where(#root, body) so the base look has zero scope specificity: any component rule
+ * (even a single class) overrides it. Excluded: range, color, file, hidden and button-like inputs.
  */
-:is(#root, body)
+:where(#root, body)
   :is(input, select, textarea):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(
     [type="file"]
   ):not([type="hidden"]):not([type="button"]):not([type="submit"]):not([type="reset"]) {
@@ -20,27 +19,27 @@
     border-color 0.15s ease,
     background-color 0.15s ease;
 }
-:is(#root, body) textarea {
+:where(#root, body) textarea {
   min-height: 64px;
   padding: 6px 10px;
   resize: vertical;
 }
-:is(#root, body) :is(input, select, textarea)::placeholder {
+:where(#root, body) :is(input, select, textarea)::placeholder {
   color: var(--t3);
   opacity: 1;
 }
-:is(#root, body) input[type="number"],
-:is(#root, body) input[type="time"],
-:is(#root, body) input[type="date"] {
+:where(#root, body) input[type="number"],
+:where(#root, body) input[type="time"],
+:where(#root, body) input[type="date"] {
   font-variant-numeric: tabular-nums;
 }
-:is(#root, body)
+:where(#root, body)
   :is(input, select, textarea):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(
     [type="file"]
   ):not([type="hidden"]):hover:not(:disabled):not(:focus) {
   border-color: rgba(255, 255, 255, 0.22);
 }
-:is(#root, body)
+:where(#root, body)
   :is(input, select, textarea):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(
     [type="file"]
   ):not([type="hidden"]):focus {
@@ -50,7 +49,7 @@
 }
 
 /* Select: custom arrow, no native chrome */
-:is(#root, body) select {
+:where(#root, body) select {
   appearance: none;
   -webkit-appearance: none;
   padding: 0 28px 0 10px;
@@ -62,32 +61,32 @@
   cursor: pointer;
   text-overflow: ellipsis;
 }
-:is(#root, body) select[multiple],
-:is(#root, body) select[size]:not([size="1"]) {
+:where(#root, body) select[multiple],
+:where(#root, body) select[size]:not([size="1"]) {
   padding: 4px;
   background-image: none;
 }
-:is(#root, body) select option,
-:is(#root, body) select optgroup {
+:where(#root, body) select option,
+:where(#root, body) select optgroup {
   background: var(--s3);
   color: var(--t1);
 }
 
 /* Disabled */
-:is(#root, body) :is(input, select, textarea):disabled {
+:where(#root, body) :is(input, select, textarea):disabled {
   border-color: var(--line);
   background-color: var(--s3);
   color: var(--t4);
   cursor: not-allowed;
   opacity: 1;
 }
-:is(#root, body) select:disabled {
+:where(#root, body) select:disabled {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23667680' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
 }
 
 /* Checkbox / radio */
-:is(#root, body) input[type="checkbox"],
-:is(#root, body) input[type="radio"] {
+:where(#root, body) input[type="checkbox"],
+:where(#root, body) input[type="radio"] {
   appearance: none;
   -webkit-appearance: none;
   flex: none;
@@ -106,49 +105,49 @@
     background-color 0.15s ease,
     border-color 0.15s ease;
 }
-:is(#root, body) input[type="radio"] {
+:where(#root, body) input[type="radio"] {
   border-radius: 50%;
 }
-:is(#root, body) input[type="checkbox"]:hover:not(:disabled),
-:is(#root, body) input[type="radio"]:hover:not(:disabled) {
+:where(#root, body) input[type="checkbox"]:hover:not(:disabled),
+:where(#root, body) input[type="radio"]:hover:not(:disabled) {
   border-color: rgba(255, 255, 255, 0.5);
 }
-:is(#root, body) input[type="checkbox"]:checked {
+:where(#root, body) input[type="checkbox"]:checked {
   border-color: var(--primary-color);
   background-color: var(--primary-color);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E");
 }
-:is(#root, body) input[type="radio"]:checked {
+:where(#root, body) input[type="radio"]:checked {
   border-color: var(--primary-color);
   background-color: var(--primary-color);
   background-image: radial-gradient(circle, #fff 0 3px, transparent 3.5px);
 }
-:is(#root, body) input[type="checkbox"]:focus-visible,
-:is(#root, body) input[type="radio"]:focus-visible {
+:where(#root, body) input[type="checkbox"]:focus-visible,
+:where(#root, body) input[type="radio"]:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
 }
-:is(#root, body) input[type="checkbox"]:disabled,
-:is(#root, body) input[type="radio"]:disabled {
+:where(#root, body) input[type="checkbox"]:disabled,
+:where(#root, body) input[type="radio"]:disabled {
   border-color: var(--line);
   background-color: var(--s3);
   cursor: not-allowed;
 }
-:is(#root, body) input[type="checkbox"]:disabled:checked,
-:is(#root, body) input[type="radio"]:disabled:checked {
+:where(#root, body) input[type="checkbox"]:disabled:checked,
+:where(#root, body) input[type="radio"]:disabled:checked {
   background-color: #3a4a56;
 }
 
 /* Component-sized inputs keep their own inline padding (e.g. mm:ss.ms timecodes). */
-:is(#root, body) .timecode-input input {
+:where(#root, body) .timecode-input input {
   padding-inline: 4px;
 }
-:is(#root, body) .timecode-input input::-webkit-inner-spin-button,
-:is(#root, body) .timecode-input input::-webkit-outer-spin-button {
+:where(#root, body) .timecode-input input::-webkit-inner-spin-button,
+:where(#root, body) .timecode-input input::-webkit-outer-spin-button {
   -webkit-appearance: none;
   margin: 0;
 }
 /* Space between a checkbox/radio and its label text. */
-:is(#root, body) label > :is(input[type="checkbox"], input[type="radio"]) {
+:where(#root, body) label > :is(input[type="checkbox"], input[type="radio"]) {
   margin-inline-end: 6px;
 }

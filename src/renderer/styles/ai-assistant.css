@@ -151,9 +151,9 @@
   color: #84959f;
   font-size: var(--fs-xs);
 }
-.ai-account-form input,
+.ai-account-form input:where(:not([type="checkbox"], [type="radio"])),
 .ai-account-form select,
-.story-context-grid input,
+.story-context-grid input:where(:not([type="checkbox"], [type="radio"])),
 .story-context-grid select,
 .story-context-grid textarea {
   width: 100%;
@@ -162,12 +162,11 @@
   border: 1px solid var(--line);
   border-radius: 8px;
   color: #e5ecef;
-  background: #14222b;
   outline: none;
 }
-.ai-account-form input:focus,
+.ai-account-form input:where(:not([type="checkbox"], [type="radio"])):focus,
 .ai-account-form select:focus,
-.story-context-grid input:focus,
+.story-context-grid input:where(:not([type="checkbox"], [type="radio"])):focus,
 .story-context-grid textarea:focus {
   border-color: rgba(179, 140, 255, 0.55);
 }
@@ -223,7 +222,6 @@ button.danger-text,
   border: 1px solid var(--line);
   border-radius: 8px;
   color: #e5ecef;
-  background: #14222b;
 }
 .story-context-grid {
   display: grid;
@@ -233,7 +231,6 @@ button.danger-text,
 .story-context-grid textarea {
   min-height: 68px;
   resize: vertical;
-  font: inherit;
 }
 .story-context-grid .story-wide {
   grid-column: 1/-1;

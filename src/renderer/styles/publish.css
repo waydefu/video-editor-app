@@ -208,7 +208,6 @@
   background: #101b22;
 }
 .upload-method-options input {
-  margin-top: 3px;
   accent-color: var(--accent);
 }
 .upload-method-options span {
