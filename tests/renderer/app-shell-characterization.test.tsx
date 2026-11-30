@@ -224,21 +224,22 @@ describe("App shell characterization (M3-03 safety net)", () => {
     }
   });
 
-  it("switches workspaces, marks the active tab, and resets to 素材 when the project changes", async () => {
+  it("switches workspaces, marks the open step with aria-current, and leaves none marked otherwise", async () => {
     const harness = createHarness();
     install(harness);
     render(<App />);
     await screen.findByText("素材清單");
     const nav = screen.getByRole("navigation", { name: "主要工作區" });
+    const current = () => nav.querySelectorAll('[aria-current="page"]');
     expect(within(nav).getAllByRole("button")).toHaveLength(8);
-    expect(within(nav).getByRole("button", { name: "01 素材與順序" })).toHaveClass("active");
+    expect(current()).toHaveLength(0);
     fireEvent.click(within(nav).getByRole("button", { name: "04 字幕" }));
     expect(await screen.findByRole("dialog", { name: "字幕工作區（測試替身）" })).toBeInTheDocument();
-    expect(within(nav).getByRole("button", { name: "04 字幕" })).toHaveClass("active");
-    expect(within(nav).getByRole("button", { name: "01 素材與順序" })).not.toHaveClass("active");
+    expect(within(nav).getByRole("button", { name: "04 字幕" })).toHaveAttribute("aria-current", "page");
+    expect(current()).toHaveLength(1);
     fireEvent.click(within(nav).getByRole("button", { name: "01 素材與順序" }));
     expect(screen.queryByRole("dialog", { name: "字幕工作區（測試替身）" })).not.toBeInTheDocument();
-    expect(within(nav).getByRole("button", { name: "01 素材與順序" })).toHaveClass("active");
+    expect(current()).toHaveLength(0);
 
     fireEvent.click(within(nav).getByRole("button", { name: "04 字幕" }));
     await screen.findByRole("dialog", { name: "字幕工作區（測試替身）" });
@@ -246,7 +247,23 @@ describe("App shell characterization (M3-03 safety net)", () => {
     await waitFor(() =>
       expect(screen.queryByRole("dialog", { name: "字幕工作區（測試替身）" })).not.toBeInTheDocument(),
     );
-    expect(within(nav).getByRole("button", { name: "01 素材與順序" })).toHaveClass("active");
+    expect(current()).toHaveLength(0);
+  });
+
+  it("clears the marked step when its workspace is closed from inside", async () => {
+    const harness = createHarness();
+    install(harness);
+    render(<App />);
+    await screen.findByText("素材清單");
+    const nav = screen.getByRole("navigation", { name: "主要工作區" });
+    fireEvent.click(within(nav).getByRole("button", { name: "04 字幕" }));
+    await screen.findByRole("dialog", { name: "字幕工作區（測試替身）" });
+    expect(within(nav).getByRole("button", { name: "04 字幕" })).toHaveAttribute("aria-current", "page");
+    fireEvent.click(screen.getByRole("button", { name: "關閉字幕" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "字幕工作區（測試替身）" })).not.toBeInTheDocument(),
+    );
+    expect(nav.querySelector('[aria-current="page"]')).toBeNull();
   });
 
   it("shows import progress only for the active import and clears it afterwards", async () => {
@@ -314,8 +331,8 @@ describe("App shell characterization (M3-03 safety net)", () => {
     install(harness);
     render(<App />);
     await screen.findByText("素材清單");
-    expect(screen.getByRole("button", { name: "↶ 復原" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "↷ 重做" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "復原" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "重做" })).toBeDisabled();
     fireEvent.keyDown(window, { key: "z", ctrlKey: true });
     expect(harness.api.undoProject).not.toHaveBeenCalled();
   });
@@ -329,7 +346,7 @@ describe("App shell characterization (M3-03 safety net)", () => {
     install(harness);
     render(<App />);
     await screen.findByText("素材清單");
-    const undo = screen.getByRole("button", { name: "↶ 復原" });
+    const undo = screen.getByRole("button", { name: "復原" });
     await waitFor(() => expect(undo).toBeEnabled());
     fireEvent.click(undo);
     await waitFor(() => expect(undo).toBeDisabled());

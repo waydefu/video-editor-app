@@ -8,7 +8,6 @@ import { AppFooter, PendingPlacementSection, RecentRemovalsSection, SubtitleRevi
 import { SourcesToolbar } from "./app/SourcesToolbar";
 import { BackgroundJobsBanner, ImportProgressBanner, NoticeArea, PowerActionBanner } from "./app/StatusBanners";
 import { TopBar } from "./app/TopBar";
-import { WorkspaceNav } from "./app/WorkspaceNav";
 import { useAppCloseGuard } from "./app/useAppCloseGuard";
 import { useAssetActions } from "./app/useAssetActions";
 import { useBackgroundStatus } from "./app/useBackgroundStatus";
@@ -22,6 +21,7 @@ import { useProjectViews } from "./app/useProjectViews";
 import { useSourceListControls } from "./app/useSourceListControls";
 import { useUiPreferences } from "./app/useUiPreferences";
 import { useUndoRedo } from "./app/useUndoRedo";
+import type { MainWorkspace } from "./app/types";
 
 /**
  * Composition root of the window: wires the state hooks in `./app` together
@@ -109,6 +109,23 @@ function AppShell() {
       ? views.lastRemovedMainId
       : undefined;
 
+  // The step bar marks only a workspace whose view is open right now; closing it leaves no step selected.
+  const openWorkspace: MainWorkspace | undefined = views.showIntroStudio
+    ? "INTRO"
+    : views.showBgm
+      ? "BGM"
+      : views.showSubtitles
+        ? "SUBTITLES"
+        : views.showWatermarkSettings
+          ? "WATERMARK"
+          : views.showOutputHistory
+            ? "OUTPUTS"
+            : views.showYoutubeSettings
+              ? "PUBLISH"
+              : views.showAiPublish
+                ? "AI_PUBLISH"
+                : undefined;
+
   return (
     <main className="app-shell">
       <PowerActionBanner status={powerActionStatus} />
@@ -132,6 +149,13 @@ function AppShell() {
         uiZoom={ui.uiZoom}
         saveState={store.saveState}
         savedAt={store.savedAt}
+        activeWorkspace={openWorkspace}
+        hasMainClips={mainClips.length > 0}
+        onOpenWorkspace={views.openWorkspace}
+        onOpenConcatRender={() => {
+          views.setConcatRenderPurpose("CONCAT");
+          views.setShowConcatRender(true);
+        }}
         onOpenDisplaySettings={() => views.setShowDisplaySettings(true)}
         onOpenAiSettings={() => views.setShowAiSettings(true)}
         onOpenYoutubeSettings={() => views.setShowYoutubeSettings(true)}
@@ -140,84 +164,87 @@ function AppShell() {
         onOpenRemoteControl={() => views.setShowRemoteControl(true)}
       />
 
-      <ProjectHero
-        project={project}
-        totalBytes={derived.totalBytes}
-        busy={imports.busy}
-        onImport={(mode) => void imports.runImport(mode)}
-        onCancelImport={() => void window.sourceApp.cancelImport()}
-      />
-
-      <ImportProgressBanner busy={imports.busy} progress={imports.progress} />
-      <BackgroundJobsBanner jobs={backgroundJobs} renderInProgress={renderInProgress} />
-      <NoticeArea
-        notice={notice}
-        error={error}
-        restorableAssetId={restorableAssetId}
-        onRestore={(assetId) => void actions.restoreMainAsset(assetId)}
-      />
-
-      <section className="library-section">
-        <WorkspaceNav active={views.activeWorkspace} onOpen={views.openWorkspace} />
-        <SourcesToolbar
-          sortMode={project.sortMode}
-          viewMode={list.viewMode}
-          hasAssets={sortedAssets.length > 0}
-          hasMainClips={mainClips.length > 0}
-          bgmTrackCount={project.bgmTracks.length}
-          subtitleCueCount={project.subtitleCues.length}
-          onSortChange={(sortMode) => void list.changeSort(sortMode)}
-          onViewModeChange={(mode) => void list.changeViewMode(mode)}
-          onOpenMaterialWorkspace={() => {
-            views.setMaterialEditorAsset(sortedAssets[0]);
-            views.setMaterialEditorSection("CLIP");
-          }}
-          onOpenPlaylist={() => views.setShowPlaylist(true)}
-          onOpenConcatRender={() => {
-            views.setConcatRenderPurpose("CONCAT");
-            views.setShowConcatRender(true);
-          }}
-          onOpenIntroStudio={() => views.setShowIntroStudio(true)}
-          onOpenBgm={() => views.setShowBgm(true)}
-          onOpenSubtitles={() => views.setShowSubtitles(true)}
-        />
-        <AssetGrid
+      <div className="app-content">
+        <ProjectHero
           project={project}
-          assets={sortedAssets}
-          viewMode={list.viewMode}
-          externalOpeningId={views.externalOpeningId}
-          draggingAssetId={grid.draggingAssetId}
-          dragTargetAssetId={grid.dragTargetAssetId}
-          insertionDataByAsset={derived.insertionDataByAsset}
-          outputRangesByAsset={derived.assetOutputRanges}
-          gridOutputIncludeIntro={ui.gridOutputIncludeIntro}
-          onImportFiles={() => void imports.runImport("FILES")}
-          onOpen={views.setSelectedAsset}
-          onOpenExternalDirect={grid.handleCardOpenExternalDirect}
-          onOpenExternalOptions={views.setExternalAsset}
-          onOpenVolume={views.setVolumeAsset}
-          onOpenMaterialAnalysis={views.handleCardOpenMaterialAnalysis}
-          onOpenMediaInsertion={views.setMediaInsertionVideo}
-          onRemove={views.setConfirmRemoveAsset}
-          onAssetUpdated={actions.updateAsset}
-          onProjectUpdated={actions.replaceProject}
-          onMove={grid.handleCardMove}
-          onGridDragStart={grid.handleCardGridDragStart}
-          onGridDragEnter={grid.handleCardGridDragEnter}
-          onGridDragEnd={grid.handleCardGridDragEnd}
+          totalBytes={derived.totalBytes}
+          busy={imports.busy}
+          onImport={(mode) => void imports.runImport(mode)}
+          onCancelImport={() => void window.sourceApp.cancelImport()}
         />
-        <PendingPlacementSection
-          assets={derived.pendingAssets}
-          onDecidePlacement={(assetId) =>
-            views.setPlacementQueue((current) => [assetId, ...current.filter((id) => id !== assetId)])
-          }
-          onRemove={views.setConfirmRemoveAsset}
-        />
-        <RecentRemovalsSection project={project} onRestore={(assetId) => void actions.restoreMainAsset(assetId)} />
-        <SubtitleReviewBanner project={project} onOpen={() => views.setShowSubtitles(true)} />
-      </section>
 
-      <AppFooter project={project} projectFilePath={store.projectFilePath} />
+        <ImportProgressBanner busy={imports.busy} progress={imports.progress} />
+        <BackgroundJobsBanner jobs={backgroundJobs} renderInProgress={renderInProgress} />
+        <NoticeArea
+          notice={notice}
+          error={error}
+          restorableAssetId={restorableAssetId}
+          onRestore={(assetId) => void actions.restoreMainAsset(assetId)}
+        />
+
+        <section className="library-section">
+          {/* Nothing to sort or preview yet: the import zone above is the only control. */}
+          {project.sources.length > 0 && (
+            <SourcesToolbar
+              sortMode={project.sortMode}
+              viewMode={list.viewMode}
+              hasAssets={sortedAssets.length > 0}
+              hasMainClips={mainClips.length > 0}
+              bgmTrackCount={project.bgmTracks.length}
+              subtitleCueCount={project.subtitleCues.length}
+              onSortChange={(sortMode) => void list.changeSort(sortMode)}
+              onViewModeChange={(mode) => void list.changeViewMode(mode)}
+              onOpenMaterialWorkspace={() => {
+                views.setMaterialEditorAsset(sortedAssets[0]);
+                views.setMaterialEditorSection("CLIP");
+              }}
+              onOpenPlaylist={() => views.setShowPlaylist(true)}
+              onOpenConcatRender={() => {
+                views.setConcatRenderPurpose("CONCAT");
+                views.setShowConcatRender(true);
+              }}
+              onOpenIntroStudio={() => views.setShowIntroStudio(true)}
+              onOpenBgm={() => views.setShowBgm(true)}
+              onOpenSubtitles={() => views.setShowSubtitles(true)}
+            />
+          )}
+          <AssetGrid
+            project={project}
+            assets={sortedAssets}
+            viewMode={list.viewMode}
+            externalOpeningId={views.externalOpeningId}
+            draggingAssetId={grid.draggingAssetId}
+            dragTargetAssetId={grid.dragTargetAssetId}
+            insertionDataByAsset={derived.insertionDataByAsset}
+            outputRangesByAsset={derived.assetOutputRanges}
+            gridOutputIncludeIntro={ui.gridOutputIncludeIntro}
+            onOpen={views.setSelectedAsset}
+            onOpenExternalDirect={grid.handleCardOpenExternalDirect}
+            onOpenExternalOptions={views.setExternalAsset}
+            onOpenVolume={views.setVolumeAsset}
+            onOpenMaterialAnalysis={views.handleCardOpenMaterialAnalysis}
+            onOpenMediaInsertion={views.setMediaInsertionVideo}
+            onRemove={views.setConfirmRemoveAsset}
+            onAssetUpdated={actions.updateAsset}
+            onProjectUpdated={actions.replaceProject}
+            onMove={grid.handleCardMove}
+            onGridDragStart={grid.handleCardGridDragStart}
+            onGridDragEnter={grid.handleCardGridDragEnter}
+            onGridDragEnd={grid.handleCardGridDragEnd}
+          />
+          <PendingPlacementSection
+            assets={derived.pendingAssets}
+            onDecidePlacement={(assetId) =>
+              views.setPlacementQueue((current) => [assetId, ...current.filter((id) => id !== assetId)])
+            }
+            onRemove={views.setConfirmRemoveAsset}
+          />
+          <RecentRemovalsSection project={project} onRestore={(assetId) => void actions.restoreMainAsset(assetId)} />
+          <SubtitleReviewBanner project={project} onOpen={() => views.setShowSubtitles(true)} />
+        </section>
+
+        <AppFooter project={project} projectFilePath={store.projectFilePath} />
+      </div>
 
       <ModalHost
         project={project}

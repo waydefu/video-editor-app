@@ -4,8 +4,24 @@ import { Modal } from "../ui/Modal";
 import { SafeDefaultButton } from "./SafeDefaultButton";
 import { userErrorMessage } from "../user-error";
 
-export function UpdateCenter({ version }: { version?: string }) {
-  const [visible, setVisible] = useState(false);
+interface UpdateCenterProps {
+  version?: string;
+  /** Controlled dialog visibility, for hosts that open it from their own menu item. */
+  open?: boolean;
+  onOpenChange?(open: boolean): void;
+  /** Render only the dialog; the host supplies the trigger. */
+  hideTrigger?: boolean;
+  /** Reports whether a newer version is waiting, so the host can badge its trigger. */
+  onAvailableChange?(available: boolean): void;
+}
+
+export function UpdateCenter({ version, open, onOpenChange, hideTrigger, onAvailableChange }: UpdateCenterProps) {
+  const [innerVisible, setInnerVisible] = useState(false);
+  const visible = open ?? innerVisible;
+  const setVisible = (next: boolean) => {
+    onOpenChange?.(next);
+    if (open === undefined) setInnerVisible(next);
+  };
   const [status, setStatus] = useState<AppUpdateStatus>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -63,18 +79,23 @@ export function UpdateCenter({ version }: { version?: string }) {
   const message = status?.message ?? "尚未檢查更新。";
   const primaryAction = status && ["AVAILABLE", "READY", "PREPARED"].includes(status.state);
   const available = status && ["AVAILABLE", "MANUAL", "READY", "PREPARED", "ARMED"].includes(status.state);
+  useEffect(() => {
+    onAvailableChange?.(Boolean(available));
+  }, [available, onAvailableChange]);
   return (
     <>
-      <button
-        className="version-pill"
-        type="button"
-        aria-label={`軟體版本 ${version ?? "讀取中"}`}
-        title="軟體版本與更新"
-        onClick={() => setVisible(true)}
-      >
-        版本 v{version ?? "…"}
-        {available ? " · 有新版" : ""}
-      </button>
+      {!hideTrigger && (
+        <button
+          className="version-pill"
+          type="button"
+          aria-label={`軟體版本 ${version ?? "讀取中"}`}
+          title="軟體版本與更新"
+          onClick={() => setVisible(true)}
+        >
+          版本 v{version ?? "…"}
+          {available ? " · 有新版" : ""}
+        </button>
+      )}
       {visible && (
         <Modal
           size="medium"
