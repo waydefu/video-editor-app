@@ -13,6 +13,11 @@ export const requiresWindowsFonts = process.platform === "win32";
  */
 export const requiresFfmpeg7 = ffmpegMajorVersion() >= 7;
 
+// The Windows CI must run every guarded test: fail loudly instead of silently skipping.
+if (process.env.CI && process.platform === "win32" && !requiresFfmpeg7) {
+  throw new Error("CI on Windows requires FFmpeg 7+ on PATH; refusing to skip FFmpeg integration tests.");
+}
+
 function ffmpegMajorVersion(): number {
   const result = spawnSync("ffmpeg", ["-version"], { encoding: "utf8", windowsHide: true });
   if (result.error || result.status !== 0) return 0;
