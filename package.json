@@ -19,6 +19,7 @@
     "smoke:packaged": "node scripts/smoke-packaged.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "typecheck": "tsc -p tsconfig.renderer.json --noEmit && tsc -p tsconfig.main.json --noEmit"
@@ -39,6 +40,7 @@
     "@types/react": "19.2.18",
     "@types/react-dom": "19.2.5",
     "@vitejs/plugin-react": "6.1.1",
+    "@vitest/coverage-v8": "4.1.12",
     "electron": "44.9.1",
     "jsdom": "30.0.1",
     "prettier": "^3.9.6",
