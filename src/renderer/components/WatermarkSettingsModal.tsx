@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import type { CSSProperties } from "react";
 import type { ProjectManifest, WatermarkCorner, WatermarkSettings, WatermarkTextLayout } from "../../shared/domain";
 import { DEFAULT_WATERMARK_SETTINGS, normalizeWatermarkSettings, watermarkRenderedText } from "../../shared/watermark";
-import { useConfirm } from "../ui/ConfirmProvider";
+import { useConfirmChoice } from "../ui/ConfirmProvider";
 import { userErrorMessage } from "../user-error";
 import { useWorkspaceLeaveGuard } from "../workspace/leave-guard";
 import { WorkspacePage } from "../workspace/WorkspacePage";
@@ -44,7 +44,7 @@ function WatermarkPreview({ settings }: { settings: WatermarkSettings }) {
 }
 
 export function WatermarkSettingsModal({ project, onProjectUpdated }: Props) {
-  const confirm = useConfirm();
+  const choose = useConfirmChoice();
   const [draft, setDraft] = useState<WatermarkSettings>(() => normalizeWatermarkSettings(project.watermarkSettings));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -55,17 +55,21 @@ export function WatermarkSettingsModal({ project, onProjectUpdated }: Props) {
   );
   const savedSettings = normalizeWatermarkSettings(project.watermarkSettings);
   const dirty = JSON.stringify(normalizeWatermarkSettings(draft)) !== JSON.stringify(savedSettings);
-  useWorkspaceLeaveGuard(
-    () =>
-      !dirty ||
-      confirm({
-        title: "浮水印設定尚未保存",
-        message: "繼續（切換步驟、復原／重做或更換專案）會放棄本次未保存的浮水印修改。",
-        confirmLabel: "放棄並繼續",
-        cancelLabel: "返回編輯",
-        tone: "danger",
-      }),
-  );
+  useWorkspaceLeaveGuard(async () => {
+    if (!dirty) return true;
+    const choice = await choose({
+      title: "浮水印設定尚未保存",
+      message: "繼續（切換步驟、復原／重做或更換專案）前，要保存本次未保存的浮水印修改，還是放棄？",
+      cancelLabel: "返回編輯",
+      confirmLabel: "放棄並繼續",
+      alternateLabel: "保存並繼續",
+      tone: "danger",
+    });
+    if (choice === "cancel") return false;
+    if (choice === "alternate") return save();
+    setDraft(savedSettings);
+    return true;
+  });
   const patch = <K extends keyof WatermarkSettings>(key: K, value: WatermarkSettings[K]) =>
     setDraft((current) => ({ ...current, [key]: value }));
   const patchText = (key: "chinese" | "english", update: Partial<WatermarkSettings["chinese"]>) =>
@@ -74,7 +78,7 @@ export function WatermarkSettingsModal({ project, onProjectUpdated }: Props) {
       [key]: { ...current[key], ...update },
     }));
 
-  const save = async () => {
+  const save = async (): Promise<boolean> => {
     setBusy(true);
     setError(undefined);
     setNotice(undefined);
@@ -84,8 +88,10 @@ export function WatermarkSettingsModal({ project, onProjectUpdated }: Props) {
       setDraft(normalizeWatermarkSettings(updated.watermarkSettings));
       onProjectUpdated(updated);
       setNotice("浮水印設定已保存；下一次正片／片頭預覽輸出會依此排程套用，不改寫來源檔。");
+      return true;
     } catch (reason) {
       setError(userErrorMessage(reason));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -95,10 +101,15 @@ export function WatermarkSettingsModal({ project, onProjectUpdated }: Props) {
     <WorkspacePage
       className="watermark-page"
       title="浮水印設定"
-      subtitle="只保存到目前專案，輸出時才寫入新 MP4"
+      subtitle={dirty ? <span className="ws-unsaved">未保存</span> : "只保存到目前專案，輸出時才寫入新 MP4"}
       actions={
-        <button type="button" className="btn btn--primary btn--md" disabled={busy} onClick={() => void save()}>
-          {busy ? "保存中…" : "保存浮水印設定"}
+        <button
+          type="button"
+          className="btn btn--primary btn--md"
+          disabled={busy || !dirty}
+          onClick={() => void save()}
+        >
+          {busy ? "保存中…" : "保存"}
         </button>
       }
       aside={
@@ -308,7 +319,7 @@ export function WatermarkSettingsModal({ project, onProjectUpdated }: Props) {
       <fieldset className="watermark-appearance">
         <legend>外觀與安全邊距</legend>
         <label>
-          文字不透明度
+          <span className="wm-label">文字不透明度</span>
           <input
             aria-label="浮水印文字不透明度"
             type="range"
@@ -320,7 +331,7 @@ export function WatermarkSettingsModal({ project, onProjectUpdated }: Props) {
           <strong>{draft.textOpacityPercent}%</strong>
         </label>
         <label>
-          黑色底框不透明度
+          <span className="wm-label">黑色底框不透明度</span>
           <input
             aria-label="浮水印底框不透明度"
             type="range"
@@ -332,7 +343,7 @@ export function WatermarkSettingsModal({ project, onProjectUpdated }: Props) {
           <strong>{draft.boxOpacityPercent}%</strong>
         </label>
         <label>
-          安全邊距（1080p）
+          <span className="wm-label">安全邊距（1080p）</span>
           <input
             aria-label="浮水印安全邊距"
             type="number"
