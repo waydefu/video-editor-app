@@ -154,7 +154,7 @@ const changeEvent = (patch: Partial<ProjectChangedEvent> = {}): ProjectChangedEv
   projectId: "project",
   revision: 1,
   updatedAt: "2026-11-22T08:30:00.000Z",
-  changedSections: ["字幕", "配樂"],
+  changedSections: ["SUBTITLES", "BGM"],
   project: { ...structuredClone(project), name: "同步後專案" },
   filePath: "C:\\Projects\\sync.swproj",
   ...patch,
@@ -183,7 +183,7 @@ describe("App shell characterization (M3-03 safety net)", () => {
     render(<App />);
     await screen.findByText("素材清單");
     act(() => harness.emit.projectChanged?.(changeEvent()));
-    expect(await screen.findByText("專案「同步後專案」已同步保存（字幕、配樂）。")).toBeInTheDocument();
+    expect(await screen.findByText("專案「同步後專案」已同步保存（SUBTITLES、BGM）。")).toBeInTheDocument();
     const footer = screen.getByText(/專案：同步後專案/);
     expect(footer).toHaveTextContent("已連結專案檔");
     expect(footer).toHaveAttribute("title", "C:\\Projects\\sync.swproj");
