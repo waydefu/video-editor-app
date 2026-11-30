@@ -423,7 +423,7 @@ describe("workspace pages", () => {
     const page = await screen.findByRole("region", { name: "配樂與混音" });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(page.closest(".modal-backdrop, .ui-modal-backdrop")).toBeNull();
-    expect(screen.queryByText("素材清單")).not.toBeInTheDocument();
+    expect(screen.queryByText("素材庫")).not.toBeInTheDocument();
     expect(within(nav).getByRole("button", { name: "03 配樂" })).toHaveAttribute("aria-current", "page");
     expect(nav.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
     fireEvent.click(within(nav).getByRole("button", { name: "01 素材與順序" }));
@@ -531,7 +531,7 @@ describe("workspace pages", () => {
     }));
     install(createHarness({ setSourceAudioVolume }));
     render(<App />);
-    await screen.findByText("素材清單");
+    await screen.findByText("素材庫");
     await openStep("03 配樂");
     await screen.findByRole("region", { name: "配樂與混音" });
     fireEvent.change(screen.getByLabelText("素材原音音量"), { target: { value: "55" } });
@@ -553,7 +553,7 @@ describe("workspace pages", () => {
     });
     install(createHarness({ setSourceAudioVolume }));
     render(<App />);
-    await screen.findByText("素材清單");
+    await screen.findByText("素材庫");
     await openStep("03 配樂");
     await screen.findByRole("region", { name: "配樂與混音" });
     fireEvent.change(screen.getByLabelText("素材原音音量"), { target: { value: "55" } });
@@ -571,7 +571,7 @@ describe("workspace pages", () => {
     }));
     install(createHarness({ setWatermarkSettings }));
     render(<App />);
-    await screen.findByText("素材清單");
+    await screen.findByText("素材庫");
     await openStep("05 浮水印");
     fireEvent.change(await screen.findByLabelText("浮水印顯示週期秒數"), { target: { value: "99" } });
     await openStep("03 配樂");
