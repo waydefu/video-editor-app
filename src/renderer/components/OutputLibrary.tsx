@@ -105,12 +105,12 @@ export function OutputRecordActions({
       </button>
       {showPublish && onYoutube && (
         <button className="btn btn--secondary btn--md" type="button" disabled={disabled} onClick={onYoutube}>
-          <Upload size={16} strokeWidth={1.5} aria-hidden="true" /> Chrome 拖放（預設）
+          <Upload size={16} strokeWidth={1.5} aria-hidden="true" /> 上傳 YouTube（Chrome）
         </button>
       )}
       {showPublish && onYoutubeApi && (
-        <button type="button" disabled={disabled} onClick={onYoutubeApi}>
-          YouTube API
+        <button className="btn btn--secondary btn--md" type="button" disabled={disabled} onClick={onYoutubeApi}>
+          <Upload size={16} strokeWidth={1.5} aria-hidden="true" /> YouTube API
         </button>
       )}
       {showPublish && onPlatform && (

@@ -290,6 +290,65 @@ export function YoutubeUploadModal({
     uploading,
   ]);
 
+  const footer = result ? undefined : reviewing ? (
+    <>
+      {uploading ? (
+        <button
+          className="btn btn--danger btn--md"
+          type="button"
+          onClick={() => void window.sourceApp.cancelYoutubeUpload()}
+        >
+          取消上傳
+        </button>
+      ) : (
+        <>
+          <button
+            className="btn btn--secondary btn--md"
+            type="button"
+            onClick={() => {
+              setReviewing(false);
+              setReviewConfirmed(false);
+            }}
+          >
+            返回修改
+          </button>
+          <button
+            className="btn btn--primary btn--md"
+            type="button"
+            disabled={!reviewConfirmed || !uploadReady}
+            onClick={() => void startUpload()}
+          >
+            確認內容並開始上傳
+          </button>
+        </>
+      )}
+    </>
+  ) : (
+    <>
+      <button className="btn btn--secondary btn--md" type="button" onClick={onClose}>
+        返回
+      </button>
+      <button
+        className="btn btn--primary btn--md"
+        type="button"
+        disabled={
+          !channelMatches ||
+          !preferencesReady ||
+          !publishAssetsReady ||
+          Boolean(metadataError) ||
+          madeForKids === "UNSET"
+        }
+        onClick={() => {
+          setReviewing(true);
+          setReviewConfirmed(false);
+          setError(undefined);
+        }}
+      >
+        檢查上傳內容
+      </button>
+    </>
+  );
+
   return (
     <Modal
       size="medium"
@@ -305,6 +364,7 @@ export function YoutubeUploadModal({
       onClose={onClose}
       onEscape={onClose}
       busy={uploading || retryingThumbnail}
+      footer={footer}
     >
       {result ? (
         <div className="youtube-upload-complete">
@@ -480,38 +540,6 @@ export function YoutubeUploadModal({
               {error}
             </p>
           )}
-          <footer className="youtube-upload-actions">
-            {uploading ? (
-              <button
-                className="cancel-button"
-                type="button"
-                onClick={() => void window.sourceApp.cancelYoutubeUpload()}
-              >
-                取消上傳
-              </button>
-            ) : (
-              <>
-                <button
-                  className="secondary-button"
-                  type="button"
-                  onClick={() => {
-                    setReviewing(false);
-                    setReviewConfirmed(false);
-                  }}
-                >
-                  返回修改
-                </button>
-                <button
-                  className="btn btn--secondary btn--md"
-                  type="button"
-                  disabled={!reviewConfirmed || !uploadReady}
-                  onClick={() => void startUpload()}
-                >
-                  確認內容並開始上傳
-                </button>
-              </>
-            )}
-          </footer>
         </div>
       ) : (
         <div className="youtube-upload-body">
@@ -659,29 +687,6 @@ export function YoutubeUploadModal({
             </p>
           )}
           {initializationError && <p className="inline-warning">{initializationError}</p>}
-          <footer className="youtube-upload-actions">
-            <button className="secondary-button" type="button" onClick={onClose}>
-              返回
-            </button>
-            <button
-              className="primary-button"
-              type="button"
-              disabled={
-                !channelMatches ||
-                !preferencesReady ||
-                !publishAssetsReady ||
-                Boolean(metadataError) ||
-                madeForKids === "UNSET"
-              }
-              onClick={() => {
-                setReviewing(true);
-                setReviewConfirmed(false);
-                setError(undefined);
-              }}
-            >
-              檢查上傳內容
-            </button>
-          </footer>
         </div>
       )}
     </Modal>

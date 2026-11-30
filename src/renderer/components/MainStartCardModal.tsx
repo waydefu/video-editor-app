@@ -20,6 +20,8 @@ interface MainStartCardModalProps {
   backgroundFileName?: string;
   introClips: IntroSuggestion[];
   assets: SourceAsset[];
+  /** X / Esc: only closes; the explicit 不加片頭 button uses onCancel. */
+  onDismiss: () => void;
   onCancel: () => void;
   onSave: (value: MainStartCardOptions, cue: MainStartCueSettings) => void;
 }
@@ -41,6 +43,7 @@ export function MainStartCardModal({
   backgroundFileName,
   introClips,
   assets,
+  onDismiss,
   onCancel,
   onSave,
 }: MainStartCardModalProps) {
@@ -88,12 +91,12 @@ export function MainStartCardModal({
       nested
       ariaLabel="正片開始提示頁設定"
       title="設定「正片即將開始」提示頁"
-      onClose={onCancel}
-      onEscape={onCancel}
+      onClose={onDismiss}
+      onEscape={onDismiss}
       footer={
         <>
           <button className="btn btn--secondary btn--md" type="button" onClick={onCancel}>
-            取消串連
+            不加片頭
           </button>
           <button
             className="btn btn--primary btn--md"

@@ -16,6 +16,7 @@ export interface ConfirmOptions {
 export type ConfirmFn = (options: ConfirmOptions) => Promise<boolean>;
 
 interface Pending {
+  opener: HTMLElement | undefined;
   options: ConfirmOptions;
   resolve: (value: boolean) => void;
 }
@@ -36,7 +37,12 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
   const confirm = useCallback<ConfirmFn>(
     (options) =>
       new Promise<boolean>((resolve) => {
-        const pending = { options, resolve };
+        const active = document.activeElement;
+        const pending = {
+          options,
+          resolve,
+          opener: active instanceof HTMLElement && active !== document.body ? active : undefined,
+        };
         if (currentRef.current) queue.current.push(pending);
         else show(pending);
       }),
@@ -47,8 +53,11 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
     (value: boolean) => {
       const done = currentRef.current;
       if (!done) return;
-      show(queue.current.shift());
+      const next = queue.current.shift();
+      show(next);
       done.resolve(value);
+      // SafeDefaultButton steals focus on open, so useModalFocus may remember the wrong opener.
+      if (!next) window.setTimeout(() => done.opener?.isConnected && done.opener.focus(), 0);
     },
     [show],
   );

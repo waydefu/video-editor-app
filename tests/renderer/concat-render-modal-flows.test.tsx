@@ -303,6 +303,26 @@ describe("ConcatRenderModal start / cancel", () => {
     expect(api.startConcatRender).not.toHaveBeenCalled();
   });
 
+  it("closes the main start card with Esc or X without turning the intro off or saving defaults", async () => {
+    const api = makeApi();
+    install(api);
+    renderMain({
+      introClips: [{ id: "i1", assetId: "a", fileName: "測試.mp4", inMs: 0, outMs: 2000 }],
+    });
+    fireEvent.click(await startButtonReady());
+    let card = await screen.findByRole("dialog", { name: "正片開始提示頁設定" });
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "正片開始提示頁設定" })).toBeNull());
+    fireEvent.click(await screen.findByRole("button", { name: "設定提示頁" }));
+    card = await screen.findByRole("dialog", { name: "正片開始提示頁設定" });
+    fireEvent.click(within(card).getByRole("button", { name: "關閉" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "正片開始提示頁設定" })).toBeNull());
+    expect(api.updateUserPreferences).not.toHaveBeenCalledWith(
+      expect.objectContaining({ renderDefaults: expect.objectContaining({ prependIntro: false }) }),
+    );
+    expect(screen.getByText(/目前會在正片前加入 1 段片頭/)).toBeInTheDocument();
+  });
+
   it("refuses to enable subtitle burn-in without confirmed subtitles", async () => {
     install(makeApi());
     renderMain({ confirmedSubtitleCount: 0 });

@@ -230,6 +230,28 @@ describe("useConfirm", () => {
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 
+  it("returns focus to the element that opened the confirm after confirm, cancel and Escape", async () => {
+    render(
+      <ConfirmProvider>
+        <Trigger onResult={vi.fn()} />
+      </ConfirmProvider>,
+    );
+    const opener = screen.getByRole("button", { name: "觸發" });
+    for (const close of [
+      (d: HTMLElement) => fireEvent.click(within(d).getByRole("button", { name: "移除" })),
+      (d: HTMLElement) => fireEvent.click(within(d).getByRole("button", { name: "保留" })),
+      () => act(() => pressEscape()),
+    ]) {
+      opener.focus();
+      fireEvent.click(opener);
+      const dialog = await screen.findByRole("alertdialog");
+      close(dialog);
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+      await waitFor(() => expect(opener).toHaveFocus());
+      (document.activeElement as HTMLElement | null)?.blur();
+    }
+  });
+
   it("queues a second request until the first is answered", async () => {
     const results: boolean[] = [];
     function Twice() {

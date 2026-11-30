@@ -26,6 +26,7 @@ describe("v0.75 Main-start cue UI", () => {
         cue={{ enabled: true, durationMs: 650 }}
         introClips={[]}
         assets={[]}
+        onDismiss={vi.fn()}
         onCancel={vi.fn()}
         onSave={onSave}
       />,
@@ -52,6 +53,7 @@ describe("v0.75 Main-start cue UI", () => {
         cue={{ enabled: true, durationMs: 650 }}
         introClips={[]}
         assets={[]}
+        onDismiss={vi.fn()}
         onCancel={vi.fn()}
         onSave={onSave}
       />,
@@ -60,5 +62,27 @@ describe("v0.75 Main-start cue UI", () => {
     expect(screen.getByRole("spinbutton", { name: "正片開始提示音長度（秒）" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "儲存提示頁設定" }));
     expect(onSave).toHaveBeenCalledWith(card, { enabled: false, durationMs: 650 });
+  });
+
+  it("only the explicit 不加片頭 button cancels; X and Esc just dismiss", () => {
+    const onCancel = vi.fn();
+    const onDismiss = vi.fn();
+    render(
+      <MainStartCardModal
+        value={card}
+        cue={{ enabled: true, durationMs: 650 }}
+        introClips={[]}
+        assets={[]}
+        onDismiss={onDismiss}
+        onCancel={onCancel}
+        onSave={vi.fn()}
+      />,
+    );
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: "關閉" }));
+    expect(onDismiss).toHaveBeenCalledTimes(2);
+    expect(onCancel).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "不加片頭" }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
   });
 });

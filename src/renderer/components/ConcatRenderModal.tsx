@@ -882,6 +882,7 @@ export function ConcatRenderModal({
           backgroundFileName={renderItems.find((item) => item.section === "MAIN")?.fileName}
           introClips={effectiveIntroClips}
           assets={assets}
+          onDismiss={() => setShowMainStartCard(false)}
           onCancel={() => {
             setShowMainStartCard(false);
             setPrependIntro(false);
