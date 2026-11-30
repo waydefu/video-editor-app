@@ -196,7 +196,7 @@ describe("IntroStudio characterization", () => {
       expect(analyzeIntro).toHaveBeenCalledWith([videoA.id, videoB.id], 90_000, 15_000);
       expect(screen.getByText("0 / 2 支影片")).toBeInTheDocument();
 
-      act(() => listeners.progress?.({ phase: "SAMPLING", processed: 1, total: 2, currentName: "a.mp4" }));
+      act(() => listeners.progress?.({ phase: "ANALYZING", processed: 1, total: 2, currentName: "a.mp4" }));
       expect(screen.getByText("正在抽樣 a.mp4…")).toBeInTheDocument();
       expect(screen.getByText("1 / 2 支影片")).toBeInTheDocument();
 
