@@ -27,7 +27,6 @@ export function useProjectViews() {
   const [externalOpeningId, setExternalOpeningId] = useState<string>();
   const [volumeAsset, setVolumeAssetState] = useState<SourceAsset>();
   const [placementQueue, setPlacementQueue] = useState<string[]>([]);
-  const [showSubtitles, setShowSubtitles] = useState(false);
   const [unsavedSubtitles, setUnsavedSubtitles] = useState(false);
   const [materialAnalysisAsset, setMaterialAnalysisAsset] = useState<SourceAsset>();
   const [materialAnalysisScope, setMaterialAnalysisScope] = useState<SubtitleTimelineScope>("MAIN");
@@ -77,7 +76,6 @@ export function useProjectViews() {
     setShowIntroStudio(false);
     setExternalAsset(undefined);
     setVolumeAssetState(undefined);
-    setShowSubtitles(false);
     setUnsavedSubtitles(false);
     setConfirmRemoveAsset(undefined);
     setPlacementQueue([]);
@@ -104,7 +102,6 @@ export function useProjectViews() {
     closeProjectViews();
     if (WORKSPACE_REGISTRY[workspace].kind === "page") router.setPage(workspace);
     if (workspace === "INTRO") setShowIntroStudio(true);
-    else if (workspace === "SUBTITLES") setShowSubtitles(true);
     else if (workspace === "OUTPUTS") setShowOutputHistory(true);
     else if (workspace === "PUBLISH") setShowYoutubeSettings(true);
     else if (workspace === "AI_PUBLISH") setShowAiPublish(true);
@@ -147,8 +144,6 @@ export function useProjectViews() {
     setVolumeAsset,
     placementQueue,
     setPlacementQueue,
-    showSubtitles,
-    setShowSubtitles,
     unsavedSubtitles,
     setUnsavedSubtitles,
     materialAnalysisAsset,

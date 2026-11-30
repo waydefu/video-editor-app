@@ -14,16 +14,13 @@ import { App } from "../../src/renderer/App";
 
 // The real SubtitleStudio is huge; the shell only cares about its props contract.
 vi.mock("../../src/renderer/components/SubtitleStudio", () => ({
-  SubtitleStudio: (props: { onUnsavedChange?(dirty: boolean): void; onClose(): void }) => (
+  SubtitleStudio: (props: { onUnsavedChange?(dirty: boolean): void }) => (
     <div role="dialog" aria-label="字幕工作區（測試替身）">
       <button type="button" onClick={() => props.onUnsavedChange?.(true)}>
         標記未儲存
       </button>
       <button type="button" onClick={() => props.onUnsavedChange?.(false)}>
         標記已儲存
-      </button>
-      <button type="button" onClick={props.onClose}>
-        關閉字幕
       </button>
     </div>
   ),
@@ -250,23 +247,6 @@ describe("App shell characterization (M3-03 safety net)", () => {
       expect(screen.queryByRole("dialog", { name: "字幕工作區（測試替身）" })).not.toBeInTheDocument(),
     );
     expect(within(nav).getByRole("button", { name: "01 素材與順序" })).toHaveAttribute("aria-current", "page");
-  });
-
-  it("returns the mark to 01 素材 when its workspace is closed from inside", async () => {
-    const harness = createHarness();
-    install(harness);
-    render(<App />);
-    await screen.findByText("素材庫");
-    const nav = screen.getByRole("navigation", { name: "主要工作區" });
-    fireEvent.click(within(nav).getByRole("button", { name: "04 字幕" }));
-    await screen.findByRole("dialog", { name: "字幕工作區（測試替身）" });
-    expect(within(nav).getByRole("button", { name: "04 字幕" })).toHaveAttribute("aria-current", "page");
-    fireEvent.click(screen.getByRole("button", { name: "關閉字幕" }));
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "字幕工作區（測試替身）" })).not.toBeInTheDocument(),
-    );
-    expect(within(nav).getByRole("button", { name: "01 素材與順序" })).toHaveAttribute("aria-current", "page");
-    expect(nav.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
   });
 
   it("shows import progress only for the active import and clears it afterwards", async () => {

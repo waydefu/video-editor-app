@@ -4,7 +4,7 @@ import { IntroStudio } from "../components/IntroStudio";
 import { OutputHistoryModal } from "../components/OutputHistoryModal";
 import { WatermarkSettingsModal } from "../components/WatermarkSettingsModal";
 import { YoutubeSettingsModal } from "../components/YoutubeSettingsModal";
-import { SubtitlesPanel } from "../app/WorkspacePanels";
+import { SubtitleStudio } from "../components/SubtitleStudio";
 import type { ProjectViews } from "../app/useProjectViews";
 import type { WorkspaceEntry, WorkspaceEntryProps, WorkspaceId } from "./types";
 
@@ -24,6 +24,19 @@ function WatermarkPage({ ctx }: WorkspaceEntryProps) {
   return <WatermarkSettingsModal project={ctx.project} onProjectUpdated={ctx.onProjectUpdated} />;
 }
 
+function SubtitlesPage({ ctx }: WorkspaceEntryProps) {
+  const { views } = ctx;
+  return (
+    <SubtitleStudio
+      project={ctx.project}
+      timelineDurationMs={ctx.timelineDurationMs}
+      onProjectUpdated={ctx.onProjectUpdated}
+      onUnsavedChange={views.setUnsavedSubtitles}
+      onOpenAiSettings={() => views.setShowAiSettings(true)}
+    />
+  );
+}
+
 /* ---- legacy dialog entries (still modals over 01; convert one at a time) ---- */
 
 function IntroDialog({ ctx }: WorkspaceEntryProps) {
@@ -38,17 +51,6 @@ function IntroDialog({ ctx }: WorkspaceEntryProps) {
         views.setMaterialAnalysisScope("INTRO");
         views.setMaterialAnalysisAsset(asset);
       }}
-    />
-  );
-}
-
-function SubtitlesDialog({ ctx }: WorkspaceEntryProps) {
-  return (
-    <SubtitlesPanel
-      project={ctx.project}
-      views={ctx.views}
-      timelineDurationMs={ctx.timelineDurationMs}
-      onProjectUpdated={ctx.onProjectUpdated}
     />
   );
 }
@@ -85,7 +87,7 @@ export const WORKSPACE_REGISTRY: Record<WorkspaceId, WorkspaceEntry> = {
   SOURCES: { kind: "home" },
   INTRO: { kind: "dialog", Component: IntroDialog, isOpen: (v) => v.showIntroStudio },
   BGM: { kind: "page", Component: BgmPage },
-  SUBTITLES: { kind: "dialog", Component: SubtitlesDialog, isOpen: (v) => v.showSubtitles },
+  SUBTITLES: { kind: "page", Component: SubtitlesPage },
   WATERMARK: { kind: "page", Component: WatermarkPage },
   OUTPUTS: { kind: "dialog", Component: OutputsDialog, isOpen: (v) => v.showOutputHistory },
   PUBLISH: { kind: "dialog", Component: PublishDialog, isOpen: (v) => v.showYoutubeSettings },

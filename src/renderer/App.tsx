@@ -226,7 +226,7 @@ function AppShell() {
                   }}
                   onOpenIntroStudio={() => views.setShowIntroStudio(true)}
                   onOpenBgm={() => void views.openWorkspace("BGM")}
-                  onOpenSubtitles={() => views.setShowSubtitles(true)}
+                  onOpenSubtitles={() => void views.openWorkspace("SUBTITLES")}
                 />
               }
               footer={
@@ -242,7 +242,7 @@ function AppShell() {
                     project={project}
                     onRestore={(assetId) => void actions.restoreMainAsset(assetId)}
                   />
-                  <SubtitleReviewBanner project={project} onOpen={() => views.setShowSubtitles(true)} />
+                  <SubtitleReviewBanner project={project} onOpen={() => void views.openWorkspace("SUBTITLES")} />
                 </>
               }
               onOpen={views.setSelectedAsset}

@@ -27,7 +27,6 @@ import {
   MaterialEditorPanel,
   PlacementPanel,
   PreviewPanel,
-  SubtitlesPanel,
 } from "./WorkspacePanels";
 
 export interface ModalHostProps {
@@ -186,7 +185,7 @@ export function ModalHost({
         <CloseConfirmDialog
           renderInProgress={closeConfirm.renderInProgress}
           powerActionStatus={closeConfirm.powerActionStatus}
-          subtitlesUnsaved={views.showSubtitles && views.unsavedSubtitles}
+          subtitlesUnsaved={views.unsavedSubtitles}
           onContinue={closeConfirm.onContinue}
           onConfirmClose={closeConfirm.onConfirmClose}
         />
