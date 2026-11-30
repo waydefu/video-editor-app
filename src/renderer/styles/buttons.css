@@ -248,6 +248,15 @@ button:disabled {
   color: var(--t4);
   box-shadow: none;
 }
+.btn--quiet:disabled,
+.cancel-button:disabled,
+.tertiary-button:disabled,
+.ghost-button:disabled,
+.text-button:disabled,
+.icon-button:disabled {
+  border-color: transparent;
+  background: transparent;
+}
 @media (prefers-reduced-motion: reduce) {
   button {
     transition: none !important;

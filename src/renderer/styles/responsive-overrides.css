@@ -1,13 +1,8 @@
 .topbar {
   min-height: 0;
-  padding: 8px clamp(12px, 2.5vw, 32px);
-  gap: 10px;
 }
 .topbar-left {
   gap: 12px;
-}
-.brand-lockup strong {
-  font-style: italic;
 }
 .topbar-actions {
   gap: 5px;

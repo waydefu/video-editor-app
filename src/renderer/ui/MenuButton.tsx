@@ -124,7 +124,7 @@ export function MenuButton({
     if (!rect) return;
     setPosition(
       align === "end"
-        ? { top: rect.bottom + MENU_GAP, right: Math.max(8, window.innerWidth - rect.right) }
+        ? { top: rect.bottom + MENU_GAP, right: Math.max(8, document.documentElement.clientWidth - rect.right) }
         : { top: rect.bottom + MENU_GAP, left: Math.max(8, rect.left) },
     );
   }, [open, align]);
