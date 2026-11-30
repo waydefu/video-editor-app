@@ -89,7 +89,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
               </SafeDefaultButton>
               <button
                 type="button"
-                className={`btn btn--md ${danger ? "btn--danger ui-confirm__danger" : options.alternateLabel ? "btn--secondary" : "btn--primary"}`}
+                className={`btn btn--md ${danger ? (options.alternateLabel ? "btn--danger" : "btn--danger ui-confirm__danger") : options.alternateLabel ? "btn--secondary" : "btn--primary"}`}
                 onClick={() => settle("confirm")}
               >
                 {options.confirmLabel}

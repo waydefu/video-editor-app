@@ -14,6 +14,10 @@
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   padding: 0 var(--page-gutter);
+  /* Cap the whole page (header actions, body and aside together) so wide screens don't stretch forms. */
+  width: 100%;
+  max-width: 1600px;
+  margin-inline: auto;
 }
 .ws-page__header {
   min-height: 56px;
@@ -65,9 +69,6 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-}
-.ws-page__body {
-  max-width: 1200px;
 }
 .ws-page__body > * {
   flex: none;
