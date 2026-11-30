@@ -7,6 +7,8 @@ import type { ProjectStore } from "./useProjectStore";
 interface ProjectFilesOptions {
   store: ProjectStore;
   closeProjectViews(): void;
+  /** Open page's unsaved-changes guard; false aborts the project switch. */
+  confirmLeavePage(): true | Promise<boolean>;
   setShowFileMenu(show: boolean): void;
   resetImport(): void;
   setNotice(value: string | undefined): void;
@@ -17,6 +19,7 @@ interface ProjectFilesOptions {
 export function useProjectFiles({
   store,
   closeProjectViews,
+  confirmLeavePage,
   setShowFileMenu,
   resetImport,
   setNotice,
@@ -164,9 +167,11 @@ export function useProjectFiles({
   };
 
   /** New and Open share one guard: an unnamed project with user edits is only left after save, discard, or cancel. */
-  const requestLeaveProject = (action: LeaveAction) => {
+  const requestLeaveProject = async (action: LeaveAction) => {
     if (activeFileOperation.current) return;
     setShowFileMenu(false);
+    const pageAllows = confirmLeavePage();
+    if (pageAllows !== true && !(await pageAllows)) return;
     if (!projectFilePath && project && hasUnsavedUserEdits(project)) setLeaveAction(action);
     else void (action === "NEW" ? createNewProject() : openProjectFile());
   };

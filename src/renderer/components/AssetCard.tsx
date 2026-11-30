@@ -445,7 +445,7 @@ function AssetCardImpl({
         <span className="sequence-number">{String(index + 1).padStart(2, "0")}</span>
         {viewMode === "GRID" && (
           <span className={`drag-sort-hint ${dragArmed ? "is-armed" : ""}`} aria-hidden="true">
-            {dragArmed ? "放開完成排序" : "⋮⋮ 長按拖曳排序"}
+            {dragArmed ? "放開排序" : "⋮⋮ 拖曳排序"}
           </span>
         )}
         <span className="duration-chip">

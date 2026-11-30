@@ -6,13 +6,16 @@ import type { ProjectStore } from "./useProjectStore";
 
 interface UndoRedoOptions {
   store: ProjectStore;
-  closeProjectViews(): void;
+  /** Closes dialogs only: undo/redo never leaves or closes the open page. */
+  closeDialogs(): void;
+  /** Asks the open page's unsaved-changes guard; false = stay and skip the undo. */
+  confirmLeavePage(): true | Promise<boolean>;
   setNotice(value: string | undefined): void;
   setError(value: string | undefined): void;
 }
 
 /** Project undo/redo: availability, the running restore, and the Ctrl+Z / Ctrl+Y shortcuts. */
-export function useUndoRedo({ store, closeProjectViews, setNotice, setError }: UndoRedoOptions) {
+export function useUndoRedo({ store, closeDialogs, confirmLeavePage, setNotice, setError }: UndoRedoOptions) {
   const { project, renderEpoch, isCurrent, setProject } = store;
   const [historyState, setHistoryState] = useState<ProjectHistoryState>({
     canUndo: false,
@@ -35,6 +38,8 @@ export function useUndoRedo({ store, closeProjectViews, setNotice, setError }: U
   const runHistory = useCallback(
     async (direction: "UNDO" | "REDO") => {
       if (historyBusy) return;
+      const allowed = confirmLeavePage();
+      if (allowed !== true && !(await allowed)) return;
       setHistoryBusy(true);
       setError(undefined);
       setNotice(undefined);
@@ -42,7 +47,7 @@ export function useUndoRedo({ store, closeProjectViews, setNotice, setError }: U
         const restored =
           direction === "UNDO" ? await window.sourceApp.undoProject() : await window.sourceApp.redoProject();
         if (!isCurrent()) return;
-        closeProjectViews();
+        closeDialogs();
         setProject(restored);
         setNotice(
           direction === "UNDO"

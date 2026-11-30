@@ -6,21 +6,17 @@ import type {
   SourceAsset,
   UserPreferences,
 } from "../../shared/domain";
-import { AiPublishStudio } from "../components/AiPublishStudio";
 import { AiSettingsModal } from "../components/AiSettingsModal";
-import { BgmStudio } from "../components/BgmStudio";
 import { ConfirmMainRemovalModal } from "../components/ConfirmMainRemovalModal";
 import { DisplaySettingsModal } from "../components/DisplaySettingsModal";
 import { ExternalOpenModal } from "../components/ExternalOpenModal";
-import { IntroStudio } from "../components/IntroStudio";
 import { MediaInsertionModal } from "../components/MediaInsertionModal";
-import { OutputHistoryModal } from "../components/OutputHistoryModal";
 import { PlayerSettingsModal } from "../components/PlayerSettingsModal";
 import { PlaylistModal } from "../components/PlaylistModal";
 import { RemoteControlModal } from "../components/RemoteControlModal";
 import { VolumeSegmentsModal } from "../components/VolumeSegmentsModal";
-import { WatermarkSettingsModal } from "../components/WatermarkSettingsModal";
-import { YoutubeSettingsModal } from "../components/YoutubeSettingsModal";
+import { WorkspaceDialogs } from "../workspace/WorkspaceHost";
+import type { WorkspaceContext } from "../workspace/types";
 import { CloseConfirmDialog, LeaveProjectDialog } from "./AppDialogs";
 import type { LeaveAction } from "./types";
 import type { UiPreferences } from "./useUiPreferences";
@@ -40,9 +36,9 @@ export interface ModalHostProps {
   ui: UiPreferences;
   renderDefaults: UserPreferences["renderDefaults"] | undefined;
   sortedAssets: SourceAsset[];
-  sortedVideos: SourceAsset[];
   mainClips: ComponentProps<typeof PlaylistModal>["clips"];
-  timelineDurationMs: number;
+  /** Context handed to the registry's dialog entries (see workspace/types.ts). */
+  workspace: WorkspaceContext;
   isCurrent(): boolean;
   setNotice(message: string): void;
   /** Epoch-guarded project replacement (late results of a previous project are dropped). */
@@ -80,9 +76,8 @@ export function ModalHost({
   ui,
   renderDefaults,
   sortedAssets,
-  sortedVideos,
   mainClips,
-  timelineDurationMs,
+  workspace,
   isCurrent,
   setNotice,
   setProject,
@@ -98,36 +93,22 @@ export function ModalHost({
   const {
     showPlaylist,
     setShowPlaylist,
-    showIntroStudio,
-    setShowIntroStudio,
     showPlayerSettings,
     setShowPlayerSettings,
     showRemoteControl,
     setShowRemoteControl,
     showDisplaySettings,
     setShowDisplaySettings,
-    showYoutubeSettings,
-    setShowYoutubeSettings,
-    showOutputHistory,
-    setShowOutputHistory,
-    showAiPublish,
-    setShowAiPublish,
-    showWatermarkSettings,
-    setShowWatermarkSettings,
     showAiSettings,
     setShowAiSettings,
     externalAsset,
     setExternalAsset,
     volumeAsset,
     setVolumeAsset,
-    showBgm,
-    setShowBgm,
     confirmRemoveAsset,
     setConfirmRemoveAsset,
     mediaInsertionVideo,
     setMediaInsertionVideo,
-    setMaterialAnalysisScope,
-    setMaterialAnalysisAsset,
   } = views;
   return (
     <>
@@ -149,18 +130,7 @@ export function ModalHost({
         />
       )}
       <ConcatRenderPanel project={project} views={views} mainClips={mainClips} onClosed={refreshRenderDefaults} />
-      {showIntroStudio && (
-        <IntroStudio
-          project={project}
-          videos={sortedVideos}
-          onClose={() => setShowIntroStudio(false)}
-          onProjectUpdated={setProject}
-          onOpenMaterialAnalysis={(asset) => {
-            setMaterialAnalysisScope("INTRO");
-            setMaterialAnalysisAsset(asset);
-          }}
-        />
-      )}
+      <WorkspaceDialogs ctx={workspace} />
       {showPlayerSettings && <PlayerSettingsModal onClose={() => setShowPlayerSettings(false)} />}
       {showRemoteControl && <RemoteControlModal onClose={() => setShowRemoteControl(false)} />}
       {showDisplaySettings && (
@@ -172,23 +142,6 @@ export function ModalHost({
           onShowGridOutputTimesChange={ui.changeShowGridOutputTimes}
           onGridOutputIncludeIntroChange={ui.changeGridOutputIncludeIntro}
           onClose={() => setShowDisplaySettings(false)}
-        />
-      )}
-      {showYoutubeSettings && <YoutubeSettingsModal onClose={() => setShowYoutubeSettings(false)} />}
-      {showOutputHistory && (
-        <OutputHistoryModal
-          onOpenYoutubeSettings={() => setShowYoutubeSettings(true)}
-          onClose={() => setShowOutputHistory(false)}
-        />
-      )}
-      {showAiPublish && (
-        <AiPublishStudio project={project} onProjectUpdated={setProject} onClose={() => setShowAiPublish(false)} />
-      )}
-      {showWatermarkSettings && (
-        <WatermarkSettingsModal
-          project={project}
-          onProjectUpdated={setProject}
-          onClose={() => setShowWatermarkSettings(false)}
         />
       )}
       {showAiSettings && (
@@ -211,20 +164,6 @@ export function ModalHost({
         onProjectUpdated={setProject}
       />
       <PlacementPanel project={project} views={views} anchors={sortedAssets} onDecide={onDecidePlacement} />
-      {showBgm && (
-        <BgmStudio
-          project={project}
-          timelineDurationMs={timelineDurationMs}
-          onProjectUpdated={setProject}
-          onClose={() => setShowBgm(false)}
-        />
-      )}
-      <SubtitlesPanel
-        project={project}
-        views={views}
-        timelineDurationMs={timelineDurationMs}
-        onProjectUpdated={setProject}
-      />
       {confirmRemoveAsset && (
         <ConfirmMainRemovalModal
           asset={confirmRemoveAsset}

@@ -76,6 +76,7 @@ const project = {
   bgmTracks: [],
   sourceAudioVolumePercent: 80,
   subtitleCues: [],
+  aiStoryContext: { locations: [] },
   timelineRevision: 1,
   subtitleTimelineRevision: 1,
   audioMixPolicy: "ORIGINAL_PLUS_BGM_LIMITED_0_95",
@@ -224,7 +225,7 @@ describe("App shell characterization (M3-03 safety net)", () => {
     }
   });
 
-  it("switches workspaces, marks the open step with aria-current, and leaves none marked otherwise", async () => {
+  it("switches workspaces and marks exactly one step with aria-current (01 素材 by default and after closing)", async () => {
     const harness = createHarness();
     install(harness);
     render(<App />);
@@ -232,14 +233,15 @@ describe("App shell characterization (M3-03 safety net)", () => {
     const nav = screen.getByRole("navigation", { name: "主要工作區" });
     const current = () => nav.querySelectorAll('[aria-current="page"]');
     expect(within(nav).getAllByRole("button")).toHaveLength(8);
-    expect(current()).toHaveLength(0);
+    expect(within(nav).getByRole("button", { name: "01 素材與順序" })).toHaveAttribute("aria-current", "page");
+    expect(current()).toHaveLength(1);
     fireEvent.click(within(nav).getByRole("button", { name: "04 字幕" }));
     expect(await screen.findByRole("dialog", { name: "字幕工作區（測試替身）" })).toBeInTheDocument();
     expect(within(nav).getByRole("button", { name: "04 字幕" })).toHaveAttribute("aria-current", "page");
     expect(current()).toHaveLength(1);
     fireEvent.click(within(nav).getByRole("button", { name: "01 素材與順序" }));
     expect(screen.queryByRole("dialog", { name: "字幕工作區（測試替身）" })).not.toBeInTheDocument();
-    expect(current()).toHaveLength(0);
+    expect(within(nav).getByRole("button", { name: "01 素材與順序" })).toHaveAttribute("aria-current", "page");
 
     fireEvent.click(within(nav).getByRole("button", { name: "04 字幕" }));
     await screen.findByRole("dialog", { name: "字幕工作區（測試替身）" });
@@ -247,10 +249,10 @@ describe("App shell characterization (M3-03 safety net)", () => {
     await waitFor(() =>
       expect(screen.queryByRole("dialog", { name: "字幕工作區（測試替身）" })).not.toBeInTheDocument(),
     );
-    expect(current()).toHaveLength(0);
+    expect(within(nav).getByRole("button", { name: "01 素材與順序" })).toHaveAttribute("aria-current", "page");
   });
 
-  it("clears the marked step when its workspace is closed from inside", async () => {
+  it("returns the mark to 01 素材 when its workspace is closed from inside", async () => {
     const harness = createHarness();
     install(harness);
     render(<App />);
@@ -263,7 +265,8 @@ describe("App shell characterization (M3-03 safety net)", () => {
     await waitFor(() =>
       expect(screen.queryByRole("dialog", { name: "字幕工作區（測試替身）" })).not.toBeInTheDocument(),
     );
-    expect(nav.querySelector('[aria-current="page"]')).toBeNull();
+    expect(within(nav).getByRole("button", { name: "01 素材與順序" })).toHaveAttribute("aria-current", "page");
+    expect(nav.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
   });
 
   it("shows import progress only for the active import and clears it afterwards", async () => {
@@ -351,7 +354,6 @@ describe("App shell characterization (M3-03 safety net)", () => {
     fireEvent.click(undo);
     await waitFor(() => expect(undo).toBeDisabled());
     await act(async () => finishUndo({ ...structuredClone(project), name: "已復原專案" }));
-    expect(await screen.findByText("已復原上一步專案修改；來源媒體未受影響。")).toBeInTheDocument();
     expect(screen.getByText(/專案：已復原專案/)).toBeInTheDocument();
 
     const input = document.createElement("input");
@@ -403,5 +405,178 @@ describe("App shell characterization (M3-03 safety net)", () => {
     const dialog = screen.getByRole("dialog", { name: "再次確認關閉軟體" });
     expect(within(dialog).getByText("關閉會取消自動電源倒數")).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "確定關閉" })).toBeEnabled();
+  });
+});
+
+describe("workspace pages", () => {
+  const openStep = async (name: string) => {
+    const nav = screen.getByRole("navigation", { name: "主要工作區" });
+    fireEvent.click(within(nav).getByRole("button", { name }));
+    return nav;
+  };
+
+  it("shows 配樂 as a page below the step bar (no dialog), keeps the bar visible and returns to 01", async () => {
+    install(createHarness());
+    render(<App />);
+    await screen.findByText("素材清單");
+    const nav = await openStep("03 配樂");
+    const page = await screen.findByRole("region", { name: "配樂與混音" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(page.closest(".modal-backdrop, .ui-modal-backdrop")).toBeNull();
+    expect(screen.queryByText("素材清單")).not.toBeInTheDocument();
+    expect(within(nav).getByRole("button", { name: "03 配樂" })).toHaveAttribute("aria-current", "page");
+    expect(nav.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
+    fireEvent.click(within(nav).getByRole("button", { name: "01 素材與順序" }));
+    await screen.findByText("素材清單");
+    expect(screen.queryByRole("region", { name: "配樂與混音" })).not.toBeInTheDocument();
+    expect(within(nav).getByRole("button", { name: "01 素材與順序" })).toHaveAttribute("aria-current", "page");
+  });
+
+  it("does not close a page with Esc", async () => {
+    install(createHarness());
+    render(<App />);
+    await screen.findByText("素材清單");
+    await openStep("05 浮水印");
+    await screen.findByRole("region", { name: "浮水印設定" });
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.keyDown(screen.getByRole("region", { name: "浮水印設定" }), { key: "Escape" });
+    expect(screen.getByRole("region", { name: "浮水印設定" })).toBeInTheDocument();
+  });
+
+  it("blocks leaving 配樂 with unsaved edits until the confirm dialog is accepted", async () => {
+    install(createHarness());
+    render(<App />);
+    await screen.findByText("素材清單");
+    await openStep("03 配樂");
+    await screen.findByRole("region", { name: "配樂與混音" });
+    fireEvent.change(screen.getByLabelText("素材原音音量"), { target: { value: "55" } });
+    await openStep("05 浮水印");
+    const confirm = await screen.findByRole("alertdialog", { name: "配樂有未保存修改" });
+    fireEvent.click(within(confirm).getByRole("button", { name: "返回編輯" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(screen.getByRole("region", { name: "配樂與混音" })).toBeInTheDocument();
+    expect(screen.getByLabelText("素材原音音量")).toHaveValue(55);
+    await openStep("05 浮水印");
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "放棄並繼續" }));
+    expect(await screen.findByRole("region", { name: "浮水印設定" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "配樂與混音" })).not.toBeInTheDocument();
+  });
+
+  it("switches freely when the page has nothing unsaved", async () => {
+    install(createHarness());
+    render(<App />);
+    await screen.findByText("素材清單");
+    await openStep("03 配樂");
+    await screen.findByRole("region", { name: "配樂與混音" });
+    await openStep("05 浮水印");
+    expect(await screen.findByRole("region", { name: "浮水印設定" })).toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
+  it("guards the watermark page too", async () => {
+    install(createHarness());
+    render(<App />);
+    await screen.findByText("素材清單");
+    await openStep("05 浮水印");
+    fireEvent.change(await screen.findByLabelText("浮水印顯示週期秒數"), { target: { value: "99" } });
+    await openStep("01 素材與順序");
+    expect(await screen.findByRole("alertdialog", { name: "浮水印設定尚未保存" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "浮水印設定" })).toBeInTheDocument();
+  });
+  it("keeps the 配樂 page and its draft on Ctrl+Z, asking the page guard first", async () => {
+    const harness = createHarness({
+      getProjectHistoryState: vi.fn(async () => ({ canUndo: true, canRedo: false, undoCount: 1, redoCount: 0 })),
+      undoProject: vi.fn(async () => structuredClone(project)),
+    });
+    install(harness);
+    render(<App />);
+    await screen.findByText("素材清單");
+    await openStep("03 配樂");
+    await screen.findByRole("region", { name: "配樂與混音" });
+    fireEvent.change(screen.getByLabelText("素材原音音量"), { target: { value: "55" } });
+    await waitFor(() => expect(harness.api.getProjectHistoryState).toHaveBeenCalled());
+    await act(async () => undefined);
+    fireEvent.keyDown(document.body, { key: "z", ctrlKey: true });
+    const confirm = await screen.findByRole("alertdialog", { name: "配樂有未保存修改" });
+    fireEvent.click(within(confirm).getByRole("button", { name: "返回編輯" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(harness.api.undoProject).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("素材原音音量")).toHaveValue(55);
+    fireEvent.keyDown(document.body, { key: "z", ctrlKey: true });
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "放棄並繼續" }));
+    await waitFor(() => expect(harness.api.undoProject).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("region", { name: "配樂與混音" })).toBeInTheDocument();
+  });
+
+  it("asks the page guard before 新增專案 and does not switch when the user goes back", async () => {
+    const harness = createHarness({ newProject: vi.fn(async () => ({ project: structuredClone(project) })) });
+    install(harness);
+    render(<App />);
+    await screen.findByText("素材清單");
+    await openStep("03 配樂");
+    await screen.findByRole("region", { name: "配樂與混音" });
+    fireEvent.change(screen.getByLabelText("素材原音音量"), { target: { value: "55" } });
+    fireEvent.click(screen.getByRole("button", { name: "檔案" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /新增專案/ }));
+    const confirm = await screen.findByRole("alertdialog", { name: "配樂有未保存修改" });
+    fireEvent.click(within(confirm).getByRole("button", { name: "返回編輯" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(harness.api.newProject).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("素材原音音量")).toHaveValue(55);
+  });
+  it("offers 返回編輯 / 放棄並繼續 / 保存並繼續 and saves before switching", async () => {
+    const setSourceAudioVolume = vi.fn(async (n: number) => ({
+      ...structuredClone(project),
+      sourceAudioVolumePercent: n,
+    }));
+    install(createHarness({ setSourceAudioVolume }));
+    render(<App />);
+    await screen.findByText("素材清單");
+    await openStep("03 配樂");
+    await screen.findByRole("region", { name: "配樂與混音" });
+    fireEvent.change(screen.getByLabelText("素材原音音量"), { target: { value: "55" } });
+    expect(screen.getByText("未保存")).toBeInTheDocument();
+    await openStep("05 浮水印");
+    const confirm = await screen.findByRole("alertdialog", { name: "配樂有未保存修改" });
+    const labels = within(confirm)
+      .getAllByRole("button", { name: /返回編輯|放棄並繼續|保存並繼續/ })
+      .map((b) => b.textContent);
+    expect(labels).toEqual(["返回編輯", "放棄並繼續", "保存並繼續"]);
+    fireEvent.click(within(confirm).getByRole("button", { name: "保存並繼續" }));
+    expect(await screen.findByRole("region", { name: "浮水印設定" })).toBeInTheDocument();
+    expect(setSourceAudioVolume).toHaveBeenCalledWith(55);
+  });
+
+  it("stays on the page and shows the error when 保存並繼續 fails", async () => {
+    const setSourceAudioVolume = vi.fn(async () => {
+      throw new Error("寫入失敗");
+    });
+    install(createHarness({ setSourceAudioVolume }));
+    render(<App />);
+    await screen.findByText("素材清單");
+    await openStep("03 配樂");
+    await screen.findByRole("region", { name: "配樂與混音" });
+    fireEvent.change(screen.getByLabelText("素材原音音量"), { target: { value: "55" } });
+    await openStep("05 浮水印");
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "保存並繼續" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("寫入失敗");
+    expect(screen.getByRole("region", { name: "配樂與混音" })).toBeInTheDocument();
+    expect(screen.getByLabelText("素材原音音量")).toHaveValue(55);
+  });
+
+  it("saves the watermark draft from the guard dialog before switching", async () => {
+    const setWatermarkSettings = vi.fn(async (watermarkSettings: unknown) => ({
+      ...structuredClone(project),
+      watermarkSettings,
+    }));
+    install(createHarness({ setWatermarkSettings }));
+    render(<App />);
+    await screen.findByText("素材清單");
+    await openStep("05 浮水印");
+    fireEvent.change(await screen.findByLabelText("浮水印顯示週期秒數"), { target: { value: "99" } });
+    await openStep("03 配樂");
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "保存並繼續" }));
+    expect(await screen.findByRole("region", { name: "配樂與混音" })).toBeInTheDocument();
+    expect(setWatermarkSettings).toHaveBeenCalledWith(expect.objectContaining({ intervalSeconds: 99 }));
   });
 });

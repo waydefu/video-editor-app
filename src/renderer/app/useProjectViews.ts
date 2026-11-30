@@ -1,7 +1,9 @@
 import { useCallback, useState } from "react";
 import type { SourceAsset, SubtitleTimelineScope } from "../../shared/domain";
 import type { MaterialEditorSection } from "../components/MaterialEditorModal";
-import type { MainWorkspace } from "./types";
+import { WORKSPACE_REGISTRY } from "../workspace/registry";
+import type { WorkspaceId } from "../workspace/types";
+import { useWorkspaceRouter } from "../workspace/useWorkspaceRouter";
 
 /**
  * Every "which dialog / workspace / selected asset is open" piece of state.
@@ -21,12 +23,10 @@ export function useProjectViews() {
   const [showOutputHistory, setShowOutputHistory] = useState(false);
   const [showRemoteControl, setShowRemoteControl] = useState(false);
   const [showAiPublish, setShowAiPublish] = useState(false);
-  const [showWatermarkSettings, setShowWatermarkSettings] = useState(false);
   const [externalAsset, setExternalAsset] = useState<SourceAsset>();
   const [externalOpeningId, setExternalOpeningId] = useState<string>();
   const [volumeAsset, setVolumeAssetState] = useState<SourceAsset>();
   const [placementQueue, setPlacementQueue] = useState<string[]>([]);
-  const [showBgm, setShowBgm] = useState(false);
   const [showSubtitles, setShowSubtitles] = useState(false);
   const [unsavedSubtitles, setUnsavedSubtitles] = useState(false);
   const [materialAnalysisAsset, setMaterialAnalysisAsset] = useState<SourceAsset>();
@@ -37,7 +37,8 @@ export function useProjectViews() {
   const [mediaInsertionVideo, setMediaInsertionVideoState] = useState<SourceAsset>();
   const [materialEditorAsset, setMaterialEditorAsset] = useState<SourceAsset>();
   const [materialEditorSection, setMaterialEditorSection] = useState<MaterialEditorSection>("CLIP");
-  const [activeWorkspace, setActiveWorkspace] = useState<MainWorkspace>("SOURCES");
+  const router = useWorkspaceRouter();
+  const activeWorkspace = router.page;
 
   const setVolumeAsset = (asset?: SourceAsset) => {
     if (!asset) {
@@ -68,14 +69,14 @@ export function useProjectViews() {
     setMaterialEditorSection("INSERT");
   };
 
-  const closeProjectViews = () => {
+  /** Dismisses every dialog and the open page; `keepPage` leaves the page (and its drafts) alone. */
+  const closeProjectViews = (options?: { keepPage?: boolean }) => {
     setSelectedAsset(undefined);
     setShowPlaylist(false);
     setShowConcatRender(false);
     setShowIntroStudio(false);
     setExternalAsset(undefined);
     setVolumeAssetState(undefined);
-    setShowBgm(false);
     setShowSubtitles(false);
     setUnsavedSubtitles(false);
     setConfirmRemoveAsset(undefined);
@@ -87,18 +88,23 @@ export function useProjectViews() {
     setShowYoutubeSettings(false);
     setShowOutputHistory(false);
     setShowAiPublish(false);
-    setShowWatermarkSettings(false);
     setMaterialEditorAsset(undefined);
     setShowFileMenu(false);
     setExternalOpeningId(undefined);
+    if (!options?.keepPage) router.setPage("SOURCES");
   };
-  const openWorkspace = (workspace: MainWorkspace) => {
+  /**
+   * Switch step. Leaving a page asks its registered guard first (unsaved edits); a refused guard
+   * keeps everything as is. Page entries become `activeWorkspace`; dialog entries open over 01.
+   */
+  const openWorkspace = async (workspace: WorkspaceId) => {
+    if (workspace === activeWorkspace && workspace !== "SOURCES") return;
+    const allowed = router.leave();
+    if (allowed !== true && !(await allowed)) return;
     closeProjectViews();
-    setActiveWorkspace(workspace);
+    if (WORKSPACE_REGISTRY[workspace].kind === "page") router.setPage(workspace);
     if (workspace === "INTRO") setShowIntroStudio(true);
-    else if (workspace === "BGM") setShowBgm(true);
     else if (workspace === "SUBTITLES") setShowSubtitles(true);
-    else if (workspace === "WATERMARK") setShowWatermarkSettings(true);
     else if (workspace === "OUTPUTS") setShowOutputHistory(true);
     else if (workspace === "PUBLISH") setShowYoutubeSettings(true);
     else if (workspace === "AI_PUBLISH") setShowAiPublish(true);
@@ -133,8 +139,6 @@ export function useProjectViews() {
     setShowRemoteControl,
     showAiPublish,
     setShowAiPublish,
-    showWatermarkSettings,
-    setShowWatermarkSettings,
     externalAsset,
     setExternalAsset,
     externalOpeningId,
@@ -143,8 +147,6 @@ export function useProjectViews() {
     setVolumeAsset,
     placementQueue,
     setPlacementQueue,
-    showBgm,
-    setShowBgm,
     showSubtitles,
     setShowSubtitles,
     unsavedSubtitles,
@@ -166,7 +168,10 @@ export function useProjectViews() {
     materialEditorSection,
     setMaterialEditorSection,
     activeWorkspace,
-    setActiveWorkspace,
+    registerLeaveGuard: router.register,
+    closeDialogs: () => closeProjectViews({ keepPage: true }),
+    confirmLeavePage: router.leave,
+    closePage: () => router.setPage("SOURCES"),
     closeProjectViews,
     openWorkspace,
     handleCardOpenMaterialAnalysis,

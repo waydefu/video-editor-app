@@ -258,41 +258,15 @@
   border-radius: 0;
   background: transparent;
 }
-.watermark-settings-modal {
-  width: min(1120px, 95vw);
-  max-width: 95vw;
-  max-height: 94vh;
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
-  overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.13);
-  border-radius: 18px;
-  background: #0d171e;
-  box-shadow: var(--shadow);
-}
-.watermark-settings-modal > *,
-.watermark-settings-body > *,
-.watermark-settings-body fieldset,
-.watermark-settings-body label {
+.watermark-page .ws-page__body fieldset,
+.watermark-page .ws-page__body label {
   min-width: 0;
   max-width: 100%;
   box-sizing: border-box;
 }
-.watermark-settings-body {
-  min-height: 0;
-  min-width: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
-  padding: var(--space-4) var(--space-5);
-  display: grid;
-  grid-auto-rows: max-content;
-  align-content: start;
-  gap: var(--space-3);
-}
 .watermark-preview {
   width: 100%;
   aspect-ratio: 16/9;
-  max-height: 310px;
   flex: none;
   position: relative;
   overflow: hidden;
@@ -372,18 +346,27 @@
   font-size: var(--fs-xs);
   overflow-wrap: anywhere;
 }
-.watermark-settings-body fieldset {
+.watermark-page .ws-page__body fieldset {
   margin: 0;
   padding: var(--space-3) var(--space-4);
   border: 1px solid var(--line);
   border-radius: 10px;
   background: rgba(7, 16, 23, 0.55);
 }
-.watermark-settings-body legend {
-  padding: 0 var(--space-2);
-  color: var(--cyan);
-  font-size: var(--fs-xs);
-  font-weight: 760;
+/* Section title instead of a legend sitting on the border. */
+.watermark-page .ws-page__body legend {
+  float: left;
+  grid-column: 1 / -1;
+  width: 100%;
+  margin: 0 0 12px;
+  padding: 0;
+  color: var(--t1);
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  line-height: var(--lh-body);
+}
+.watermark-page .ws-page__body legend + * {
+  clear: both;
 }
 .watermark-enable {
   display: flex;
@@ -403,7 +386,7 @@
 .watermark-text-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr));
-  gap: 14px;
+  gap: 8px;
 }
 .watermark-text-grid fieldset {
   display: grid;
@@ -504,6 +487,13 @@
 .watermark-appearance span {
   color: var(--text);
 }
+.watermark-appearance .wm-label {
+  grid-column: 1 / -1;
+  color: var(--muted);
+}
+.watermark-appearance input[type="number"] {
+  grid-column: 1;
+}
 .watermark-notice {
   margin: 0;
   padding: var(--space-2) var(--space-3);
@@ -512,22 +502,6 @@
   background: rgba(198, 243, 107, 0.06);
   font-size: var(--fs-xs);
 }
-.watermark-settings-modal .settings-footer {
-  min-width: 0;
-  flex-wrap: wrap;
-}
-.watermark-settings-modal .settings-footer p {
-  min-width: 220px;
-  flex: 1 1 420px;
-  overflow-wrap: anywhere;
-}
-.watermark-settings-modal .settings-footer > div {
-  flex: 0 1 auto;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
 @media (max-width: 900px) {
   .subtitle-review-layout {
     grid-template-columns: minmax(0, 1fr);
@@ -557,18 +531,13 @@
   }
 }
 @media (max-width: 620px) {
-  .watermark-settings-body {
-    padding: 12px;
-  }
   .watermark-text-grid,
   .watermark-schedule,
   .watermark-appearance,
   .watermark-text-grid fieldset > div {
     grid-template-columns: minmax(0, 1fr);
   }
-  .watermark-reference-card button,
-  .watermark-settings-modal .settings-footer > div,
-  .watermark-settings-modal .settings-footer button {
+  .watermark-reference-card button {
     width: 100%;
   }
 }

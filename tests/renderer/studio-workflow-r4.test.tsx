@@ -40,7 +40,6 @@ const bgmPrefs = async () => ({ musicSuggestionDefaults: { includeTikTokTrending
 describe("studio workflow regression", () => {
   it("retains unsaved edits to other BGM tracks when saving one track", async () => {
     let saved = project([track("one"), track("two")]);
-    const onClose = vi.fn();
     const updateBgmTrack = vi.fn(async (changed: BgmTrack) => {
       saved = { ...saved, bgmTracks: saved.bgmTracks.map((t) => (t.id === changed.id ? changed : t)) };
       return saved;
@@ -48,7 +47,7 @@ describe("studio workflow regression", () => {
     install({ getUserPreferences: bgmPrefs, updateBgmTrack });
     function Harness() {
       const [p, setP] = useState(saved);
-      return <BgmStudio project={p} timelineDurationMs={20000} onProjectUpdated={setP} onClose={onClose} />;
+      return <BgmStudio project={p} timelineDurationMs={20000} onProjectUpdated={setP} />;
     }
     render(<Harness />);
     const first = screen.getByText("01 · one.mp3").closest("article")!;
@@ -59,10 +58,8 @@ describe("studio workflow regression", () => {
     await waitFor(() => expect(updateBgmTrack).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(within(first).getByRole("button", { name: "保存此曲" })).toBeEnabled());
     expect(within(second).getAllByRole("spinbutton").at(-1)).toHaveValue(222);
-    fireEvent.click(screen.getByRole("button", { name: "完成" }));
-    expect(screen.getByRole("alertdialog", { name: "配樂未保存" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "保存並離開" }));
-    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(updateBgmTrack).toHaveBeenCalledTimes(2));
     expect(updateBgmTrack.mock.calls.map(([t]) => [t.id, t.volumePercent])).toEqual([
       ["one", 111],
       ["two", 222],
@@ -72,27 +69,22 @@ describe("studio workflow regression", () => {
   it("protects source volume edits from background changes and saves only dirty ready tracks", async () => {
     const pending = { ...track("pending"), resolutionStatus: "NEEDS_LOCAL_FILE" as const };
     const initial = project([track("one"), pending]);
-    const onClose = vi.fn();
     const updateBgmTrack = vi.fn(async () => initial);
     const setSourceAudioVolume = vi.fn(async (n: number) => ({ ...initial, sourceAudioVolumePercent: n }));
     install({ getUserPreferences: bgmPrefs, updateBgmTrack, setSourceAudioVolume });
-    const view = render(
-      <BgmStudio project={initial} timelineDurationMs={20000} onProjectUpdated={vi.fn()} onClose={onClose} />,
-    );
+    const view = render(<BgmStudio project={initial} timelineDurationMs={20000} onProjectUpdated={vi.fn()} />);
     fireEvent.change(screen.getByLabelText("素材原音音量"), { target: { value: "150" } });
     view.rerender(
       <BgmStudio
         project={{ ...initial, bgmTracks: [...initial.bgmTracks, track("new")] }}
         timelineDurationMs={20000}
         onProjectUpdated={vi.fn()}
-        onClose={onClose}
       />,
     );
     expect(screen.getByLabelText("素材原音音量")).toHaveValue(150);
     expect(screen.getByText("03 · new.mp3")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "完成" }));
-    fireEvent.click(screen.getByRole("button", { name: "保存並離開" }));
-    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(setSourceAudioVolume).toHaveBeenCalled());
     expect(setSourceAudioVolume).toHaveBeenCalledWith(150);
     expect(updateBgmTrack).not.toHaveBeenCalled();
   });
@@ -169,17 +161,14 @@ describe("studio multi-step operation lifetime", () => {
     const updateBgmTrack = vi.fn().mockReturnValueOnce(pending).mockResolvedValue(initial);
     const setSourceAudioVolume = vi.fn(async () => initial);
     install({ getUserPreferences: bgmPrefs, updateBgmTrack, setSourceAudioVolume });
-    const view = render(
-      <BgmStudio project={initial} timelineDurationMs={20000} onProjectUpdated={vi.fn()} onClose={vi.fn()} />,
-    );
+    const view = render(<BgmStudio project={initial} timelineDurationMs={20000} onProjectUpdated={vi.fn()} />);
     for (const [i, name] of ["01 · one.mp3", "02 · two.mp3"].entries()) {
       fireEvent.change(within(screen.getByText(name).closest("article")!).getAllByRole("spinbutton").at(-1)!, {
         target: { value: String(100 + i) },
       });
     }
     fireEvent.change(screen.getByLabelText("素材原音音量"), { target: { value: "170" } });
-    fireEvent.click(screen.getByRole("button", { name: "完成" }));
-    fireEvent.click(screen.getByRole("button", { name: "保存並離開" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() => expect(updateBgmTrack).toHaveBeenCalledOnce());
     view.unmount();
     await act(async () => finish(initial));

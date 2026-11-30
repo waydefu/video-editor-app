@@ -2998,7 +2998,7 @@ describe("App source workflow", () => {
     fireEvent.click(upButtons[1]);
     await waitFor(() => expect(api.moveTimelineAsset).toHaveBeenCalledWith(secondVideo.id, 0));
     await chooseMoreItem(/配樂 \(1\)/);
-    let dialog = await screen.findByRole("dialog", { name: "配樂與混音" });
+    let dialog = await screen.findByRole("region", { name: "配樂與混音" });
     expect(within(dialog).getByLabelText("素材原音音量")).toHaveValue(80);
     const percentages = within(dialog).getAllByRole("spinbutton");
     fireEvent.change(percentages.at(-1)!, { target: { value: "200" } });
@@ -3006,7 +3006,7 @@ describe("App source workflow", () => {
     await waitFor(() =>
       expect(api.updateBgmTrack).toHaveBeenCalledWith(expect.objectContaining({ volumePercent: 200 })),
     );
-    fireEvent.click(within(dialog).getByRole("button", { name: "完成" }));
+    fireEvent.click(screen.getByRole("button", { name: "01 素材與順序" }));
     await chooseMoreItem(/CC 字幕/);
     dialog = await screen.findByRole("dialog", { name: "AI 字幕審核與 SRT" });
     fireEvent.click(within(dialog).getByRole("button", { name: /新增人工字幕/ }));
@@ -3036,7 +3036,7 @@ describe("App source workflow", () => {
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<App />);
     await chooseMoreItem(/^配樂/);
-    const dialog = await screen.findByRole("dialog", { name: "配樂與混音" });
+    const dialog = await screen.findByRole("region", { name: "配樂與混音" });
     fireEvent.click(within(dialog).getByRole("button", { name: "▶ 播放" }));
     await waitFor(() => expect(api.playBgmTrack).toHaveBeenCalledWith(bgm.id));
     fireEvent.click(within(dialog).getByRole("button", { name: "開啟位置" }));
@@ -3124,7 +3124,7 @@ describe("App source workflow", () => {
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<App />);
     await chooseMoreItem(/^配樂/);
-    const dialog = await screen.findByRole("dialog", { name: "配樂與混音" });
+    const dialog = await screen.findByRole("region", { name: "配樂與混音" });
     fireEvent.change(within(dialog).getByLabelText("YouTube 配樂參考連結"), {
       target: { value: "https://youtu.be/abc123XYZ" },
     });
@@ -3191,7 +3191,7 @@ describe("App source workflow", () => {
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<App />);
     await chooseMoreItem(/^配樂/);
-    const dialog = await screen.findByRole("dialog", { name: "配樂與混音" });
+    const dialog = await screen.findByRole("region", { name: "配樂與混音" });
     const tiktok = within(dialog).getByRole("checkbox", { name: /AI 同時搜尋 TikTok／抖音/ });
     fireEvent.click(tiktok);
     await waitFor(() =>
@@ -3218,9 +3218,9 @@ describe("App source workflow", () => {
       expect(api.addBgmYoutubeReferences).toHaveBeenCalledWith(["https://www.youtube.com/watch?v=abc123XYZ"]),
     );
     expect(within(dialog).getByText(/只供試聽與選曲/)).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole("button", { name: "完成" }));
+    fireEvent.click(screen.getByRole("button", { name: "01 素材與順序" }));
     await chooseMoreItem(/^配樂/);
-    const reopened = await screen.findByRole("dialog", { name: "配樂與混音" });
+    const reopened = await screen.findByRole("region", { name: "配樂與混音" });
     expect(await within(reopened).findByText(/City Walk/)).toBeInTheDocument();
   });
 
@@ -4354,7 +4354,7 @@ describe("App source workflow", () => {
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "05 浮水印" }));
-    const dialog = await screen.findByRole("dialog", { name: "浮水印設定" });
+    const dialog = await screen.findByRole("region", { name: "浮水印設定" });
     expect(within(dialog).getByLabelText("16:9 浮水印位置預覽")).toHaveTextContent("漫步");
     expect(within(dialog).getByLabelText("16:9 浮水印位置預覽")).toHaveTextContent("SceneryWalker");
     expect(within(dialog).getByLabelText("浮水印顯示週期秒數")).toHaveValue(360);
@@ -4362,7 +4362,7 @@ describe("App source workflow", () => {
     fireEvent.change(within(dialog).getByLabelText("浮水印顯示週期秒數"), { target: { value: "180" } });
     fireEvent.change(within(dialog).getByLabelText("浮水印顯示時間秒數"), { target: { value: "10" } });
     fireEvent.change(within(dialog).getByLabelText("中文浮水印文字"), { target: { value: "山海漫步" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "保存浮水印設定" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
     await waitFor(() =>
       expect(api.setWatermarkSettings).toHaveBeenCalledWith(
         expect.objectContaining({

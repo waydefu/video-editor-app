@@ -1,0 +1,254 @@
+/*
+ * Full-page workspaces (src/renderer/workspace/WorkspacePage.tsx).
+ * The page fills the viewport below the 48px top bar; header is fixed, body and aside scroll.
+ * Panels (direct children of the body) are separated by 8px.
+ */
+.ws-host {
+  height: calc(100vh - 48px);
+  min-height: 0;
+}
+.ws-page {
+  position: relative;
+  height: 100%;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  padding: 0 var(--page-gutter);
+  /* Cap the whole page (header actions, body and aside together) so wide screens don't stretch forms. */
+  width: 100%;
+  max-width: 1600px;
+  margin-inline: auto;
+}
+.ws-page__header {
+  min-height: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 0;
+}
+.ws-page__heading {
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.ws-page__heading h1 {
+  margin: 0;
+  font-size: var(--fs-2xl);
+  font-weight: 600;
+  line-height: var(--lh-page);
+}
+.ws-page__subtitle {
+  color: var(--t3);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-caption);
+}
+.ws-page__actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ws-page__main {
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding-bottom: var(--page-gutter);
+}
+.ws-page__main--aside {
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 380px);
+}
+.ws-page__body,
+.ws-page__aside {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ws-page__body > * {
+  flex: none;
+  margin: 0;
+}
+.ws-unsaved {
+  color: var(--warning, #f5a524);
+  font-weight: 600;
+}
+.ws-page__aside {
+  align-self: start;
+  max-height: 100%;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-card, 8px);
+  background: var(--s1);
+}
+.ws-note {
+  margin: 0;
+  padding: 0 4px;
+  color: var(--t3);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-caption);
+}
+@media (max-width: 1099px) {
+  .ws-page__main--aside {
+    grid-template-columns: minmax(0, 1fr);
+    overflow-y: auto;
+  }
+  .ws-page__body,
+  .ws-page__aside {
+    overflow: visible;
+  }
+}
+
+/* ---- 串連時間軸 overview (01 素材, read-only) ---- */
+.concat-timeline {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  margin: 0 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-card, 8px);
+  background: var(--s1);
+}
+.concat-timeline__header {
+  height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0 8px 0 12px;
+}
+.concat-timeline__header h2 {
+  margin: 0;
+  font-size: var(--fs-lg);
+  font-weight: 600;
+}
+.concat-timeline__summary,
+.concat-timeline__legend {
+  color: var(--t3);
+  font-size: var(--fs-xs);
+}
+.concat-timeline__summary {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.concat-timeline__legend i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin: 0 4px 0 8px;
+  border-radius: 50%;
+}
+.concat-timeline__legend i.is-video {
+  background: var(--media-video);
+}
+.concat-timeline__legend i.is-photo {
+  background: var(--media-photo);
+}
+.concat-timeline__legend i.is-bgm {
+  background: var(--media-bgm);
+}
+.concat-timeline__legend i.is-draft {
+  background: var(--warning, #f5a524);
+}
+.concat-timeline__body {
+  padding: 0 12px 8px;
+  display: grid;
+  gap: 2px;
+}
+.ctl-row {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+.ctl-row__label {
+  color: var(--t3);
+  font-size: var(--fs-xs);
+}
+.ctl-row__track {
+  position: relative;
+  height: 24px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.03);
+}
+.ctl-ruler .ctl-row__track {
+  height: 16px;
+  background: none;
+  overflow: visible;
+}
+.ctl-tick {
+  position: absolute;
+  top: 0;
+  padding-left: 3px;
+  border-left: 1px solid var(--line-strong);
+  color: var(--t3);
+  font-size: var(--fs-xs);
+  line-height: 16px;
+  white-space: nowrap;
+}
+.ctl-block {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  min-height: 0;
+  min-width: 2px;
+  padding: 0 4px;
+  overflow: hidden;
+  border: 0;
+  border-right: 1px solid var(--s1);
+  border-radius: 0;
+  color: var(--t1);
+  background: var(--s3);
+  font-size: var(--fs-xs);
+  line-height: 24px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ctl-block:disabled {
+  cursor: default;
+  opacity: 1;
+}
+/* The label is drawn from data-label so the text is not duplicated in the DOM. */
+.ctl-block::before {
+  content: attr(data-label);
+}
+.ctl-block:not(:disabled):hover {
+  background: #26394a;
+}
+.ctl-clip.is-video {
+  box-shadow: inset 0 3px 0 var(--media-video);
+}
+.ctl-clip.is-photo {
+  box-shadow: inset 0 3px 0 var(--media-photo);
+}
+.ctl-bgm {
+  box-shadow: inset 0 3px 0 var(--media-bgm);
+}
+.ctl-cue {
+  padding: 0;
+  border-right: 0;
+  border-radius: 2px;
+}
+.ctl-cue.is-confirmed {
+  background: rgba(63, 207, 142, 0.55);
+}
+.ctl-cue.is-draft {
+  background: rgba(245, 165, 36, 0.75);
+}
+.ctl-cue.is-rejected {
+  background: rgba(255, 122, 112, 0.55);
+}
+.ctl-block:focus-visible {
+  outline: 2px solid var(--focus-color, #60a5fa);
+  outline-offset: -2px;
+  z-index: 1;
+}

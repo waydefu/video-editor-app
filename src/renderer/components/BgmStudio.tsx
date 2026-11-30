@@ -10,23 +10,24 @@ import {
 import { formatDuration } from "../format";
 import { useProjectOperationLifetime } from "../project-operation-lifetime";
 import { TimecodeInput } from "./TimecodeInput";
-import { SafeDefaultButton } from "./SafeDefaultButton";
-import { useConfirm } from "../ui/ConfirmProvider";
+import { useConfirm, useConfirmChoice } from "../ui/ConfirmProvider";
+import { useWorkspaceLeaveGuard } from "../workspace/leave-guard";
+import { WorkspacePage } from "../workspace/WorkspacePage";
 import { userErrorMessage } from "../user-error";
 
 interface Props {
   project: ProjectManifest;
   timelineDurationMs: number;
   onProjectUpdated(project: ProjectManifest): void;
-  onClose(): void;
 }
 
 type EditableTrackField =
   "sourceInMs" | "sourceOutMs" | "timelineInMs" | "timelineOutMs" | "fadeInMs" | "fadeOutMs" | "volumePercent";
 type TrackPatch = Partial<Pick<BgmTrack, EditableTrackField>>;
 
-export function BgmStudio({ project, timelineDurationMs, onProjectUpdated, onClose }: Props) {
+export function BgmStudio({ project, timelineDurationMs, onProjectUpdated }: Props) {
   const confirm = useConfirm();
+  const choose = useConfirmChoice();
   const captureOperation = useProjectOperationLifetime(project.id);
   // Keep only the user's edited fields; other tracks and untouched metadata follow the newest project.
   const [trackPatches, setTrackPatches] = useState<Map<string, TrackPatch>>(() => new Map());
@@ -45,7 +46,6 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated, onClo
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
-  const [closePrompt, setClosePrompt] = useState(false);
 
   useEffect(() => {
     setSuggestionResult(project.musicSuggestionResult ? structuredClone(project.musicSuggestionResult) : undefined);
@@ -199,12 +199,24 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated, onClo
       setBusy(false);
     }
   };
-  const requestClose = () => {
-    if (busy || suggesting) return;
-    if (localDirty) setClosePrompt(true);
-    else onClose();
-  };
-  const saveAndClose = async () => {
+  useWorkspaceLeaveGuard(async () => {
+    if (!localDirty) return true;
+    const choice = await choose({
+      title: "配樂有未保存修改",
+      message: "繼續（切換步驟、復原／重做或更換專案）前，要保存本次未保存的配樂與素材原音設定，還是放棄？",
+      cancelLabel: "返回編輯",
+      confirmLabel: "放棄並繼續",
+      alternateLabel: "保存並繼續",
+      tone: "danger",
+    });
+    if (choice === "cancel") return false;
+    if (choice === "alternate") return saveAll();
+    setTrackPatches(new Map());
+    setSourceVolumeDraft(undefined);
+    return true;
+  });
+  /** Saves every draft; resolves false (staying on the page, error shown) when anything fails. */
+  const saveAll = async (): Promise<boolean> => {
     const isCurrent = captureOperation();
     setBusy(true);
     setError(undefined);
@@ -216,20 +228,21 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated, onClo
         );
         if (!current) throw new Error("未保存的配樂已不存在或不再可編輯，請確認專案後再離開。");
         latest = await window.sourceApp.updateBgmTrack({ ...current, ...patch });
-        if (!isCurrent()) return;
+        if (!isCurrent()) return false;
         onProjectUpdated(latest);
         clearTrackDraft(id);
       }
       if (sourceVolumeDraft !== undefined) {
         const updated = await window.sourceApp.setSourceAudioVolume(sourceVolumeDraft);
-        if (!isCurrent()) return;
+        if (!isCurrent()) return false;
         onProjectUpdated(updated);
         setSourceVolumeDraft(undefined);
       }
-      setClosePrompt(false);
-      onClose();
+      setNotice("配樂與素材原音設定已保存。");
+      return true;
     } catch (reason) {
       report(reason);
+      return false;
     } finally {
       setBusy(false);
     }
@@ -304,409 +317,378 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated, onClo
   };
 
   return (
-    <div className="modal-backdrop studio-backdrop" role="presentation">
-      <section className="editor-modal bgm-modal" role="dialog" aria-modal="true" aria-label="配樂與混音">
-        <header className="modal-header">
-          <div>
-            <span className="eyebrow">BGM · 唯讀來源</span>
-            <h2>配樂與混音</h2>
-          </div>
-          <button className="icon-button" onClick={requestClose} disabled={busy || suggesting} aria-label="關閉">
-            ×
+    <WorkspacePage
+      className="bgm-page"
+      title="配樂與混音"
+      subtitle={localDirty ? <span className="ws-unsaved">未保存</span> : "本機 MP3 唯讀，不會被修改"}
+      actions={
+        <button
+          type="button"
+          className="btn btn--primary btn--md"
+          disabled={busy || suggesting || !localDirty}
+          onClick={() => void saveAll()}
+        >
+          保存
+        </button>
+      }
+    >
+      <div className="studio-summary bgm-summary">
+        <div>
+          <span>目前影片時間基準</span>
+          <strong>{formatDuration(timelineDurationMs)}</strong>
+        </div>
+        <div className="source-volume-control">
+          <label>
+            素材原音預設
+            <input
+              aria-label="素材原音音量"
+              type="number"
+              min="0"
+              max={MAX_MIX_VOLUME_PERCENT}
+              value={sourceVolume}
+              disabled={busy}
+              onChange={(event) => setSourceVolumeDraft(Number(event.target.value))}
+            />
+            <span>%</span>
+          </label>
+          <button className="btn btn--secondary btn--md" disabled={busy} onClick={() => void saveSourceVolume()}>
+            保存原音
           </button>
-        </header>
-        <div className="editor-modal-body">
-          <div className="studio-summary bgm-summary">
-            <div>
-              <span>目前影片時間基準</span>
-              <strong>{formatDuration(timelineDurationMs)}</strong>
-            </div>
-            <div className="source-volume-control">
-              <label>
-                素材原音預設
-                <input
-                  aria-label="素材原音音量"
-                  type="number"
-                  min="0"
-                  max={MAX_MIX_VOLUME_PERCENT}
-                  value={sourceVolume}
-                  disabled={busy}
-                  onChange={(event) => setSourceVolumeDraft(Number(event.target.value))}
-                />
-                <span>%</span>
-              </label>
-              <button className="secondary-button" disabled={busy} onClick={() => void saveSourceVolume()}>
-                保存原音
-              </button>
-            </div>
+        </div>
+        <p>
+          新專案素材原音預設 100%、新配樂預設 35%；兩者可在 0–300% 調整。舊專案有效的 80% 等設定會保留。混合後仍套用
+          0.95 峰值限制器，因此 300% 是數位增益上限，不保證聽感三倍。
+        </p>
+      </div>
+      <section className="music-suggestion-panel" aria-label="AI 配樂建議">
+        <div className="music-suggestion-heading">
+          <div>
+            <span className="eyebrow">AI 音樂搜尋</span>
+            <h3>依影片主題找配樂</h3>
             <p>
-              新專案素材原音預設 100%、新配樂預設 35%；兩者可在 0–300% 調整。舊專案有效的 80% 等設定會保留。混合後仍套用
-              0.95 峰值限制器，因此 300% 是數位增益上限，不保證聽感三倍。
+              目前主題：
+              {project.aiStoryContext.topic ||
+                project.aiStoryContext.storySummary ||
+                project.aiStoryContext.locations.join("、") ||
+                "尚未填寫；請先到 AI 帳號／故事設定補充主題。"}
             </p>
           </div>
-          <section className="music-suggestion-panel" aria-label="AI 配樂建議">
-            <div className="music-suggestion-heading">
-              <div>
-                <span className="eyebrow">AI 音樂搜尋</span>
-                <h3>依影片主題找配樂</h3>
-                <p>
-                  目前主題：
-                  {project.aiStoryContext.topic ||
-                    project.aiStoryContext.storySummary ||
-                    project.aiStoryContext.locations.join("、") ||
-                    "尚未填寫；請先到 AI 帳號／故事設定補充主題。"}
-                </p>
-              </div>
-              <div className="music-suggestion-controls">
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={royaltyFreeOnly}
-                    onChange={(event) => setRoyaltyFreeSearch(event.target.checked)}
-                  />
-                  只搜尋有 royalty-free／授權線索的音樂
-                </label>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={includeTikTokTrending}
-                    onChange={(event) => setTikTokSearch(event.target.checked)}
-                  />
-                  AI 同時搜尋 TikTok／抖音近期熱門音樂
-                </label>
-                <div>
-                  <button
-                    className="secondary-button"
-                    disabled={suggesting || busy}
-                    onClick={() => void suggestMusic()}
-                  >
-                    {suggesting ? "搜尋中…" : "產生多個試聽建議"}
-                  </button>
-                  {suggesting && (
-                    <button className="secondary-button" onClick={() => void window.sourceApp.cancelMusicSuggestions()}>
-                      取消
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-            <p className="music-rights-note">
-              即時結果只供試聽與選曲，不代表已取得 YouTube、TikTok、商用或影音同步授權；正式輸出仍須連結自有或已授權
-              MP3。
-            </p>
-            {suggestionResult && (
-              <div className="music-suggestion-results">
-                <header>
-                  <span>
-                    {suggestionResult.provider === "OPENAI_API" ? "OpenAI 即時 Web Search" : "Codex／ChatGPT 登入搜尋"}
-                  </span>
-                  <time>{new Date(suggestionResult.generatedAt).toLocaleString("zh-TW")}</time>
-                </header>
-                <div>
-                  {suggestionResult.suggestions.map((suggestion) => (
-                    <article
-                      key={suggestion.id}
-                      className={`music-suggestion-card platform-${suggestion.platform.toLowerCase()}`}
-                    >
-                      <div>
-                        <span className="music-platform">
-                          {suggestion.platform === "YOUTUBE" ? "YouTube" : "TikTok／抖音趨勢"}
-                        </span>
-                        <strong>
-                          {suggestion.title}
-                          {suggestion.artist ? ` · ${suggestion.artist}` : ""}
-                        </strong>
-                        <p>{suggestion.reason}</p>
-                        {suggestion.rightsEvidence && <small>授權線索：{suggestion.rightsEvidence}</small>}
-                        {suggestion.trendEvidence && (
-                          <small>
-                            {suggestion.trendEvidence}
-                            {suggestion.observedAt ? `（${suggestion.observedAt}）` : ""}
-                          </small>
-                        )}
-                      </div>
-                      <nav aria-label={`${suggestion.title} 操作`}>
-                        <button
-                          className="secondary-button"
-                          onClick={() =>
-                            void window.sourceApp.openMusicSuggestion(suggestion.auditionUrl).catch(report)
-                          }
-                        >
-                          ▶ 開啟試聽
-                        </button>
-                        {suggestion.evidenceUrl !== suggestion.auditionUrl && (
-                          <button
-                            onClick={() =>
-                              void window.sourceApp.openMusicSuggestion(suggestion.evidenceUrl).catch(report)
-                            }
-                          >
-                            查看來源
-                          </button>
-                        )}
-                        {suggestion.platform === "YOUTUBE" && (
-                          <button disabled={busy} onClick={() => void addSuggestedReference(suggestion)}>
-                            加入參考
-                          </button>
-                        )}
-                      </nav>
-                    </article>
-                  ))}
-                </div>
-                {suggestionResult.warnings.length > 0 && (
-                  <details>
-                    <summary>授權／搜尋提醒（{suggestionResult.warnings.length}）</summary>
-                    <ul>
-                      {suggestionResult.warnings.map((warning) => (
-                        <li key={warning}>{warning}</li>
-                      ))}
-                    </ul>
-                  </details>
-                )}
-              </div>
-            )}
-          </section>
-          <section className="bgm-import-panel">
-            <div>
-              <h3>加入本機 MP3</h3>
-              <p>可一次選擇多首；依選取順序接在目前配樂後方。來源唯讀。</p>
-              <button className="secondary-button" disabled={busy} onClick={() => void add()}>
-                ＋ 加入 MP3
-              </button>
-            </div>
-            <div>
-              <h3>YouTube 連結參考</h3>
-              <p>
-                每行一個或用空格分隔。App 不會操控第三方轉檔站、關閉廣告或擷取未授權音訊；請指定自有／已授權 MP3，或從
-                YouTube Audio Library 正式下載。
-              </p>
-              <textarea
-                aria-label="YouTube 配樂參考連結"
-                value={youtubeUrls}
-                onChange={(event) => setYoutubeUrls(event.target.value)}
-                placeholder="https://www.youtube.com/watch?v=…"
+          <div className="music-suggestion-controls">
+            <label>
+              <input
+                type="checkbox"
+                checked={royaltyFreeOnly}
+                onChange={(event) => setRoyaltyFreeSearch(event.target.checked)}
               />
-              <div className="bgm-reference-actions">
-                <button
-                  className="secondary-button"
-                  disabled={busy || !youtubeUrls.trim()}
-                  onClick={() => void addYoutube()}
-                >
-                  加入連結參考
+              只搜尋有 royalty-free／授權線索的音樂
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={includeTikTokTrending}
+                onChange={(event) => setTikTokSearch(event.target.checked)}
+              />
+              AI 同時搜尋 TikTok／抖音近期熱門音樂
+            </label>
+            <div>
+              <button className="secondary-button" disabled={suggesting || busy} onClick={() => void suggestMusic()}>
+                {suggesting ? "搜尋中…" : "產生多個試聽建議"}
+              </button>
+              {suggesting && (
+                <button className="secondary-button" onClick={() => void window.sourceApp.cancelMusicSuggestions()}>
+                  取消
                 </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void window.sourceApp.openYoutubeAudioLibrary().catch(report)}
-                >
-                  開啟 YouTube Audio Library
-                </button>
-              </div>
+              )}
             </div>
-          </section>
-          <div className="bgm-list-toolbar">
-            <span>{drafts.length} 首／筆，輸出會依清單與 Timeline 設定混入正片及片頭</span>
-            {trackPatches.size > 0 && <small>請先保存已編輯的曲目，再調整配樂順序。</small>}
-            <button
-              className="secondary-button"
-              disabled={busy || trackPatches.size > 0 || !drafts.length}
-              onClick={() => void sequence()}
-            >
-              依清單連續排列
-            </button>
           </div>
-          {!drafts.length ? (
-            <div className="empty-mini">尚未加入配樂。影片原音預設以 100% 輸出，仍可由每個素材的音量區段覆寫。</div>
-          ) : (
-            <div className="bgm-list">
-              {drafts.map((track, index) => (
+        </div>
+        <p className="music-rights-note">
+          即時結果只供試聽與選曲，不代表已取得 YouTube、TikTok、商用或影音同步授權；正式輸出仍須連結自有或已授權 MP3。
+        </p>
+        {suggestionResult && (
+          <div className="music-suggestion-results">
+            <header>
+              <span>
+                {suggestionResult.provider === "OPENAI_API" ? "OpenAI 即時 Web Search" : "Codex／ChatGPT 登入搜尋"}
+              </span>
+              <time>{new Date(suggestionResult.generatedAt).toLocaleString("zh-TW")}</time>
+            </header>
+            <div>
+              {suggestionResult.suggestions.map((suggestion) => (
                 <article
-                  className={`bgm-track ${track.resolutionStatus === "NEEDS_LOCAL_FILE" ? "is-pending" : ""}`}
-                  key={track.id}
+                  key={suggestion.id}
+                  className={`music-suggestion-card platform-${suggestion.platform.toLowerCase()}`}
                 >
-                  <header>
-                    <div>
-                      <strong>
-                        {String(index + 1).padStart(2, "0")} · {track.fileName}
-                      </strong>
-                      <small title={track.sourcePath || track.sourceUrl}>{track.sourcePath || track.sourceUrl}</small>
-                      <span>
-                        {track.resolutionStatus === "NEEDS_LOCAL_FILE"
-                          ? "待指定授權 MP3 · 尚不可輸出"
-                          : `曲長 ${formatDuration(track.durationMs)} · 來源唯讀 · 音量 ${track.volumePercent}%`}
-                      </span>
-                      {track.resolutionStatus !== "NEEDS_LOCAL_FILE" && (
-                        <nav className="bgm-file-actions" aria-label={`${track.fileName} 檔案操作`}>
-                          <button type="button" disabled={busy} onClick={() => void runFileAction(track, "PLAY")}>
-                            ▶ 播放
-                          </button>
-                          <button type="button" disabled={busy} onClick={() => void runFileAction(track, "REVEAL")}>
-                            開啟位置
-                          </button>
-                          <button type="button" disabled={busy} onClick={() => void runFileAction(track, "COPY")}>
-                            複製路徑
-                          </button>
-                        </nav>
-                      )}
-                    </div>
-                    <div>
+                  <div>
+                    <span className="music-platform">
+                      {suggestion.platform === "YOUTUBE" ? "YouTube" : "TikTok／抖音趨勢"}
+                    </span>
+                    <strong>
+                      {suggestion.title}
+                      {suggestion.artist ? ` · ${suggestion.artist}` : ""}
+                    </strong>
+                    <p>{suggestion.reason}</p>
+                    {suggestion.rightsEvidence && <small>授權線索：{suggestion.rightsEvidence}</small>}
+                    {suggestion.trendEvidence && (
+                      <small>
+                        {suggestion.trendEvidence}
+                        {suggestion.observedAt ? `（${suggestion.observedAt}）` : ""}
+                      </small>
+                    )}
+                  </div>
+                  <nav aria-label={`${suggestion.title} 操作`}>
+                    <button
+                      className="secondary-button"
+                      onClick={() => void window.sourceApp.openMusicSuggestion(suggestion.auditionUrl).catch(report)}
+                    >
+                      ▶ 開啟試聽
+                    </button>
+                    {suggestion.evidenceUrl !== suggestion.auditionUrl && (
                       <button
-                        disabled={busy || trackPatches.size > 0 || index === 0}
-                        onClick={() => void move(track, index, -1)}
+                        onClick={() => void window.sourceApp.openMusicSuggestion(suggestion.evidenceUrl).catch(report)}
                       >
-                        上移
+                        查看來源
                       </button>
-                      <button
-                        disabled={busy || trackPatches.size > 0 || index === drafts.length - 1}
-                        onClick={() => void move(track, index, 1)}
-                      >
-                        下移
+                    )}
+                    {suggestion.platform === "YOUTUBE" && (
+                      <button disabled={busy} onClick={() => void addSuggestedReference(suggestion)}>
+                        加入參考
                       </button>
-                      <button disabled={busy} onClick={() => void remove(track)}>
-                        移除
-                      </button>
-                    </div>
-                  </header>
-                  {track.resolutionStatus === "NEEDS_LOCAL_FILE" ? (
-                    <div className="bgm-rights-resolution">
-                      <label>
-                        <input
-                          type="checkbox"
-                          checked={rightsConfirmed[track.id] === true}
-                          onChange={(event) =>
-                            setRightsConfirmed((current) => ({ ...current, [track.id]: event.target.checked }))
-                          }
-                        />
-                        我確認將指定的 MP3 是自有、已授權，或由 YouTube Audio Library 正式下載
-                      </label>
-                      <button
-                        className="secondary-button"
-                        disabled={busy || rightsConfirmed[track.id] !== true}
-                        onClick={() => void resolve(track)}
-                      >
-                        指定本機授權 MP3…
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="bgm-fields">
-                      <label>
-                        在時間軸的開始
-                        <TimecodeInput
-                          label={`${track.fileName} 在時間軸的開始`}
-                          disabled={busy}
-                          valueMs={track.timelineInMs}
-                          maxMs={timelineDurationMs}
-                          onChange={(value) => patchTrack(track.id, "timelineInMs", value / 1000)}
-                        />
-                      </label>
-                      <label>
-                        在時間軸的結束
-                        <TimecodeInput
-                          label={`${track.fileName} 在時間軸的結束`}
-                          disabled={busy}
-                          valueMs={track.timelineOutMs}
-                          maxMs={timelineDurationMs}
-                          onChange={(value) => patchTrack(track.id, "timelineOutMs", value / 1000)}
-                        />
-                      </label>
-                      <label>
-                        來源入點 IN
-                        <TimecodeInput
-                          label={`${track.fileName} 來源入點 IN`}
-                          disabled={busy}
-                          valueMs={track.sourceInMs}
-                          maxMs={track.durationMs}
-                          onChange={(value) => patchTrack(track.id, "sourceInMs", value / 1000)}
-                        />
-                      </label>
-                      <label>
-                        來源出點 OUT
-                        <TimecodeInput
-                          label={`${track.fileName} 來源出點 OUT`}
-                          disabled={busy}
-                          valueMs={track.sourceOutMs}
-                          maxMs={track.durationMs}
-                          onChange={(value) => patchTrack(track.id, "sourceOutMs", value / 1000)}
-                        />
-                      </label>
-                      <label>
-                        淡入
-                        <TimecodeInput
-                          label={`${track.fileName} 淡入`}
-                          disabled={busy}
-                          valueMs={track.fadeInMs}
-                          maxMs={track.durationMs}
-                          onChange={(value) => patchTrack(track.id, "fadeInMs", value / 1000)}
-                        />
-                      </label>
-                      <label>
-                        淡出
-                        <TimecodeInput
-                          label={`${track.fileName} 淡出`}
-                          disabled={busy}
-                          valueMs={track.fadeOutMs}
-                          maxMs={track.durationMs}
-                          onChange={(value) => patchTrack(track.id, "fadeOutMs", value / 1000)}
-                        />
-                      </label>
-                      <label>
-                        音量
-                        <input
-                          type="number"
-                          min="0"
-                          max={MAX_MIX_VOLUME_PERCENT}
-                          disabled={busy}
-                          value={track.volumePercent}
-                          onChange={(e) => patchPercent(track.id, Number(e.target.value))}
-                        />
-                        <span>%</span>
-                      </label>
-                      <button className="save-track-button" disabled={busy} onClick={() => void save(track)}>
-                        保存此曲
-                      </button>
-                    </div>
-                  )}
+                    )}
+                  </nav>
                 </article>
               ))}
             </div>
-          )}
-          {notice && <div className="notice success">{notice}</div>}
-          {error && (
-            <div className="notice error" role="alert">
-              {error}
-            </div>
-          )}
-        </div>
-        <footer className="settings-footer">
-          <p>本機 MP3 不會被修改；待補、離線或不存在會阻擋影片輸出並指出曲名。YouTube 連結只作來源與授權紀錄。</p>
-          <button className="primary-button" disabled={busy || suggesting} onClick={requestClose}>
-            完成
-          </button>
-        </footer>
-        {closePrompt && (
-          <div className="inline-close-guard" role="alertdialog" aria-label="配樂未保存">
-            <strong>配樂有未保存修改</strong>
-            <p>要先保存本次未保存的配樂及素材原音設定再離開，還是放棄這次修改？</p>
-            <button className="primary-button" disabled={busy} onClick={() => void saveAndClose()}>
-              保存並離開
-            </button>
-            <button
-              className="danger-secondary-button"
-              disabled={busy}
-              onClick={() => {
-                setTrackPatches(new Map());
-                setSourceVolumeDraft(undefined);
-                setClosePrompt(false);
-                onClose();
-              }}
-            >
-              放棄並離開
-            </button>
-            <SafeDefaultButton className="secondary-button" disabled={busy} onClick={() => setClosePrompt(false)}>
-              返回編輯
-            </SafeDefaultButton>
+            {suggestionResult.warnings.length > 0 && (
+              <details>
+                <summary>授權／搜尋提醒（{suggestionResult.warnings.length}）</summary>
+                <ul>
+                  {suggestionResult.warnings.map((warning) => (
+                    <li key={warning}>{warning}</li>
+                  ))}
+                </ul>
+              </details>
+            )}
           </div>
         )}
       </section>
-    </div>
+      <section className="bgm-import-panel">
+        <div>
+          <h3>加入本機 MP3</h3>
+          <p>可一次選擇多首；依選取順序接在目前配樂後方。來源唯讀。</p>
+          <button className="secondary-button" disabled={busy} onClick={() => void add()}>
+            ＋ 加入 MP3
+          </button>
+        </div>
+        <div>
+          <h3>YouTube 連結參考</h3>
+          <p>
+            每行一個或用空格分隔。App 不會操控第三方轉檔站、關閉廣告或擷取未授權音訊；請指定自有／已授權 MP3，或從
+            YouTube Audio Library 正式下載。
+          </p>
+          <textarea
+            aria-label="YouTube 配樂參考連結"
+            value={youtubeUrls}
+            onChange={(event) => setYoutubeUrls(event.target.value)}
+            placeholder="https://www.youtube.com/watch?v=…"
+          />
+          <div className="bgm-reference-actions">
+            <button
+              className="secondary-button"
+              disabled={busy || !youtubeUrls.trim()}
+              onClick={() => void addYoutube()}
+            >
+              加入連結參考
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void window.sourceApp.openYoutubeAudioLibrary().catch(report)}
+            >
+              開啟 YouTube Audio Library
+            </button>
+          </div>
+        </div>
+      </section>
+      <div className="bgm-list-toolbar">
+        <span>{drafts.length} 首／筆，輸出會依清單與 Timeline 設定混入正片及片頭</span>
+        {trackPatches.size > 0 && <small>請先保存已編輯的曲目，再調整配樂順序。</small>}
+        <button
+          className="secondary-button"
+          disabled={busy || trackPatches.size > 0 || !drafts.length}
+          onClick={() => void sequence()}
+        >
+          依清單連續排列
+        </button>
+      </div>
+      {!drafts.length ? (
+        <div className="empty-mini">尚未加入配樂。影片原音預設以 100% 輸出，仍可由每個素材的音量區段覆寫。</div>
+      ) : (
+        <div className="bgm-list">
+          {drafts.map((track, index) => (
+            <article
+              className={`bgm-track ${track.resolutionStatus === "NEEDS_LOCAL_FILE" ? "is-pending" : ""}`}
+              key={track.id}
+            >
+              <header>
+                <div>
+                  <strong>
+                    {String(index + 1).padStart(2, "0")} · {track.fileName}
+                  </strong>
+                  <small title={track.sourcePath || track.sourceUrl}>{track.sourcePath || track.sourceUrl}</small>
+                  <span>
+                    {track.resolutionStatus === "NEEDS_LOCAL_FILE"
+                      ? "待指定授權 MP3 · 尚不可輸出"
+                      : `曲長 ${formatDuration(track.durationMs)} · 來源唯讀 · 音量 ${track.volumePercent}%`}
+                  </span>
+                  {track.resolutionStatus !== "NEEDS_LOCAL_FILE" && (
+                    <nav className="bgm-file-actions" aria-label={`${track.fileName} 檔案操作`}>
+                      <button type="button" disabled={busy} onClick={() => void runFileAction(track, "PLAY")}>
+                        ▶ 播放
+                      </button>
+                      <button type="button" disabled={busy} onClick={() => void runFileAction(track, "REVEAL")}>
+                        開啟位置
+                      </button>
+                      <button type="button" disabled={busy} onClick={() => void runFileAction(track, "COPY")}>
+                        複製路徑
+                      </button>
+                    </nav>
+                  )}
+                </div>
+                <div>
+                  <button
+                    disabled={busy || trackPatches.size > 0 || index === 0}
+                    onClick={() => void move(track, index, -1)}
+                  >
+                    上移
+                  </button>
+                  <button
+                    disabled={busy || trackPatches.size > 0 || index === drafts.length - 1}
+                    onClick={() => void move(track, index, 1)}
+                  >
+                    下移
+                  </button>
+                  <button disabled={busy} onClick={() => void remove(track)}>
+                    移除
+                  </button>
+                </div>
+              </header>
+              {track.resolutionStatus === "NEEDS_LOCAL_FILE" ? (
+                <div className="bgm-rights-resolution">
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={rightsConfirmed[track.id] === true}
+                      onChange={(event) =>
+                        setRightsConfirmed((current) => ({ ...current, [track.id]: event.target.checked }))
+                      }
+                    />
+                    我確認將指定的 MP3 是自有、已授權，或由 YouTube Audio Library 正式下載
+                  </label>
+                  <button
+                    className="secondary-button"
+                    disabled={busy || rightsConfirmed[track.id] !== true}
+                    onClick={() => void resolve(track)}
+                  >
+                    指定本機授權 MP3…
+                  </button>
+                </div>
+              ) : (
+                <div className="bgm-fields">
+                  <label>
+                    在時間軸的開始
+                    <TimecodeInput
+                      label={`${track.fileName} 在時間軸的開始`}
+                      disabled={busy}
+                      valueMs={track.timelineInMs}
+                      maxMs={timelineDurationMs}
+                      onChange={(value) => patchTrack(track.id, "timelineInMs", value / 1000)}
+                    />
+                  </label>
+                  <label>
+                    在時間軸的結束
+                    <TimecodeInput
+                      label={`${track.fileName} 在時間軸的結束`}
+                      disabled={busy}
+                      valueMs={track.timelineOutMs}
+                      maxMs={timelineDurationMs}
+                      onChange={(value) => patchTrack(track.id, "timelineOutMs", value / 1000)}
+                    />
+                  </label>
+                  <label>
+                    來源入點 IN
+                    <TimecodeInput
+                      label={`${track.fileName} 來源入點 IN`}
+                      disabled={busy}
+                      valueMs={track.sourceInMs}
+                      maxMs={track.durationMs}
+                      onChange={(value) => patchTrack(track.id, "sourceInMs", value / 1000)}
+                    />
+                  </label>
+                  <label>
+                    來源出點 OUT
+                    <TimecodeInput
+                      label={`${track.fileName} 來源出點 OUT`}
+                      disabled={busy}
+                      valueMs={track.sourceOutMs}
+                      maxMs={track.durationMs}
+                      onChange={(value) => patchTrack(track.id, "sourceOutMs", value / 1000)}
+                    />
+                  </label>
+                  <label>
+                    淡入
+                    <TimecodeInput
+                      label={`${track.fileName} 淡入`}
+                      disabled={busy}
+                      valueMs={track.fadeInMs}
+                      maxMs={track.durationMs}
+                      onChange={(value) => patchTrack(track.id, "fadeInMs", value / 1000)}
+                    />
+                  </label>
+                  <label>
+                    淡出
+                    <TimecodeInput
+                      label={`${track.fileName} 淡出`}
+                      disabled={busy}
+                      valueMs={track.fadeOutMs}
+                      maxMs={track.durationMs}
+                      onChange={(value) => patchTrack(track.id, "fadeOutMs", value / 1000)}
+                    />
+                  </label>
+                  <label>
+                    音量
+                    <input
+                      type="number"
+                      min="0"
+                      max={MAX_MIX_VOLUME_PERCENT}
+                      disabled={busy}
+                      value={track.volumePercent}
+                      onChange={(e) => patchPercent(track.id, Number(e.target.value))}
+                    />
+                    <span>%</span>
+                  </label>
+                  <button
+                    className="btn btn--secondary btn--md save-track-button"
+                    disabled={busy}
+                    onClick={() => void save(track)}
+                  >
+                    保存此曲
+                  </button>
+                </div>
+              )}
+            </article>
+          ))}
+        </div>
+      )}
+      {notice && <div className="notice success">{notice}</div>}
+      {error && (
+        <div className="notice error" role="alert">
+          {error}
+        </div>
+      )}
+      <p className="ws-note">
+        本機 MP3 不會被修改；待補、離線或不存在會阻擋影片輸出並指出曲名。YouTube 連結只作來源與授權紀錄。
+      </p>
+    </WorkspacePage>
   );
 }
