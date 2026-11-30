@@ -3,6 +3,8 @@ import { formatDuration } from "../../format";
 import { cueScope, statusLabel } from "./helpers";
 import type { SubtitleStudioModel } from "./useSubtitleStudioModel";
 
+/** "0:05" style ruler label; formatDuration(0) would print a dash. */
+const tickLabel = (ms: number) => `${Math.floor(ms / 60_000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
 const TICK_STEPS_S = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600];
 
 /**
@@ -49,7 +51,7 @@ export function CueTimeline({
         <div className="subtitle-timeline__ruler" aria-hidden="true">
           {ticks.map((tick) => (
             <span key={tick} style={{ left: pct(tick) }}>
-              {formatDuration(tick)}
+              {tickLabel(tick)}
             </span>
           ))}
         </div>

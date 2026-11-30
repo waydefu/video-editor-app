@@ -32,9 +32,12 @@ export function StudioFooter({
 >) {
   return (
     <div className="subtitle-footer">
-      <p className="subtitle-footer__note">
+      <p
+        className="subtitle-footer__note"
+        title="AI 新字幕只會建立待確認草稿；確認後才可成為正式 SRT。素材換序或插入時會依目前疊化秒數同步搬移字幕。"
+      >
         <IconInfo />
-        確認、取消確認、移動與刪除都會立即保存；來源保持唯讀。
+        AI 新字幕只會建立待確認草稿；確認後才可成為正式 SRT。確認、取消確認、移動與刪除都會立即保存；來源保持唯讀。
       </p>
       <div>
         {selectedScopes.length !== 1 && (

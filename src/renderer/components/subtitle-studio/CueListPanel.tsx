@@ -152,7 +152,7 @@ export function CueListPanel(model: CueListModel) {
                 onClick={() => void toggleAllConfirmation()}
               >
                 <IconCheckCheck />
-                {allVisibleConfirmed ? "全部取消確認" : "全部確認"}
+                <span className="btn-label">{allVisibleConfirmed ? "全部取消確認" : "全部確認"}</span>
               </button>
             </div>
           )}

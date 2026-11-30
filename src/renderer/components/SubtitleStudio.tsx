@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { StandaloneSubtitleReview } from "./StandaloneSubtitleReview";
 import { phaseLabel, previewPhaseLabel } from "./subtitle-studio/helpers";
 import { SharedIntroPreviewHistory } from "./SharedIntroPreviewHistory";
@@ -41,6 +41,26 @@ export function SubtitleStudio(props: SubtitleStudioProps) {
     });
   });
 
+  // Save confirmations are transient: they fade out instead of holding a row of the page.
+  useEffect(() => {
+    if (!m.notice) return;
+    const timer = window.setTimeout(() => m.setNotice(undefined), 6_000);
+    return () => window.clearTimeout(timer);
+  }, [m.notice]);
+
+  // Esc closes the drawer (never the page).
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (event.target instanceof Element && event.target.closest("[role=dialog], [role=alertdialog]")) return;
+      event.preventDefault();
+      setDrawerOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [drawerOpen]);
+
   const drawer = (
     <>
       <header className="subtitle-ai-drawer__header">
@@ -78,13 +98,30 @@ export function SubtitleStudio(props: SubtitleStudioProps) {
       className="subtitle-page"
       title="字幕審核"
       subtitle={
-        <span title="AI 新字幕只會建立待確認草稿；確認後才可成為正式 SRT。">
-          AI 新字幕只會建立待確認草稿；確認後才可成為正式 SRT。素材換序或插入時會依目前{" "}
-          {project.timelineTransitionSeconds} 秒疊化同步搬移字幕。
-        </span>
+        <SubtitleContextBar
+          analysisVideo={m.analysisVideo}
+          busy={busy}
+          chooseAnalysisVideo={m.chooseAnalysisVideo}
+          generating={generating}
+          project={project}
+          scope={m.scope}
+          timelineDurationMs={m.timelineDurationMs}
+          updateScope={m.updateScope}
+        />
       }
       actions={
         <>
+          {unsaved ? (
+            <span className="subtitle-save-state is-dirty" role="status">
+              未保存
+            </span>
+          ) : (
+            m.notice && (
+              <span className="subtitle-save-state" role="status" title={m.notice}>
+                {m.notice}
+              </span>
+            )
+          )}
           <button
             type="button"
             className="btn btn--secondary btn--md"
@@ -139,16 +176,6 @@ export function SubtitleStudio(props: SubtitleStudioProps) {
           body.scrollTo({ top, behavior: "smooth" });
         }}
       >
-        <SubtitleContextBar
-          analysisVideo={m.analysisVideo}
-          busy={busy}
-          chooseAnalysisVideo={m.chooseAnalysisVideo}
-          generating={generating}
-          project={project}
-          scope={m.scope}
-          timelineDurationMs={m.timelineDurationMs}
-          updateScope={m.updateScope}
-        />
         {m.standaloneWorkspace && (
           <StandaloneSubtitleReview
             key={m.standaloneWorkspace.id}
@@ -277,11 +304,6 @@ export function SubtitleStudio(props: SubtitleStudioProps) {
             {m.introOpenAiCount === 0
               ? "目前片頭挑選是本機畫面統計備援，不能視為 AI 連線成功。"
               : "字幕仍會重新依畫面與故事背景建立草稿。"}
-          </div>
-        )}
-        {m.notice && (
-          <div className="subtitle-result-notice" role="status">
-            {m.notice}
           </div>
         )}
         <div className="subtitle-review-layout">

@@ -213,6 +213,34 @@ describe("SubtitleStudio characterization", () => {
       expect(screen.getByRole("button", { name: "選取字幕 排掉" })).toBeInTheDocument();
     });
 
+    it("closes the drawer on Escape", () => {
+      setup([makeCue("a", 0, "字幕")]);
+      openAiDrawer();
+      expect(screen.getByRole("complementary", { name: "AI 設定" })).toBeInTheDocument();
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(screen.queryByRole("complementary", { name: "AI 設定" })).not.toBeInTheDocument();
+    });
+
+    it("shows 未保存 while dirty, and typing the original text back leaves nothing to save", () => {
+      setup([makeCue("a", 0, "字幕")]);
+      const editor = screen.getByLabelText("直接編輯第 1 筆字幕");
+      expect(screen.queryByText("未保存")).not.toBeInTheDocument();
+      fireEvent.change(editor, { target: { value: "改過" } });
+      expect(screen.getByText("未保存")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "保存未確認修改" })).toBeEnabled();
+      fireEvent.change(editor, { target: { value: "字幕" } });
+      expect(screen.queryByText("未保存")).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "保存未確認修改" })).toBeDisabled();
+    });
+
+    it("labels the timeline's zero tick 0:00", () => {
+      const { rendered } = setup([makeCue("a", 0, "字幕")]);
+      const ticks = [...rendered.container.querySelectorAll(".subtitle-timeline__ruler span")].map(
+        (n) => n.textContent,
+      );
+      expect(ticks[0]).toBe("0:00");
+    });
+
     it("selects a cue from its block on the timeline", () => {
       setup([makeCue("a", 0, "甲"), makeCue("b", 3_000, "乙")]);
       fireEvent.click(screen.getByRole("button", { name: /^時間軸字幕 乙/ }));

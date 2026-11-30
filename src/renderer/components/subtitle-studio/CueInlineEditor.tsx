@@ -99,6 +99,9 @@ export function CueInlineEditor({
   } = model;
   const disabled = busy || generating || buildingPreview;
   const movable = cue.reviewStatus !== "REJECTED";
+  const lineWidth = cue.lineWidthChars ?? defaultSubtitleLineWidth(cue.text);
+  const posY = cue.position?.yPercent ?? subtitleStyle.verticalPositionPercent;
+  const metaTitle = `${cueScope(cue) === "INTRO" ? "片頭" : "正片"} · 時長 ${formatCueDuration(cue.startMs, cue.endMs)} · ${cueOrigin(cue)} · 每行 ${lineWidth} 字 · 位置 X ${cue.position?.xPercent ?? 50}%／Y ${posY}%`;
   const inReviewQueue = reviewQueueIds.includes(cue.id);
 
   // The expanded row is the one being worked on: keep it in view when the selection moves.
@@ -128,34 +131,34 @@ export function CueInlineEditor({
         onChange={(event) => patchCue(cue.id, "text", event.target.value)}
         onKeyDown={onKeyDown}
       />
-      <div className="cue-editor__times">
-        <label>
-          開始
-          <TimecodeInput
-            label="字幕開始"
-            valueMs={cue.startMs}
-            maxMs={selectedTimelineDurationMs}
-            onChange={(value) => patchCue(cue.id, "startMs", value / 1000)}
-          />
-        </label>
-        <label>
-          結束
-          <TimecodeInput
-            label="字幕結束"
-            valueMs={cue.endMs}
-            maxMs={selectedTimelineDurationMs}
-            onChange={(value) => patchCue(cue.id, "endMs", value / 1000)}
-          />
-        </label>
+      <div className="cue-editor__timing">
+        <span className="cue-editor__times">
+          <span title="開始時間">
+            <TimecodeInput
+              label="字幕開始"
+              valueMs={cue.startMs}
+              maxMs={selectedTimelineDurationMs}
+              onChange={(value) => patchCue(cue.id, "startMs", value / 1000)}
+            />
+          </span>
+          <span aria-hidden="true">→</span>
+          <span title="結束時間">
+            <TimecodeInput
+              label="字幕結束"
+              valueMs={cue.endMs}
+              maxMs={selectedTimelineDurationMs}
+              onChange={(value) => patchCue(cue.id, "endMs", value / 1000)}
+            />
+          </span>
+        </span>
+        <small className="cue-editor__meta" title={metaTitle}>
+          {cueScope(cue) === "INTRO" ? "片頭" : "正片"} · 時長 {formatCueDuration(cue.startMs, cue.endMs)} ·{" "}
+          <span>{cueOrigin(cue)}</span>
+          {cue.speaker ? <> · 說話者 {cue.speaker}</> : null} · 每行 {lineWidth} 字
+          {cue.lineWidthChars === undefined ? "（自動）" : "（單筆）"} · 位置 X {cue.position?.xPercent ?? 50}%／Y{" "}
+          {posY}%
+        </small>
       </div>
-      <small className="cue-editor__meta">
-        {cueScope(cue) === "INTRO" ? "片頭" : "正片"} · 時長 {formatCueDuration(cue.startMs, cue.endMs)} ·{" "}
-        <span>{cueOrigin(cue)}</span>
-        {cue.speaker ? <> · 說話者 {cue.speaker}</> : null} · 每行{" "}
-        {cue.lineWidthChars ?? defaultSubtitleLineWidth(cue.text)} 字
-        {cue.lineWidthChars === undefined ? "（自動）" : "（單筆）"} · 位置 X {cue.position?.xPercent ?? 50}%／Y{" "}
-        {cue.position?.yPercent ?? subtitleStyle.verticalPositionPercent}%
-      </small>
       <div className="cue-editor__actions">
         <div className="cue-editor__tools" role="group" aria-label={`第 ${index + 1} 筆字幕操作`}>
           <button
@@ -214,12 +217,13 @@ export function CueInlineEditor({
         <button
           type="button"
           className="btn btn--quiet btn--sm"
+          aria-label="排除"
           title="排除這筆字幕並保存；不會匯出到 SRT。"
           disabled={busy}
           onClick={() => void setStatus(cue.id, "REJECTED")}
         >
           <IconBan />
-          排除
+          <span className="btn-label">排除</span>
         </button>
         <button
           type="button"
@@ -234,74 +238,76 @@ export function CueInlineEditor({
         </button>
       </div>
       {isEditableVisualDraft(cue) && (
-        <section className="cue-visual-draft-tools" aria-label="AI 畫面情境草稿工具">
-          <h3>畫面情境草稿調整</h3>
-          <label>
-            字幕語言（也用於下一次畫面分析）
-            <select
-              aria-label="修正文案語言"
-              value={visualDraftLanguage}
-              onChange={(event) => setVisualDraftLanguage(event.target.value)}
-            >
-              <option value="zh-TW">繁體中文</option>
-              <option value="zh-CN">簡體中文</option>
-              <option value="en">English</option>
-              <option value="ja">日本語</option>
-              <option value="ko">한국어</option>
-            </select>
-          </label>
-          <label>
-            修正內容／AI 指示（「套用本機」不呼叫 AI；「重新產生」才會呼叫）
-            <textarea
-              aria-label="本機修正指示"
-              value={localCorrectionText}
-              onChange={(event) => setLocalCorrectionText(event.target.value)}
-              placeholder="輸入這筆字幕的最終文案"
-            />
-          </label>
-          <div className="cue-visual-draft-tools__actions">
-            <button
-              type="button"
-              className="btn btn--secondary btn--sm"
-              disabled={busy || !localCorrectionText.trim()}
-              onClick={() => void applyLocalVisualCorrection()}
-            >
-              套用本機修正文案
-            </button>
-            <button
-              type="button"
-              className="btn btn--secondary btn--sm"
-              disabled={busy || !localCorrectionText.trim() || !window.sourceApp.regenerateSubtitleVisualCue}
-              onClick={() => void regenerateSelectedVisualDrafts()}
-            >
-              依指示用附近畫面重新產生（最多 10 筆）
-            </button>
-            <button
-              type="button"
-              className="btn btn--secondary btn--sm"
-              disabled={busy || !canMergePrevious}
-              onClick={() => void mergeVisualDraft(previousVisualDraft)}
-            >
-              與前一筆畫面草稿合併
-            </button>
-            <button
-              type="button"
-              className="btn btn--secondary btn--sm"
-              disabled={busy || !canMergeNext}
-              onClick={() => void mergeVisualDraft(nextVisualDraft)}
-            >
-              與下一筆畫面草稿合併
-            </button>
-            <button
-              type="button"
-              className="btn btn--secondary btn--sm"
-              disabled={busy || cue.text.trim().length < 2 || cue.endMs - cue.startMs < 2}
-              onClick={() => void splitVisualDraft()}
-            >
-              在時間中點拆分
-            </button>
-          </div>
-        </section>
+        <details className="cue-visual-draft-details">
+          <summary>畫面情境草稿調整</summary>
+          <section className="cue-visual-draft-tools" aria-label="AI 畫面情境草稿工具">
+            <label>
+              字幕語言（也用於下一次畫面分析）
+              <select
+                aria-label="修正文案語言"
+                value={visualDraftLanguage}
+                onChange={(event) => setVisualDraftLanguage(event.target.value)}
+              >
+                <option value="zh-TW">繁體中文</option>
+                <option value="zh-CN">簡體中文</option>
+                <option value="en">English</option>
+                <option value="ja">日本語</option>
+                <option value="ko">한국어</option>
+              </select>
+            </label>
+            <label>
+              修正內容／AI 指示（「套用本機」不呼叫 AI；「重新產生」才會呼叫）
+              <textarea
+                aria-label="本機修正指示"
+                value={localCorrectionText}
+                onChange={(event) => setLocalCorrectionText(event.target.value)}
+                placeholder="輸入這筆字幕的最終文案"
+              />
+            </label>
+            <div className="cue-visual-draft-tools__actions">
+              <button
+                type="button"
+                className="btn btn--secondary btn--sm"
+                disabled={busy || !localCorrectionText.trim()}
+                onClick={() => void applyLocalVisualCorrection()}
+              >
+                套用本機修正文案
+              </button>
+              <button
+                type="button"
+                className="btn btn--secondary btn--sm"
+                disabled={busy || !localCorrectionText.trim() || !window.sourceApp.regenerateSubtitleVisualCue}
+                onClick={() => void regenerateSelectedVisualDrafts()}
+              >
+                依指示用附近畫面重新產生（最多 10 筆）
+              </button>
+              <button
+                type="button"
+                className="btn btn--secondary btn--sm"
+                disabled={busy || !canMergePrevious}
+                onClick={() => void mergeVisualDraft(previousVisualDraft)}
+              >
+                與前一筆畫面草稿合併
+              </button>
+              <button
+                type="button"
+                className="btn btn--secondary btn--sm"
+                disabled={busy || !canMergeNext}
+                onClick={() => void mergeVisualDraft(nextVisualDraft)}
+              >
+                與下一筆畫面草稿合併
+              </button>
+              <button
+                type="button"
+                className="btn btn--secondary btn--sm"
+                disabled={busy || cue.text.trim().length < 2 || cue.endMs - cue.startMs < 2}
+                onClick={() => void splitVisualDraft()}
+              >
+                在時間中點拆分
+              </button>
+            </div>
+          </section>
+        </details>
       )}
       {(cue.visualSummary ||
         cue.eventSummary ||

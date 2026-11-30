@@ -205,34 +205,42 @@ export function TimeScrubber({
             <option value="1.5">1.5×</option>
             <option value="2">2×</option>
           </select>
-          {project.introSegments.length > 0 && (
-            <button
-              type="button"
-              className="btn btn--quiet btn--sm"
-              aria-label={useIntroTimelinePreview ? "改看單筆來源" : introPreview ? "播放片頭 480P" : "建立片頭 480P"}
-              disabled={buildingPreview || generating}
-              onClick={() =>
-                introPreview
-                  ? setUseIntroTimelinePreview((current) => !current)
-                  : void buildIntroPreview().catch((reason: unknown) => setPreviewError(userErrorMessage(reason)))
-              }
-            >
-              <IconClapperboard />
-              <span className="btn-label">
-                {useIntroTimelinePreview ? "改看單筆來源" : introPreview ? "播放片頭 480P" : "建立片頭 480P"}
-              </span>
-            </button>
-          )}
           <details className="subtitle-style-pop">
-            <summary className="btn btn--quiet btn--sm btn--icon" aria-label="開啟字幕顯示格式" title="字幕顯示格式">
+            <summary
+              className="btn btn--quiet btn--sm btn--icon"
+              aria-label="字幕格式與片頭預覽"
+              title="字幕格式與片頭預覽"
+            >
               <IconType />
             </summary>
-            <StylePanel
-              busy={busy}
-              saveStyle={saveStyle}
-              setSubtitleStyle={setSubtitleStyle}
-              subtitleStyle={subtitleStyle}
-            />
+            <div className="subtitle-pop-body">
+              <StylePanel
+                busy={busy}
+                saveStyle={saveStyle}
+                setSubtitleStyle={setSubtitleStyle}
+                subtitleStyle={subtitleStyle}
+              />
+              {project.introSegments.length > 0 && (
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--sm"
+                  aria-label={
+                    useIntroTimelinePreview ? "改看單筆來源" : introPreview ? "播放片頭 480P" : "建立片頭 480P"
+                  }
+                  disabled={buildingPreview || generating}
+                  onClick={() =>
+                    introPreview
+                      ? setUseIntroTimelinePreview((current) => !current)
+                      : void buildIntroPreview().catch((reason: unknown) => setPreviewError(userErrorMessage(reason)))
+                  }
+                >
+                  <IconClapperboard />
+                  <span>
+                    {useIntroTimelinePreview ? "改看單筆來源" : introPreview ? "播放片頭 480P" : "建立片頭 480P"}
+                  </span>
+                </button>
+              )}
+            </div>
           </details>
         </div>
       </div>

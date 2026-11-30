@@ -8,7 +8,7 @@ type FromStudioState = ReturnType<typeof useStudioState>;
 
 /** Cue list persistence (stale-snapshot guard), review status and save. */
 export function useCuePersistence(
-  ctx: Pick<SubtitleStudioProps, "onProjectUpdated"> &
+  ctx: Pick<SubtitleStudioProps, "onProjectUpdated" | "project"> &
     Pick<
       FromStudioState,
       | "busy"
@@ -35,6 +35,7 @@ export function useCuePersistence(
     localDirty,
     onProjectUpdated,
     overlappingIds,
+    project,
     savedSubtitleSignatureRef,
     setBusy,
     setCues,
@@ -45,14 +46,27 @@ export function useCuePersistence(
     subtitleSignature,
   } = ctx;
   const patchCue = (id: string, field: "startMs" | "endMs" | "text", value: string | number) => {
-    setLocalDirty(true);
-    setCues((current) =>
-      current.map((cue) =>
-        cue.id === id
-          ? { ...cue, userEdited: true, [field]: field === "text" ? value : Math.round(Number(value) * 1000) }
-          : cue,
-      ),
+    const edit = (cue: SubtitleCue) =>
+      cue.id === id
+        ? { ...cue, userEdited: true, [field]: field === "text" ? value : Math.round(Number(value) * 1000) }
+        : cue;
+    // Typing the original value back leaves nothing to save (compare with the saved project list).
+    const next = cues.map(edit);
+    const saved = project.subtitleCues;
+    setLocalDirty(
+      next.length !== saved.length ||
+        next.some((cue, i) => {
+          const base = saved[i];
+          return (
+            cue.id !== base.id ||
+            cue.text !== base.text ||
+            cue.startMs !== base.startMs ||
+            cue.endMs !== base.endMs ||
+            cue.reviewStatus !== base.reviewStatus
+          );
+        }),
     );
+    setCues((current) => current.map(edit));
   };
 
   const persistCueList = async (

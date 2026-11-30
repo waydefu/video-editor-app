@@ -222,7 +222,7 @@ export function VisualAnalysisPanel({
             visualProgress.status === "CANCELLED" ||
             visualProgress.status === "FAILED") && (
             <button
-              className="btn btn--primary btn--md"
+              className="btn btn--secondary btn--md"
               type="button"
               disabled={(!analysisVideo?.outputPath && !canGenerate) || generating || busy}
               onClick={() => void startVisualAnalysis()}
