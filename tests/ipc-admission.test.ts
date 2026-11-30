@@ -15,6 +15,14 @@ const mock = vi.hoisted(() => ({
   captureSystemResources: undefined as undefined | ((...args: unknown[]) => Promise<unknown>),
 }));
 
+// These tests exercise admission and handler logic with synthetic events; sender trust has its own tests.
+vi.mock("../src/main/services/ipc-trust", () => ({
+  ipcTrust: {
+    guardHandle: (listener: unknown) => listener,
+    guardOn: (_channel: string, listener: unknown) => listener,
+  },
+}));
+
 vi.mock("electron", () => ({
   app: { getPath: () => mock.root, getAppMetrics: () => [] },
   BrowserWindow: { fromWebContents: () => undefined, getAllWindows: () => [] },

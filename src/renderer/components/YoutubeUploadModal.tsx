@@ -68,7 +68,11 @@ export function YoutubeUploadModal({
       ? buildYoutubeDescription(publishAssets).text
       : `SceneryWalker ${previewLabel}（不公開連結供人工檢查）。`,
   );
+  // The path is display-only; uploads and retries present an opaque token issued by the main process.
   const [thumbnailPath, setThumbnailPath] = useState(selectedThumbnail(publishAssets)?.outputPath);
+  const [thumbnailToken, setThumbnailToken] = useState<string>();
+  const [thumbnailAuthReady, setThumbnailAuthReady] = useState(!selectedThumbnail(publishAssets)?.outputPath);
+  const thumbnailTokenRef = useRef<string | undefined>(undefined);
   const [privacyStatus, setPrivacyStatus] = useState<YoutubePrivacyStatus>("unlisted");
   const [madeForKids, setMadeForKids] = useState<"UNSET" | "NO" | "YES">(automaticUpload ? "NO" : "UNSET");
   const [progress, setProgress] = useState<YoutubeUploadProgress>();
@@ -90,7 +94,27 @@ export function YoutubeUploadModal({
   const descriptionEditedRef = useRef(false);
   const privacyEditedRef = useRef(false);
 
+  const authorizeThumbnail = async (assets: AiPublishAssets, isActive: () => boolean = () => true) => {
+    const candidate = selectedThumbnail(assets);
+    thumbnailTokenRef.current = undefined;
+    setThumbnailToken(undefined);
+    if (!candidate?.outputPath || !window.sourceApp.authorizeYoutubeThumbnailCandidate) {
+      setThumbnailAuthReady(true);
+      return;
+    }
+    setThumbnailAuthReady(false);
+    try {
+      const authorized = await window.sourceApp.authorizeYoutubeThumbnailCandidate(candidate.id);
+      if (!isActive()) return;
+      thumbnailTokenRef.current = authorized?.uploadToken;
+      setThumbnailToken(authorized?.uploadToken);
+    } catch {
+      // No token means the thumbnail is simply not attached; the video upload itself is unaffected.
+    }
+    if (isActive()) setThumbnailAuthReady(true);
+  };
   const applyPublishAssets = (assets: AiPublishAssets, force = false) => {
+    void authorizeThumbnail(assets);
     setActivePublishAssets(assets);
     if (force || !titleEditedRef.current) setTitle(selectedTitle(assets) ?? fileStem(renderResult.outputPath));
     if (force || !descriptionEditedRef.current) setDescription(buildYoutubeDescription(assets).text);
@@ -98,6 +122,7 @@ export function YoutubeUploadModal({
   };
   useEffect(() => {
     let active = true;
+    if (publishAssets) void authorizeThumbnail(publishAssets, () => active);
     void window.sourceApp
       .getYoutubeSettings()
       .then((value) => {
@@ -132,10 +157,10 @@ export function YoutubeUploadModal({
         .finally(() => {
           if (active) setPublishAssetsReady(true);
         });
-    window.sourceApp.onYoutubeUploadProgress(setProgress);
+    const offUploadProgress = window.sourceApp.onYoutubeUploadProgress(setProgress);
     return () => {
       active = false;
-      window.sourceApp.clearYoutubeUploadProgressListeners();
+      offUploadProgress?.();
     };
   }, []);
   const changePrivacy = (value: YoutubePrivacyStatus) => {
@@ -180,6 +205,7 @@ export function YoutubeUploadModal({
     channelMatches &&
     preferencesReady &&
     publishAssetsReady &&
+    thumbnailAuthReady &&
     !metadataError &&
     chaptersIncluded &&
     chaptersValid &&
@@ -199,7 +225,7 @@ export function YoutubeUploadModal({
           description,
           privacyStatus,
           madeForKids: madeForKids === "YES",
-          ...(thumbnailPath ? { thumbnailPath } : {}),
+          ...(thumbnailTokenRef.current ? { thumbnailToken: thumbnailTokenRef.current } : {}),
         }),
       );
     } catch (reason) {
@@ -219,7 +245,8 @@ export function YoutubeUploadModal({
       result ||
       !settings ||
       !preferencesReady ||
-      !publishAssetsReady
+      !publishAssetsReady ||
+      !thumbnailAuthReady
     )
       return;
     // Attempt automation exactly once. Correcting invalid metadata later must
@@ -251,6 +278,7 @@ export function YoutubeUploadModal({
     chaptersValid,
     preferencesReady,
     publishAssetsReady,
+    thumbnailAuthReady,
     result,
     settings,
     title,
@@ -300,7 +328,7 @@ export function YoutubeUploadModal({
             {result.thumbnailStatus === "FAILED" && (
               <p className="inline-warning">
                 影片已成功上傳，但縮圖失敗：{result.thumbnailError ?? "未知錯誤"}
-                {thumbnailPath && (
+                {thumbnailToken && (
                   <button
                     className="secondary-button"
                     disabled={retryingThumbnail}
@@ -311,7 +339,7 @@ export function YoutubeUploadModal({
                       setError(undefined);
                       try {
                         if (!window.sourceApp.retryYoutubeThumbnail) throw new Error("目前版本不支援重新上傳縮圖。");
-                        await window.sourceApp.retryYoutubeThumbnail(result.videoId, thumbnailPath);
+                        await window.sourceApp.retryYoutubeThumbnail(result.videoId, thumbnailToken);
                         setResult({ ...result, thumbnailStatus: "UPLOADED", thumbnailError: undefined });
                       } catch (reason) {
                         setError(reason instanceof Error ? reason.message : String(reason));

@@ -277,15 +277,15 @@ export function IntroStudio({ project, videos, onClose, onProjectUpdated, onOpen
   }, []);
 
   useEffect(() => {
-    window.sourceApp.onIntroAnalysisProgress(setProgress);
+    const offIntroProgress = window.sourceApp.onIntroAnalysisProgress(setProgress);
     const offPreviewProgress = window.sourceApp.onSubtitlePreviewProgress(setBgmPreviewProgress);
     void window.sourceApp
       .getUserPreferences()
       .then((preferences) => setIncludeBgmPreview(preferences.renderDefaults.introPreviewIncludeBgm))
       .catch(() => undefined);
     return () => {
-      window.sourceApp.clearIntroAnalysisProgressListeners();
-      offPreviewProgress();
+      offIntroProgress?.();
+      offPreviewProgress?.();
     };
   }, []);
 

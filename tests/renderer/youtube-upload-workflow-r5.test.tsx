@@ -29,6 +29,7 @@ function setup(
     onYoutubeUploadProgress: vi.fn(),
     clearYoutubeUploadProgressListeners: vi.fn(),
     uploadYoutubeVideo: vi.fn(),
+    authorizeYoutubeThumbnailCandidate: vi.fn(async () => ({ uploadToken: "thumb-token" })),
     ...overrides,
   };
   Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
@@ -133,5 +134,48 @@ describe("YouTube upload metadata validation and review", () => {
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/不支援/));
     expect(screen.getByRole("button", { name: "重試縮圖" })).toBeEnabled();
     expect(screen.queryByText("影片與選定縮圖都已送出。")).not.toBeInTheDocument();
+  });
+});
+
+describe("YouTube upload thumbnail authorization and listener cleanup", () => {
+  it("unsubscribes only its own progress listener on unmount", async () => {
+    const off = vi.fn();
+    const api = setup({ onYoutubeUploadProgress: vi.fn(() => off) });
+    await screen.findByLabelText(/影片標題/);
+    expect(off).not.toHaveBeenCalled();
+    cleanup();
+    expect(off).toHaveBeenCalledTimes(1);
+    expect(api.clearYoutubeUploadProgressListeners).not.toHaveBeenCalled();
+  });
+
+  it("asks the main process to authorize the selected candidate by id", async () => {
+    const withThumb = {
+      ...assets,
+      selectedThumbnailId: "thumb",
+      thumbnails: [{ id: "thumb", outputPath: "C:/thumb.jpg" }],
+    } as AiPublishAssets;
+    const api = setup({}, false, withThumb);
+    await screen.findByLabelText(/影片標題/);
+    await waitFor(() => expect(api.authorizeYoutubeThumbnailCandidate).toHaveBeenCalledWith("thumb"));
+  });
+
+  it("sends no thumbnail token when the main process refuses to authorize the file", async () => {
+    const withThumb = {
+      ...assets,
+      selectedThumbnailId: "thumb",
+      thumbnails: [{ id: "thumb", outputPath: "C:/thumb.jpg" }],
+    } as AiPublishAssets;
+    const api = setup(
+      {
+        authorizeYoutubeThumbnailCandidate: vi.fn(async () => null),
+        uploadYoutubeVideo: vi.fn(async () => ({ videoId: "v", videoUrl: "u", requestedPrivacyStatus: "unlisted" })),
+      },
+      true,
+      withThumb,
+    );
+    await waitFor(() => expect(api.uploadYoutubeVideo).toHaveBeenCalled());
+    const request = (api.uploadYoutubeVideo.mock.calls as unknown[][])[0]![0] as Record<string, unknown>;
+    expect(request).not.toHaveProperty("thumbnailToken");
+    expect(request).not.toHaveProperty("thumbnailPath");
   });
 });

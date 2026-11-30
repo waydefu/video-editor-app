@@ -5,7 +5,7 @@ import {
   BrowserWindow,
   clipboard,
   dialog,
-  ipcMain,
+  ipcMain as electronIpcMain,
   nativeTheme,
   powerMonitor,
   powerSaveBlocker,
@@ -55,6 +55,21 @@ import { PostSuccessPowerScheduler } from "./services/post-success-power";
 import { acquireSingleInstanceLock, UPDATE_HANDOFF_ARG } from "./services/single-instance";
 import { RenderCachePlacement } from "./services/render-cache-placement";
 import { runSubtitleReviewQa } from "./services/subtitle-review-qa";
+import { ipcTrust } from "./services/ipc-trust";
+import { resolveRuntimeEnv } from "./services/runtime-env";
+import { isAllowedPermission } from "./services/permission-policy";
+
+// Every handler registered from this file goes through the same sender check as registerIpc's handlers.
+const ipcMain = {
+  handle: (channel: string, listener: Parameters<typeof electronIpcMain.handle>[1]) =>
+    electronIpcMain.handle(channel, ipcTrust.guardHandle(listener)),
+  on: (channel: string, listener: Parameters<typeof electronIpcMain.on>[1]) =>
+    electronIpcMain.on(channel, ipcTrust.guardOn(channel, listener)),
+  removeAllListeners: (channel: string) => electronIpcMain.removeAllListeners(channel),
+};
+
+// Dev/QA environment hooks are honoured only in unpackaged builds (plus the narrow packaged-smoke trio).
+const runtimeEnv = resolveRuntimeEnv(process.env, app.isPackaged);
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -77,8 +92,8 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 
-if (process.env.APP_TEST_USER_DATA_PATH) {
-  app.setPath("userData", path.resolve(process.env.APP_TEST_USER_DATA_PATH));
+if (runtimeEnv.testUserDataPath) {
+  app.setPath("userData", path.resolve(runtimeEnv.testUserDataPath));
 }
 
 // Two instances on one App Data folder overwrite each other's project and settings files (R1-15).
@@ -125,10 +140,7 @@ process.on("exit", () => {
 
 app.on("before-quit", (event) => {
   const automated =
-    process.env.APP_SMOKE_TEST === "1" ||
-    Boolean(process.env.APP_SCREENSHOT_PATH) ||
-    process.env.APP_SUBTITLE_UI_QA === "1" ||
-    Boolean(process.env.APP_SUBTITLE_REVIEW_QA);
+    runtimeEnv.smoke || Boolean(runtimeEnv.screenshotPath) || runtimeEnv.subtitleUiQa || runtimeEnv.subtitleReviewQa;
   const target = BrowserWindow.getAllWindows().find((window) => !window.isDestroyed());
   // On Windows, always reuse renderer close confirmation, even if only
   // unsaved UI edits remain and the main-process background-work gate is idle.
@@ -149,11 +161,11 @@ app.on("before-quit", (event) => {
 });
 
 function createWindow(): BrowserWindow {
-  const smoke = process.env.APP_SMOKE_TEST === "1";
-  const subtitleUiQa = process.env.APP_SUBTITLE_UI_QA === "1";
-  const subtitleReviewQa = Boolean(process.env.APP_SUBTITLE_REVIEW_QA);
-  const smokeMarkerPath = process.env.APP_SMOKE_MARKER_PATH;
-  const screenshotPath = process.env.APP_SCREENSHOT_PATH;
+  const smoke = runtimeEnv.smoke;
+  const subtitleUiQa = runtimeEnv.subtitleUiQa;
+  const subtitleReviewQa = runtimeEnv.subtitleReviewQa;
+  const smokeMarkerPath = runtimeEnv.smokeMarkerPath;
+  const screenshotPath = runtimeEnv.screenshotPath;
   const automated = smoke || Boolean(screenshotPath) || subtitleUiQa || subtitleReviewQa;
   const qaDimension = (name: string, fallback: number) => {
     const value = Number(process.env[name]);
@@ -188,7 +200,8 @@ function createWindow(): BrowserWindow {
     if (renderPowerGuard.isActive || blockingWork() !== undefined) event.preventDefault();
   });
 
-  const devServer = process.env.VITE_DEV_SERVER_URL;
+  // Only an unpackaged build may load a dev server, and only a loopback http origin with an explicit port.
+  const devServer = runtimeEnv.devServerUrl;
   const entryFilePath = path.join(__dirname, "../../dist/index.html");
   const trustedEntryUrl = devServer ?? pathToFileURL(entryFilePath).href;
   // A navigation to an untrusted page must never inherit the app's IPC preload bridge.
@@ -200,8 +213,18 @@ function createWindow(): BrowserWindow {
   });
   // External links are opened only through explicit, validated main-process actions.
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-  if (devServer) void window.loadURL(devServer);
-  else void window.loadFile(entryFilePath);
+  ipcTrust.configure(trustedEntryUrl, Boolean(devServer));
+  ipcTrust.registerWebContents(window.webContents);
+  const loading = devServer ? window.loadURL(devServer) : window.loadFile(entryFilePath);
+  loading.catch((error: unknown) => {
+    // did-fail-load already reports automated runs; interactive users get an explicit error instead of a blank window.
+    if (automated) return;
+    dialog.showErrorBox(
+      "SceneryWalker 無法載入介面",
+      `${error instanceof Error ? error.message : String(error)}\n\n應用程式將結束。`,
+    );
+    app.quit();
+  });
 
   if (automated) {
     const timer = setTimeout(
@@ -356,6 +379,11 @@ function createWindow(): BrowserWindow {
               }
               console.log("SCREENSHOT_READY");
             } else {
+              // Prove the renderer's IPC bridge passes sender validation (file:// URL on Windows), not just that the page loaded.
+              const bridgedVersion = await window.webContents.executeJavaScript(
+                `window.sourceApp.getAppInfo().then((info) => info.version)`,
+              );
+              if (bridgedVersion !== app.getVersion()) throw new Error(`SMOKE_IPC_MISMATCH ${String(bridgedVersion)}`);
               if (smokeMarkerPath) {
                 await mkdir(path.dirname(smokeMarkerPath), { recursive: true });
                 await writeFile(smokeMarkerPath, "SMOKE_READY\n", "utf8");
@@ -391,7 +419,7 @@ void app.whenReady().then(async () => {
   nativeTheme.themeSource = "dark";
   const updates = new PortableUpdateService(
     app.getVersion(),
-    app.isPackaged && process.platform === "win32" && !process.env.APP_TEST_USER_DATA_PATH,
+    app.isPackaged && process.platform === "win32" && !runtimeEnv.testUserDataPath,
     path.join(app.getPath("userData"), "updates"),
     path.join(process.resourcesPath, "assets", "update-public-key.pem"),
   );
@@ -544,7 +572,7 @@ void app.whenReady().then(async () => {
     (url) => shell.openExternal(url),
     path.join(app.getPath("userData"), "cache", "music-suggestions"),
   );
-  if (process.env.APP_AI_DIAGNOSTIC === "1") {
+  if (runtimeEnv.aiDiagnostic) {
     const accountId = aiSettings.getSnapshot().activeAccountId;
     try {
       const diagnostic = await aiStory.testAccount(accountId);
@@ -688,9 +716,23 @@ void app.whenReady().then(async () => {
   mainWindow = createWindow();
   session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
     const requestedMedia = "mediaTypes" in details ? (details.mediaTypes ?? []) : [];
-    const microphoneOnly =
-      permission === "media" && requestedMedia.includes("audio") && !requestedMedia.includes("video");
-    callback(Boolean(mainWindow && webContents.id === mainWindow.webContents.id && microphoneOnly));
+    callback(
+      isAllowedPermission(
+        Boolean(mainWindow && webContents && webContents.id === mainWindow.webContents.id),
+        permission,
+        requestedMedia,
+      ),
+    );
+  });
+  // Synchronous permission checks (e.g. navigator.permissions.query, enumerateDevices) default to "granted" in Electron.
+  session.defaultSession.setPermissionCheckHandler((webContents, permission, _requestingOrigin, details) => {
+    const requestedMedia =
+      "mediaType" in details && details.mediaType && details.mediaType !== "unknown" ? [details.mediaType] : [];
+    return isAllowedPermission(
+      Boolean(mainWindow && webContents && webContents.id === mainWindow.webContents.id),
+      permission,
+      requestedMedia,
+    );
   });
 
   app.on("activate", () => {

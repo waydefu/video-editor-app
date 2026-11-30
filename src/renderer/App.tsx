@@ -277,7 +277,8 @@ export function App() {
       .catch((reason: unknown) => {
         setError(reason instanceof Error ? reason.message : String(reason));
       });
-    window.sourceApp.onImportProgress((value) => {
+    // Test doubles may return nothing; real preload always returns this listener's unsubscribe.
+    const offImportProgress = window.sourceApp.onImportProgress((value) => {
       if (
         activeImport.current &&
         (!value.projectId || value.projectId === activeProjectIdRef.current) &&
@@ -287,7 +288,7 @@ export function App() {
       )
         setProgress(value);
     });
-    return () => window.sourceApp.clearImportProgressListeners();
+    return () => offImportProgress?.();
   }, []);
 
   useEffect(() => {
@@ -295,13 +296,13 @@ export function App() {
       .getPostSuccessPowerStatus?.()
       .then(setPowerActionStatus)
       .catch(() => undefined);
-    window.sourceApp.onPostSuccessPowerStatus?.(setPowerActionStatus);
-    return () => window.sourceApp.clearPostSuccessPowerStatusListeners?.();
+    const offPowerStatus = window.sourceApp.onPostSuccessPowerStatus?.(setPowerActionStatus);
+    return () => offPowerStatus?.();
   }, []);
 
   useEffect(() => {
     if (!window.sourceApp.onProjectChanged) return;
-    window.sourceApp.onProjectChanged((change) => {
+    const offProjectChanged = window.sourceApp.onProjectChanged((change) => {
       if (
         change.generation !== undefined &&
         serverGeneration.current !== undefined &&
@@ -341,7 +342,7 @@ export function App() {
       setSavedAt(change.updatedAt);
       setNotice(`專案「${change.project.name}」已同步保存（${change.changedSections.join("、")}）。`);
     });
-    return () => window.sourceApp.clearProjectChangedListeners?.();
+    return () => offProjectChanged?.();
   }, []);
 
   useEffect(() => {
@@ -385,11 +386,11 @@ export function App() {
   }, [changeUiZoom]);
 
   useEffect(() => {
-    window.sourceApp.onAppCloseRequested(() => {
+    const offAppCloseRequested = window.sourceApp.onAppCloseRequested(() => {
       setShowCloseConfirmation(true);
       playCloseChime();
     });
-    return () => window.sourceApp.clearAppCloseRequestedListeners();
+    return () => offAppCloseRequested?.();
   }, []);
 
   useEffect(() => {

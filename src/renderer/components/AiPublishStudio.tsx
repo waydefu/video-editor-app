@@ -73,10 +73,10 @@ export function AiPublishStudio({ project, onProjectUpdated, onClose }: Props) {
         if (active && revision === assetsRevision.current && value) setAssets(value);
       })
       .catch(() => undefined);
-    window.sourceApp.onPublishProgress?.(setProgress);
+    const offPublishProgress = window.sourceApp.onPublishProgress?.(setProgress);
     return () => {
       active = false;
-      window.sourceApp.clearPublishProgressListeners?.();
+      offPublishProgress?.();
     };
   }, []);
   const update = (next: AiPublishAssets) => {

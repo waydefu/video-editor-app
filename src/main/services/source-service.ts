@@ -1,5 +1,6 @@
 import { opendir, realpath, stat } from "node:fs/promises";
 import path from "node:path";
+import { isLocalAbsolutePath } from "../../shared/local-path";
 import type { ImportProgress, ImportResult, ProjectManifest, SourceAsset, SourceKind } from "../../shared/domain";
 import { DEFAULT_IMAGE_DURATION_MS } from "../../shared/domain";
 import { normalizedPathIdentity, previewCacheKey } from "./identity";
@@ -248,6 +249,9 @@ export class SourceService {
     if (!this.store.isCurrentProjectContext(ctx)) throw new StaleProjectContextError();
     const asset = this.store.getAsset(assetId);
     if (!asset) throw new Error("找不到來源項目。");
+    // Never stat a UNC/device path from a loaded project: Windows would authenticate to that host.
+    if (!isLocalAbsolutePath(asset.sourcePath))
+      throw new Error("來源路徑不是本機磁碟路徑（例如網路 UNC 路徑）；請重新連結本機檔案。");
     const current = await stat(asset.sourcePath);
     if (!this.store.isCurrentProjectContext(ctx)) throw new StaleProjectContextError();
     if (!current.isFile()) throw new Error("來源路徑已不是檔案。");

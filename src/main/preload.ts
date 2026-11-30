@@ -60,6 +60,18 @@ import type {
   ExecuteTemporaryArtifactActionsRequest,
 } from "../shared/domain";
 
+/**
+ * Registers one renderer listener and returns an unsubscribe for exactly that listener. `removeAllListeners` would
+ * also drop listeners owned by other components or by a re-mounted effect, so it is never used for cleanup.
+ */
+function subscribe<A extends unknown[]>(channel: string, callback: (...args: A) => void): () => void {
+  const handler = (_event: Electron.IpcRendererEvent, ...args: unknown[]) => callback(...(args as A));
+  ipcRenderer.on(channel, handler);
+  return () => {
+    ipcRenderer.removeListener(channel, handler);
+  };
+}
+
 const api: AppApi & {
   listRenderTempLocations(): Promise<RenderTempLocationStatus[]>;
   chooseRenderTempLocation(): Promise<{
@@ -87,34 +99,22 @@ const api: AppApi & {
   rotateRemotePairing: () => ipcRenderer.invoke("remote-control:rotate-pairing"),
   getPostSuccessPowerStatus: () => ipcRenderer.invoke("power-action:get-status"),
   cancelPostSuccessPower: () => ipcRenderer.invoke("power-action:cancel"),
-  onPostSuccessPowerStatus: (callback: (status: PostSuccessPowerStatus) => void) => {
-    ipcRenderer.on("power-action:status", (_event, status: PostSuccessPowerStatus) => callback(status));
-  },
+  onPostSuccessPowerStatus: (callback: (status: PostSuccessPowerStatus) => void) =>
+    subscribe("power-action:status", callback),
   clearPostSuccessPowerStatusListeners: () => ipcRenderer.removeAllListeners("power-action:status"),
   prepareRemoteRender: (request: ConcatRenderRequest) => ipcRenderer.invoke("remote-control:prepare-render", request),
   clearRemotePreparedRender: () => ipcRenderer.invoke("remote-control:clear-prepared-render"),
-  onRemoteControlStatus: (callback: (status: RemoteControlStatus) => void) => {
-    ipcRenderer.on("remote-control:status", (_event, status: RemoteControlStatus) => callback(status));
-  },
+  onRemoteControlStatus: (callback: (status: RemoteControlStatus) => void) =>
+    subscribe("remote-control:status", callback),
   clearRemoteControlStatusListeners: () => ipcRenderer.removeAllListeners("remote-control:status"),
   confirmAppClose: () => ipcRenderer.send("app:confirm-close"),
   moveCursorToSafeAction: (rect) => ipcRenderer.send("app:move-cursor-to-safe-action", rect),
-  onAppCloseRequested: (callback: () => void) => {
-    ipcRenderer.on("app:close-requested", () => callback());
-  },
+  onAppCloseRequested: (callback: () => void) => subscribe("app:close-requested", callback),
   clearAppCloseRequestedListeners: () => ipcRenderer.removeAllListeners("app:close-requested"),
   getUserPreferences: () => ipcRenderer.invoke("preferences:get"),
   getBackgroundJobs: () => ipcRenderer.invoke("background:get-jobs"),
-  onBackgroundJobs: (callback: (jobs: BackgroundJobSnapshot[]) => void) => {
-    const handler = (_event: Electron.IpcRendererEvent, jobs: BackgroundJobSnapshot[]) => callback(jobs);
-    ipcRenderer.on("background:jobs", handler);
-    return () => {
-      ipcRenderer.removeListener("background:jobs", handler);
-    };
-  },
-  onProjectChanged: (callback: (event: ProjectChangedEvent) => void) => {
-    ipcRenderer.on("project:changed", (_event, change: ProjectChangedEvent) => callback(change));
-  },
+  onBackgroundJobs: (callback: (jobs: BackgroundJobSnapshot[]) => void) => subscribe("background:jobs", callback),
+  onProjectChanged: (callback: (event: ProjectChangedEvent) => void) => subscribe("project:changed", callback),
   clearProjectChangedListeners: () => ipcRenderer.removeAllListeners("project:changed"),
   updateUserPreferences: (update: UserPreferencesUpdate) => ipcRenderer.invoke("preferences:update", update),
   getProject: () => ipcRenderer.invoke("project:get"),
@@ -241,10 +241,10 @@ const api: AppApi & {
   choosePublishThumbnailOutput: (format: "jpg" | "png") =>
     ipcRenderer.invoke("publish:thumbnail:choose-output", format),
   choosePublishThumbnailImport: () => ipcRenderer.invoke("publish:thumbnail:choose-import"),
+  authorizeYoutubeThumbnailCandidate: (candidateId: string) =>
+    ipcRenderer.invoke("youtube:thumbnail:authorize-candidate", candidateId),
   renderPublishThumbnail: (request: ThumbnailRenderRequest) => ipcRenderer.invoke("publish:thumbnail:render", request),
-  onPublishProgress: (callback: (progress: PublishProgress) => void) => {
-    ipcRenderer.on("publish:progress", (_event, progress: PublishProgress) => callback(progress));
-  },
+  onPublishProgress: (callback: (progress: PublishProgress) => void) => subscribe("publish:progress", callback),
   clearPublishProgressListeners: () => ipcRenderer.removeAllListeners("publish:progress"),
   generateAiSubtitles: (options: AiSubtitleGenerationOptions) => ipcRenderer.invoke("subtitle:ai-generate", options),
   getSubtitleAnalysisVideo: () => ipcRenderer.invoke("subtitle:analysis-video:get"),
@@ -268,9 +268,8 @@ const api: AppApi & {
   resumeSubtitleAiCheck: () => ipcRenderer.invoke("subtitle:ai-check:resume"),
   stopSubtitleAiCheck: () => ipcRenderer.invoke("subtitle:ai-check:stop"),
   applySubtitleAiCheckAction: (action: SubtitleAiCheckAction) => ipcRenderer.invoke("subtitle:ai-check:action", action),
-  onSubtitleAiCheckProgress: (callback: (progress: SubtitleAiCheckProgress) => void) => {
-    ipcRenderer.on("subtitle:ai-check:progress", (_event, progress: SubtitleAiCheckProgress) => callback(progress));
-  },
+  onSubtitleAiCheckProgress: (callback: (progress: SubtitleAiCheckProgress) => void) =>
+    subscribe("subtitle:ai-check:progress", callback),
   clearSubtitleAiCheckProgressListeners: () => ipcRenderer.removeAllListeners("subtitle:ai-check:progress"),
   chooseSubtitleAnalysisVideo: () => ipcRenderer.invoke("subtitle:analysis-video:choose"),
   analyzeMaterialForSubtitles: (request: MaterialSubtitleAnalysisRequest) =>
@@ -283,11 +282,8 @@ const api: AppApi & {
   cancelSubtitleVisualAnalysis: () => ipcRenderer.invoke("subtitle:visual-job:cancel"),
   regenerateSubtitleVisualCue: (request: SubtitleVisualCueRegenerateRequest) =>
     ipcRenderer.invoke("subtitle:visual-cue:regenerate", request),
-  onSubtitleVisualAnalysisProgress: (callback: (progress: SubtitleVisualAnalysisProgress) => void) => {
-    ipcRenderer.on("subtitle:visual-job:progress", (_event, progress: SubtitleVisualAnalysisProgress) =>
-      callback(progress),
-    );
-  },
+  onSubtitleVisualAnalysisProgress: (callback: (progress: SubtitleVisualAnalysisProgress) => void) =>
+    subscribe("subtitle:visual-job:progress", callback),
   clearSubtitleVisualAnalysisProgressListeners: () => ipcRenderer.removeAllListeners("subtitle:visual-job:progress"),
   buildSubtitleIntroPreview: (includeBgm = false) => ipcRenderer.invoke("subtitle:build-intro-preview", includeBgm),
   cancelSubtitleIntroPreview: () => ipcRenderer.invoke("subtitle:cancel-intro-preview"),
@@ -333,43 +329,27 @@ const api: AppApi & {
   cancelYoutubeConnect: () => ipcRenderer.invoke("youtube:cancel-connect"),
   disconnectYoutube: () => ipcRenderer.invoke("youtube:disconnect"),
   uploadYoutubeVideo: (request: YoutubeUploadRequest) => ipcRenderer.invoke("youtube:upload", request),
-  retryYoutubeThumbnail: (videoId: string, thumbnailPath: string) =>
-    ipcRenderer.invoke("youtube:retry-thumbnail", videoId, thumbnailPath),
+  retryYoutubeThumbnail: (videoId: string, thumbnailToken: string) =>
+    ipcRenderer.invoke("youtube:retry-thumbnail", videoId, thumbnailToken),
   cancelYoutubeUpload: () => ipcRenderer.invoke("youtube:cancel-upload"),
   openYoutubeVideo: (videoId: string) => ipcRenderer.invoke("youtube:open-video", videoId),
   prepareYoutubeChromeHandoff: (jobId: string) => ipcRenderer.invoke("youtube:prepare-chrome-handoff", jobId),
   openPlatformUpload: (jobId: string, platform: BrowserUploadPlatform) =>
     ipcRenderer.invoke("platform-upload:open", jobId, platform),
   openPlatformPortal: (platform: BrowserUploadPlatform) => ipcRenderer.invoke("platform-upload:open-portal", platform),
-  onImportProgress: (callback: (progress: ImportProgress) => void) => {
-    ipcRenderer.on("import:progress", (_event, progress: ImportProgress) => callback(progress));
-  },
+  onImportProgress: (callback: (progress: ImportProgress) => void) => subscribe("import:progress", callback),
   clearImportProgressListeners: () => ipcRenderer.removeAllListeners("import:progress"),
-  onConcatProgress: (callback: (progress: ConcatRenderProgress) => void) => {
-    const handler = (_event: Electron.IpcRendererEvent, progress: ConcatRenderProgress) => callback(progress);
-    ipcRenderer.on("concat:progress", handler);
-    return () => {
-      ipcRenderer.removeListener("concat:progress", handler);
-    };
-  },
-  onIntroAnalysisProgress: (callback: (progress: IntroAnalysisProgress) => void) => {
-    ipcRenderer.on("intro:analysis-progress", (_event, progress: IntroAnalysisProgress) => callback(progress));
-  },
+  onConcatProgress: (callback: (progress: ConcatRenderProgress) => void) => subscribe("concat:progress", callback),
+  onIntroAnalysisProgress: (callback: (progress: IntroAnalysisProgress) => void) =>
+    subscribe("intro:analysis-progress", callback),
   clearIntroAnalysisProgressListeners: () => ipcRenderer.removeAllListeners("intro:analysis-progress"),
-  onAiAnalysisProgress: (callback: (progress: AiAnalysisProgress) => void) => {
-    ipcRenderer.on("ai:analysis-progress", (_event, progress: AiAnalysisProgress) => callback(progress));
-  },
+  onAiAnalysisProgress: (callback: (progress: AiAnalysisProgress) => void) =>
+    subscribe("ai:analysis-progress", callback),
   clearAiAnalysisProgressListeners: () => ipcRenderer.removeAllListeners("ai:analysis-progress"),
-  onSubtitlePreviewProgress: (callback: (progress: ConcatRenderProgress) => void) => {
-    const handler = (_event: Electron.IpcRendererEvent, progress: ConcatRenderProgress) => callback(progress);
-    ipcRenderer.on("subtitle:preview-progress", handler);
-    return () => {
-      ipcRenderer.removeListener("subtitle:preview-progress", handler);
-    };
-  },
-  onYoutubeUploadProgress: (callback: (progress: YoutubeUploadProgress) => void) => {
-    ipcRenderer.on("youtube:upload-progress", (_event, progress: YoutubeUploadProgress) => callback(progress));
-  },
+  onSubtitlePreviewProgress: (callback: (progress: ConcatRenderProgress) => void) =>
+    subscribe("subtitle:preview-progress", callback),
+  onYoutubeUploadProgress: (callback: (progress: YoutubeUploadProgress) => void) =>
+    subscribe("youtube:upload-progress", callback),
   clearYoutubeUploadProgressListeners: () => ipcRenderer.removeAllListeners("youtube:upload-progress"),
 };
 

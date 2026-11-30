@@ -401,9 +401,9 @@ export function SubtitleStudio({
   }, [activeOverlayCue?.id, followResumeRevision]);
 
   useEffect(() => {
-    window.sourceApp.onAiAnalysisProgress(setProgress);
+    const offAiProgress = window.sourceApp.onAiAnalysisProgress(setProgress);
     const offPreviewProgress = window.sourceApp.onSubtitlePreviewProgress(setPreviewProgress);
-    window.sourceApp.onSubtitleVisualAnalysisProgress?.(setVisualProgress);
+    const offVisualProgress = window.sourceApp.onSubtitleVisualAnalysisProgress?.(setVisualProgress);
     void window.sourceApp
       .getUserPreferences()
       .then((preferences) => {
@@ -413,9 +413,9 @@ export function SubtitleStudio({
       })
       .catch(() => undefined);
     return () => {
-      window.sourceApp.clearAiAnalysisProgressListeners();
-      offPreviewProgress();
-      window.sourceApp.clearSubtitleVisualAnalysisProgressListeners?.();
+      offAiProgress?.();
+      offPreviewProgress?.();
+      offVisualProgress?.();
     };
   }, []);
 

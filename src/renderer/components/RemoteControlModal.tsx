@@ -13,8 +13,8 @@ export function RemoteControlModal({ onClose }: { onClose(): void }) {
       .getRemoteControlStatus?.()
       .then(setStatus)
       .catch((reason) => setError(String(reason)));
-    window.sourceApp.onRemoteControlStatus?.(setStatus);
-    return () => window.sourceApp.clearRemoteControlStatusListeners?.();
+    const offStatus = window.sourceApp.onRemoteControlStatus?.(setStatus);
+    return () => offStatus?.();
   }, []);
 
   const run = async (operation: "ENABLE" | "DISABLE" | "ROTATE") => {

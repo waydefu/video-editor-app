@@ -578,6 +578,8 @@ export interface ZoomSegment {
 export interface SourceAsset {
   id: string;
   sourcePath: string;
+  /** Original non-local (e.g. UNC) path found in a loaded project; never opened, kept so the user can relink. */
+  blockedSourcePath?: string;
   sourceIdentity: string;
   fileName: string;
   extension: string;
@@ -915,6 +917,8 @@ export interface ThumbnailRenderRequest {
 export interface ThumbnailRenderResult {
   candidateId: string;
   outputPath: string;
+  /** Opaque token accepted by YouTube upload/retry for this rendered file. */
+  uploadToken: string;
   sizeBytes: number;
   width: 1280;
   height: 720;
@@ -2283,7 +2287,8 @@ export interface YoutubeUploadRequest {
   description: string;
   privacyStatus: YoutubePrivacyStatus;
   madeForKids: boolean;
-  thumbnailPath?: string;
+  /** Opaque token from the main process (thumbnail render/import); never a filesystem path. */
+  thumbnailToken?: string;
 }
 
 export interface YoutubeUploadProgress {
@@ -2376,13 +2381,13 @@ export interface AppApi {
   showAppUpdateArchive?(): Promise<void>;
   confirmAppClose(): void;
   moveCursorToSafeAction?(rect: { x: number; y: number; width: number; height: number }): void;
-  onAppCloseRequested(callback: () => void): void;
+  onAppCloseRequested(callback: () => void): () => void;
   clearAppCloseRequestedListeners(): void;
   getUserPreferences(): Promise<UserPreferences>;
   getBackgroundJobs?(): Promise<BackgroundJobSnapshot[]>;
   /** 訂閱背景工作更新；回傳只移除這個 callback 的取消函式。 */
   onBackgroundJobs?(callback: (jobs: BackgroundJobSnapshot[]) => void): () => void;
-  onProjectChanged?(callback: (event: ProjectChangedEvent) => void): void;
+  onProjectChanged?(callback: (event: ProjectChangedEvent) => void): () => void;
   clearProjectChangedListeners?(): void;
   updateUserPreferences(update: UserPreferencesUpdate): Promise<UserPreferences>;
   getProject(): Promise<ProjectManifest>;
@@ -2469,11 +2474,11 @@ export interface AppApi {
   rotateRemotePairing?(): Promise<RemoteControlStatus>;
   getPostSuccessPowerStatus?(): Promise<PostSuccessPowerStatus>;
   cancelPostSuccessPower?(): Promise<PostSuccessPowerStatus>;
-  onPostSuccessPowerStatus?(callback: (status: PostSuccessPowerStatus) => void): void;
+  onPostSuccessPowerStatus?(callback: (status: PostSuccessPowerStatus) => void): () => void;
   clearPostSuccessPowerStatusListeners?(): void;
   prepareRemoteRender?(request: ConcatRenderRequest): Promise<RemotePreparedRender>;
   clearRemotePreparedRender?(): Promise<void>;
-  onRemoteControlStatus?(callback: (status: RemoteControlStatus) => void): void;
+  onRemoteControlStatus?(callback: (status: RemoteControlStatus) => void): () => void;
   clearRemoteControlStatusListeners?(): void;
   getConcatRenderResumeOffer?(): Promise<RenderResumeOffer | undefined>;
   analyzeConcatRenderResume?(checkpointId: string): Promise<ResumeCompatibilityReport>;
@@ -2521,7 +2526,7 @@ export interface AppApi {
   resumeSubtitleVisualAnalysis?(): Promise<SubtitleVisualAnalysisResult | void>;
   cancelSubtitleVisualAnalysis?(): Promise<void>;
   regenerateSubtitleVisualCue?(request: SubtitleVisualCueRegenerateRequest): Promise<SubtitleVisualCueRegenerateResult>;
-  onSubtitleVisualAnalysisProgress?(callback: (progress: SubtitleVisualAnalysisProgress) => void): void;
+  onSubtitleVisualAnalysisProgress?(callback: (progress: SubtitleVisualAnalysisProgress) => void): () => void;
   clearSubtitleVisualAnalysisProgressListeners?(): void;
   getStandaloneSubtitleWorkspace?(): Promise<StandaloneSubtitleWorkspace | null>;
   saveStandaloneSubtitleWorkspace?(workspaceId: string, cues: SubtitleCue[]): Promise<StandaloneSubtitleWorkspace>;
@@ -2540,7 +2545,7 @@ export interface AppApi {
   }>;
   prepareProjectSubtitleAiCheck?(): Promise<StandaloneSubtitleWorkspace>;
   importStandaloneSubtitleWorkspaceFromSrt?(): Promise<StandaloneSubtitleWorkspace | null>;
-  onSubtitleAiCheckProgress?(callback: (progress: SubtitleAiCheckProgress) => void): void;
+  onSubtitleAiCheckProgress?(callback: (progress: SubtitleAiCheckProgress) => void): () => void;
   clearSubtitleAiCheckProgressListeners?(): void;
   refreshAiModels?(provider: "OPENAI" | "GEMINI", accountId?: string): Promise<AiModelCatalog>;
   testAiVision?(provider: "OPENAI" | "GEMINI", accountId?: string, modelId?: string): Promise<AiVisionTestResult>;
@@ -2552,9 +2557,10 @@ export interface AppApi {
   choosePublishThumbnailOutput?(
     format: "jpg" | "png",
   ): Promise<{ token: string; displayPath: string; format: "jpg" | "png" } | null>;
-  choosePublishThumbnailImport?(): Promise<{ path: string; format: "jpg" | "png" } | null>;
+  choosePublishThumbnailImport?(): Promise<{ path: string; format: "jpg" | "png"; uploadToken: string } | null>;
+  authorizeYoutubeThumbnailCandidate?(candidateId: string): Promise<{ uploadToken: string } | null>;
   renderPublishThumbnail?(request: ThumbnailRenderRequest): Promise<ThumbnailRenderResult>;
-  onPublishProgress?(callback: (progress: PublishProgress) => void): void;
+  onPublishProgress?(callback: (progress: PublishProgress) => void): () => void;
   clearPublishProgressListeners?(): void;
   buildSubtitleIntroPreview(includeBgm?: boolean): Promise<SubtitlePreviewResult>;
   cancelSubtitleIntroPreview(): Promise<void>;
@@ -2598,22 +2604,22 @@ export interface AppApi {
   cancelYoutubeConnect(): Promise<void>;
   disconnectYoutube(): Promise<YoutubeSettingsSnapshot>;
   uploadYoutubeVideo(request: YoutubeUploadRequest): Promise<YoutubeUploadResult>;
-  retryYoutubeThumbnail?(videoId: string, thumbnailPath: string): Promise<{ status: "UPLOADED" }>;
+  retryYoutubeThumbnail?(videoId: string, thumbnailToken: string): Promise<{ status: "UPLOADED" }>;
   cancelYoutubeUpload(): Promise<void>;
   openYoutubeVideo(videoId: string): Promise<void>;
   prepareYoutubeChromeHandoff?(jobId: string): Promise<PlatformUploadHandoffResult>;
   openPlatformUpload(jobId: string, platform: BrowserUploadPlatform): Promise<PlatformUploadHandoffResult>;
   openPlatformPortal(platform: BrowserUploadPlatform): Promise<PlatformPortalResult>;
-  onImportProgress(callback: (progress: ImportProgress) => void): void;
+  onImportProgress(callback: (progress: ImportProgress) => void): () => void;
   clearImportProgressListeners(): void;
   /** 訂閱串連進度；回傳只移除這個 callback 的取消函式。 */
   onConcatProgress(callback: (progress: ConcatRenderProgress) => void): () => void;
-  onIntroAnalysisProgress(callback: (progress: IntroAnalysisProgress) => void): void;
+  onIntroAnalysisProgress(callback: (progress: IntroAnalysisProgress) => void): () => void;
   clearIntroAnalysisProgressListeners(): void;
-  onAiAnalysisProgress(callback: (progress: AiAnalysisProgress) => void): void;
+  onAiAnalysisProgress(callback: (progress: AiAnalysisProgress) => void): () => void;
   clearAiAnalysisProgressListeners(): void;
   /** 訂閱字幕預覽進度；回傳只移除這個 callback 的取消函式。 */
   onSubtitlePreviewProgress(callback: (progress: ConcatRenderProgress) => void): () => void;
-  onYoutubeUploadProgress(callback: (progress: YoutubeUploadProgress) => void): void;
+  onYoutubeUploadProgress(callback: (progress: YoutubeUploadProgress) => void): () => void;
   clearYoutubeUploadProgressListeners(): void;
 }
