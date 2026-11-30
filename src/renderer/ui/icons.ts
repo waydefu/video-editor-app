@@ -2,6 +2,12 @@ import { createElement, forwardRef } from "react";
 import type { LucideIcon, LucideProps } from "lucide-react";
 import {
   ArrowDown,
+  ArrowLeftRight,
+  Ban,
+  CheckCheck,
+  LocateFixed,
+  Move,
+  Repeat,
   ArrowLeft,
   ArrowRight,
   ArrowUp,
@@ -128,3 +134,9 @@ export const IconWand = withDefaults(WandSparkles, "IconWand");
 export const IconWarning = withDefaults(TriangleAlert, "IconWarning");
 export const IconZoomIn = withDefaults(ZoomIn, "IconZoomIn");
 export const IconZoomOut = withDefaults(ZoomOut, "IconZoomOut");
+export const IconArrowLeftRight = withDefaults(ArrowLeftRight, "IconArrowLeftRight");
+export const IconBan = withDefaults(Ban, "IconBan");
+export const IconCheckCheck = withDefaults(CheckCheck, "IconCheckCheck");
+export const IconLocateFixed = withDefaults(LocateFixed, "IconLocateFixed");
+export const IconMove = withDefaults(Move, "IconMove");
+export const IconRepeat = withDefaults(Repeat, "IconRepeat");

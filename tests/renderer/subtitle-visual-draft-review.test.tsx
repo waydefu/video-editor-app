@@ -64,7 +64,6 @@ function setup(
         timelineDurationMs={20_000}
         onProjectUpdated={vi.fn()}
         onOpenAiSettings={vi.fn()}
-        onClose={vi.fn()}
       />
     </ConfirmProvider>
   );
@@ -120,6 +119,7 @@ describe("SubtitleStudio AI visual draft review tools", () => {
     const generateAiSubtitles = vi.fn();
     const { setSubtitleCues } = setup([makeCue("main", 0, "字幕")], {}, { generateAiSubtitles });
     fireEvent.change(screen.getByLabelText("直接編輯第 1 筆字幕"), { target: { value: "尚未保存的修改" } });
+    fireEvent.click(screen.getByRole("button", { name: "AI 設定" }));
     fireEvent.click(screen.getByRole("button", { name: "AI 知識型字幕草稿" }));
     expect(await screen.findByText(/請先保存目前尚未確認的字幕修改/)).toBeInTheDocument();
     expect(generateAiSubtitles).not.toHaveBeenCalled();
@@ -211,13 +211,12 @@ describe("SubtitleStudio AI visual draft review tools", () => {
         timelineDurationMs={20_000}
         onProjectUpdated={vi.fn()}
         onOpenAiSettings={onOpenAiSettings}
-        onClose={vi.fn()}
       />,
     );
 
     const body = screen.getByRole("region", { name: /字幕審核內容/ });
-    expect(body).toContainElement(screen.getByRole("button", { name: /AI 帳號／故事設定/ }));
     expect(body).toContainElement(screen.getByRole("textbox", { name: "直接編輯第 1 筆字幕" }));
+    fireEvent.click(screen.getByRole("button", { name: "AI 設定" }));
     const scrollTo = vi.fn();
     Object.defineProperty(body, "scrollTo", { configurable: true, value: scrollTo });
     fireEvent.keyDown(body, { key: "PageDown" });

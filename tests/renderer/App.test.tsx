@@ -3008,7 +3008,7 @@ describe("App source workflow", () => {
     );
     fireEvent.click(within(dialog).getByRole("button", { name: "完成" }));
     await chooseMoreItem(/CC 字幕/);
-    dialog = await screen.findByRole("dialog", { name: "AI 字幕審核與 SRT" });
+    dialog = await screen.findByRole("region", { name: "字幕審核" });
     fireEvent.click(within(dialog).getByRole("button", { name: /新增人工字幕/ }));
     fireEvent.click(within(dialog).getByRole("button", { name: /匯出 1 筆已確認 SRT/ }));
     await waitFor(() => expect(api.exportSubtitles).toHaveBeenCalledWith("srt-token", ["MAIN"]));
@@ -3315,9 +3315,11 @@ describe("App source workflow", () => {
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<App />);
     await chooseMoreItem(/CC 字幕/);
-    const dialog = await screen.findByRole("dialog", { name: "AI 字幕審核與 SRT" });
+    const dialog = await screen.findByRole("region", { name: "字幕審核" });
     expect(await within(dialog).findByText("final.mp4")).toBeInTheDocument();
     expect(within(dialog).getByText(/AI 新字幕只會建立待確認草稿/)).toBeInTheDocument();
+    expect(within(dialog).queryByRole("complementary", { name: "AI 設定" })).not.toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "AI 設定" })); // the AI drawer starts closed
     expect(within(dialog).getByRole("checkbox", { name: "同時分析素材語音" })).not.toBeChecked();
     fireEvent.change(within(dialog).getByLabelText("AI 目標字幕數"), { target: { value: "150" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "AI 知識型字幕草稿" }));
@@ -3374,7 +3376,7 @@ describe("App source workflow", () => {
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<App />);
     await chooseMoreItem(/CC 字幕/);
-    const dialog = await screen.findByRole("dialog", { name: "AI 字幕審核與 SRT" });
+    const dialog = await screen.findByRole("region", { name: "字幕審核" });
     fireEvent.click(within(dialog).getByRole("checkbox", { name: "片頭字幕" }));
     expect(within(dialog).getByRole("button", { name: "匯出 2 筆已確認 SRT" })).toBeDisabled();
     expect(within(dialog).getByText(/SRT 只有單一時間軸；請只選片頭或正片/)).toBeInTheDocument();
@@ -3397,7 +3399,7 @@ describe("App source workflow", () => {
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<App />);
     await chooseMoreItem(/CC 字幕/);
-    const dialog = await screen.findByRole("dialog", { name: "AI 字幕審核與 SRT" });
+    const dialog = await screen.findByRole("region", { name: "字幕審核" });
     fireEvent.click(within(dialog).getByRole("button", { name: /強制重新校對/ }));
     const confirm = await screen.findByRole("alertdialog", { name: "強制重新校對字幕" });
     expect(within(confirm).getByText(/短區段 Proxy 逐筆詢問/)).toBeInTheDocument();
@@ -3446,9 +3448,9 @@ describe("App source workflow", () => {
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<App />);
     await chooseMoreItem(/CC 字幕/);
-    const dialog = await screen.findByRole("dialog", { name: "AI 字幕審核與 SRT" });
+    const dialog = await screen.findByRole("region", { name: "字幕審核" });
     fireEvent.click(within(dialog).getByRole("checkbox", { name: "片頭字幕" }));
-    const clockLabel = () => dialog.querySelector(".subtitle-time-scrubber > span");
+    const clockLabel = () => dialog.querySelector(".subtitle-time-scrubber__clock small");
     await waitFor(() => expect(clockLabel()).toHaveTextContent("正片"));
 
     fireEvent.click(within(dialog).getByRole("button", { name: "選取字幕 片頭編輯" }));
@@ -3472,7 +3474,8 @@ describe("App source workflow", () => {
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<App />);
     await chooseMoreItem(/CC 字幕/);
-    const dialog = await screen.findByRole("dialog", { name: "AI 字幕審核與 SRT" });
+    const dialog = await screen.findByRole("region", { name: "字幕審核" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "AI 設定" })); // the AI drawer starts closed
     const expand = within(dialog).getByRole("button", { name: "展開片頭頁／字幕頁共用預覽" });
     expect(expand).toHaveAttribute("aria-expanded", "false");
     expect(within(dialog).queryByLabelText("片頭頁／字幕頁共用預覽")).not.toBeInTheDocument();
@@ -3507,7 +3510,7 @@ describe("App source workflow", () => {
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<App />);
     await chooseMoreItem(/CC 字幕/);
-    const dialog = await screen.findByRole("dialog", { name: "AI 字幕審核與 SRT" });
+    const dialog = await screen.findByRole("region", { name: "字幕審核" });
     expect(within(dialog).getByText(/有 2 筆新舊字幕時間重疊/)).toBeInTheDocument();
     expect(dialog.querySelectorAll(".subtitle-cue-row.has-time-overlap")).toHaveLength(2);
     fireEvent.change(within(dialog).getByLabelText("字幕結束 秒"), { target: { value: "0" } });
@@ -3552,9 +3555,10 @@ describe("App source workflow", () => {
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<App />);
     await chooseMoreItem(/CC 字幕/);
-    const dialog = await screen.findByRole("dialog", { name: "AI 字幕審核與 SRT" });
+    const dialog = await screen.findByRole("region", { name: "字幕審核" });
     fireEvent.click(within(dialog).getByRole("checkbox", { name: "片頭字幕" }));
     fireEvent.click(within(dialog).getByRole("checkbox", { name: "正片字幕" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "AI 設定" })); // the AI drawer starts closed
     fireEvent.click(within(dialog).getByRole("button", { name: "AI 知識型字幕草稿" }));
     await waitFor(() =>
       expect(api.generateAiSubtitles).toHaveBeenCalledWith({
@@ -3603,7 +3607,7 @@ describe("App source workflow", () => {
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<App />);
     await chooseMoreItem(/CC 字幕/);
-    const dialog = await screen.findByRole("dialog", { name: "AI 字幕審核與 SRT" });
+    const dialog = await screen.findByRole("region", { name: "字幕審核" });
     expect(within(dialog).getByLabelText("直接編輯第 1 筆字幕")).toHaveValue("可刪除字幕");
     fireEvent.keyDown(window, { key: "Delete" });
     await answerDeleteConfirm();
@@ -3649,7 +3653,7 @@ describe("App source workflow", () => {
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<App />);
     await chooseMoreItem(/CC 字幕/);
-    const dialog = await screen.findByRole("dialog", { name: "AI 字幕審核與 SRT" });
+    const dialog = await screen.findByRole("region", { name: "字幕審核" });
     const allActions = within(dialog).getByRole("toolbar", { name: "字幕全部操作" });
     expect(within(allActions).getByRole("button", { name: "全部取消確認並保存" })).toBeEnabled();
     fireEvent.click(within(allActions).getByRole("button", { name: "全部取消確認並保存" }));
@@ -3675,8 +3679,8 @@ describe("App source workflow", () => {
         expect.any(String),
       ),
     );
-    const first = within(dialog).getByRole("button", { name: /第一筆/ });
-    const third = within(dialog).getByRole("button", { name: /第三筆/ });
+    const first = within(dialog).getByRole("button", { name: "選取字幕 第一筆" });
+    const third = within(dialog).getByRole("button", { name: "選取字幕 第三筆" });
     fireEvent.click(first);
     fireEvent.click(third, { shiftKey: true });
     expect(within(dialog).getByRole("toolbar", { name: "字幕批次操作" })).toHaveTextContent("已選 3 筆");
@@ -3725,10 +3729,11 @@ describe("App source workflow", () => {
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<App />);
     await chooseMoreItem(/CC 字幕/);
-    const dialog = await screen.findByRole("dialog", { name: "AI 字幕審核與 SRT" });
-    const rowDeleteButtons = within(dialog).getAllByRole("button", { name: "刪除這筆字幕" });
-    expect(rowDeleteButtons).toHaveLength(2);
-    fireEvent.click(rowDeleteButtons[1]);
+    const dialog = await screen.findByRole("region", { name: "字幕審核" });
+    // Only the current cue is expanded; its delete action sits in the inline editor.
+    expect(within(dialog).getAllByRole("button", { name: "刪除這筆字幕" })).toHaveLength(1);
+    fireEvent.click(within(dialog).getByRole("button", { name: "選取字幕 刪除字幕" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "刪除這筆字幕" }));
     await answerDeleteConfirm();
     await waitFor(() =>
       expect(api.setSubtitleCues).toHaveBeenCalledWith(
@@ -3774,7 +3779,7 @@ describe("App source workflow", () => {
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<App />);
     await chooseMoreItem(/CC 字幕/);
-    const dialog = await screen.findByRole("dialog", { name: "AI 字幕審核與 SRT" });
+    const dialog = await screen.findByRole("region", { name: "字幕審核" });
     const editor = within(dialog).getByLabelText("直接編輯第 1 筆字幕") as HTMLTextAreaElement;
     editor.focus();
     editor.setSelectionRange(2, 2);
@@ -3834,7 +3839,7 @@ describe("App source workflow", () => {
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<App />);
     await chooseMoreItem(/CC 字幕/);
-    const studio = await screen.findByRole("dialog", { name: "AI 字幕審核與 SRT" });
+    const studio = await screen.findByRole("region", { name: "字幕審核" });
     expect(within(studio).getByText(/每行 12 字（自動）/)).toBeInTheDocument();
     fireEvent.click(within(studio).getByRole("button", { name: "調整第 1 筆字幕每行字數" }));
     const lineDialog = screen.getByRole("dialog", { name: "調整單筆字幕行寬" });
@@ -3879,7 +3884,7 @@ describe("App source workflow", () => {
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<App />);
     await chooseMoreItem(/CC 字幕/);
-    const studio = await screen.findByRole("dialog", { name: "AI 字幕審核與 SRT" });
+    const studio = await screen.findByRole("region", { name: "字幕審核" });
     fireEvent.click(within(studio).getByRole("button", { name: "調整第 1 筆字幕畫面位置" }));
     const positionDialog = screen.getByRole("dialog", { name: "調整單筆字幕畫面位置" });
     expect(within(positionDialog).getByText(/X 50%.*Y 82%/)).toBeInTheDocument();
@@ -3946,10 +3951,11 @@ describe("App source workflow", () => {
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<App />);
     await chooseMoreItem(/CC 字幕/);
-    const dialog = await screen.findByRole("dialog", { name: "AI 字幕審核與 SRT" });
+    const dialog = await screen.findByRole("region", { name: "字幕審核" });
     fireEvent.click(within(dialog).getByRole("checkbox", { name: "片頭字幕" }));
     fireEvent.click(within(dialog).getByRole("checkbox", { name: "正片字幕" }));
     expect(within(dialog).getByText(/其中 0 段曾完成 OpenAI/)).toHaveTextContent("本機畫面統計備援");
+    fireEvent.click(within(dialog).getByRole("button", { name: "AI 設定" })); // the AI drawer starts closed
     fireEvent.click(within(dialog).getByRole("button", { name: "AI 知識型字幕草稿" }));
     const alert = await within(dialog).findByRole("alert");
     expect(alert).toHaveTextContent("AI 字幕沒有產出");
@@ -3987,7 +3993,7 @@ describe("App source workflow", () => {
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<App />);
     await chooseMoreItem(/CC 字幕/);
-    const dialog = await screen.findByRole("dialog", { name: "AI 字幕審核與 SRT" });
+    const dialog = await screen.findByRole("region", { name: "字幕審核" });
     fireEvent.click(within(dialog).getByRole("button", { name: /匯入 SRT/ }));
     await waitFor(() => expect(api.chooseSubtitleInput).toHaveBeenCalledTimes(1));
     expect(await within(dialog).findByText(/已匯入 森林.srt 的 2 筆字幕/)).toBeInTheDocument();
@@ -4019,10 +4025,10 @@ describe("App source workflow", () => {
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<App />);
     await chooseMoreItem(/CC 字幕/);
-    const dialog = await screen.findByRole("dialog", { name: "AI 字幕審核與 SRT" });
+    const dialog = await screen.findByRole("region", { name: "字幕審核" });
     expect(within(dialog).getByText(/全部字幕時間需要重新複核/)).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: /匯出 0 筆已確認 SRT/ })).toBeDisabled();
-    fireEvent.click(within(dialog).getByRole("button", { name: /確認並立即保存/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "確認並下一筆" }));
     await waitFor(() =>
       expect(api.setSubtitleCues).toHaveBeenCalledWith(
         [expect.objectContaining({ id: "old", reviewStatus: "CONFIRMED" })],

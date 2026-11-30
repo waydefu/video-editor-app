@@ -27,6 +27,14 @@ export function formatExactCueTime(timeMs: number): string {
   return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}.${String(safeMs % 1_000).padStart(3, "0")}`;
 }
 
+/** Compact "mm:ss.d" used by the one-line cue rows and the timeline ruler. */
+export function formatRowTime(timeMs: number): string {
+  const tenths = Math.max(0, Math.round(timeMs / 100));
+  const minutes = Math.floor(tenths / 600);
+  const seconds = Math.floor((tenths % 600) / 10);
+  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}.${tenths % 10}`;
+}
+
 export function formatCueDuration(startMs: number, endMs: number): string {
   return `${(Math.max(0, endMs - startMs) / 1_000).toFixed(3)}s`;
 }

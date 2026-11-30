@@ -6,5 +6,4 @@ export interface SubtitleStudioProps {
   onProjectUpdated(project: ProjectManifest): void;
   onOpenAiSettings(): void;
   onUnsavedChange?(dirty: boolean): void;
-  onClose(): void;
 }

@@ -6,13 +6,12 @@ import { userErrorMessage } from "../../user-error";
 
 type FromStudioState = ReturnType<typeof useStudioState>;
 
-/** Cue list persistence (stale-snapshot guard), review status, save and close guard. */
+/** Cue list persistence (stale-snapshot guard), review status and save. */
 export function useCuePersistence(
-  ctx: Pick<SubtitleStudioProps, "onClose" | "onOpenAiSettings" | "onProjectUpdated"> &
+  ctx: Pick<SubtitleStudioProps, "onProjectUpdated"> &
     Pick<
       FromStudioState,
       | "busy"
-      | "closePrompt"
       | "cues"
       | "draftBaseSignatureRef"
       | "latestSubtitleSignatureRef"
@@ -20,7 +19,6 @@ export function useCuePersistence(
       | "overlappingIds"
       | "savedSubtitleSignatureRef"
       | "setBusy"
-      | "setClosePrompt"
       | "setCues"
       | "setError"
       | "setLocalDirty"
@@ -31,18 +29,14 @@ export function useCuePersistence(
 ) {
   const {
     busy,
-    closePrompt,
     cues,
     draftBaseSignatureRef,
     latestSubtitleSignatureRef,
     localDirty,
-    onClose,
-    onOpenAiSettings,
     onProjectUpdated,
     overlappingIds,
     savedSubtitleSignatureRef,
     setBusy,
-    setClosePrompt,
     setCues,
     setError,
     setLocalDirty,
@@ -116,17 +110,5 @@ export function useCuePersistence(
     return Boolean(await persistCueList(cues, "所有尚未確認的文字／時間修改已保存，並綁定目前 timeline revision。"));
   };
 
-  const requestClose = (destination: "close" | "settings" = "close") => {
-    if (standaloneDraft.busy || busy) return;
-    if (localDirty || standaloneDraft.dirty) setClosePrompt(destination);
-    else if (destination === "settings") onOpenAiSettings();
-    else onClose();
-  };
-
-  const leaveReview = () => {
-    if (closePrompt === "settings") onOpenAiSettings();
-    else onClose();
-  };
-
-  return { patchCue, persistCueList, setStatus, save, requestClose, leaveReview };
+  return { patchCue, persistCueList, setStatus, save };
 }
