@@ -1106,7 +1106,8 @@
   width: 3.2em;
 }
 :is(#root, body) .cue-editor__times .timecode-input input:last-of-type {
-  width: 3.6em;
+  width: 4.4em;
+  padding: 0 2px;
 }
 .cue-editor__text {
   width: 100%;
@@ -1728,5 +1729,14 @@
   }
   :is(#root, body) .cue-editor__times .timecode-input input:last-of-type {
     width: 3.2em;
+  }
+}
+
+/* Narrow viewer (drawer open at 1280): let the right-hand tools wrap instead of overlapping the transport buttons. */
+@container (max-width: 640px) {
+  .subtitle-time-scrubber__row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
   }
 }
