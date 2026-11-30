@@ -84,8 +84,12 @@ export function AppFooter({ project, projectFilePath }: { project: ProjectManife
         專案：{project.name}
         {projectFilePath ? " · 已連結專案檔" : " · App Data 自動恢復"}
       </span>
-      <span>預覽快取：可重建的衍生檔，不能當作正式成品</span>
-      <span>串連預覽：低解析交接檢查，不是正式成品</span>
+      {project.sources.length > 0 && (
+        <>
+          <span>預覽快取：可重建的衍生檔，不能當作正式成品</span>
+          <span>串連預覽：低解析交接檢查，不是正式成品</span>
+        </>
+      )}
     </footer>
   );
 }
