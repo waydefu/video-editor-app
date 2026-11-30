@@ -2,6 +2,7 @@ import { parseMinuteSecondInput } from "../../format";
 import { INTRO_MIN_SEGMENT_MS } from "../../../shared/domain";
 import type { useIntroState } from "./useIntroState";
 import type { useIntroOperations } from "./useIntroOperations";
+import { userErrorMessage } from "../../user-error";
 
 type FromIntroState = ReturnType<typeof useIntroState>;
 type FromIntroOperations = ReturnType<typeof useIntroOperations>;
@@ -88,7 +89,7 @@ export function useIntroDurationPlan(
     try {
       await saveDurationPlan(plan, operation.isCurrent);
     } catch (reason) {
-      if (operation.isCurrent()) setError(reason instanceof Error ? reason.message : String(reason));
+      if (operation.isCurrent()) setError(userErrorMessage(reason));
     } finally {
       operation.finish();
     }
@@ -109,7 +110,7 @@ export function useIntroDurationPlan(
       applyProject(updated);
       setNotice("片頭文字指示與基底素材已保存；重新分析時會優先依此判斷人物、事件與故事。");
     } catch (reason) {
-      if (operation.isCurrent()) setError(reason instanceof Error ? reason.message : String(reason));
+      if (operation.isCurrent()) setError(userErrorMessage(reason));
     } finally {
       operation.finish();
     }

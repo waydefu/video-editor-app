@@ -86,7 +86,7 @@ export function MainStartCardModal({
       <section className="main-start-card-modal" role="dialog" aria-modal="true" aria-label="正片開始提示頁設定">
         <header className="modal-header">
           <div>
-            <span className="eyebrow">MAIN START PROMPT</span>
+            <span className="eyebrow">正片開始提示</span>
             <h2>設定「正片即將開始」提示頁</h2>
           </div>
         </header>
@@ -275,13 +275,13 @@ export function MainStartCardModal({
           </div>
           {!ready && (
             <p className="inline-error" role="alert">
-              兩行文字都要填寫，才可串接提示頁。
+              兩行文字都要填寫，才可串連提示頁。
             </p>
           )}
         </div>
         <footer className="modal-actions">
           <button className="secondary-button" type="button" onClick={onCancel}>
-            取消串接
+            取消串連
           </button>
           <button
             className="primary-button"

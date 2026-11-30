@@ -311,7 +311,7 @@ describe("SubtitleStudio visual analysis controls", () => {
       temporaryBytes: 2048,
     });
     expect(await screen.findByText(/原始 40 · 場景 5 · 去重 3 · 已送出 42 張/)).toBeInTheDocument();
-    expect(screen.getByText(/請求 4 · 經過 .* · Token 900 · 快取命中 7/)).toBeInTheDocument();
+    expect(screen.getByText(/請求 4 · Token 900 · 快取命中 7/)).toBeInTheDocument();
     const controls = within(screen.getByRole("region", { name: "字幕畫面分析工作" }));
     fireEvent.click(controls.getAllByRole("button", { name: "暫停" })[0]);
     await waitFor(() => expect(pause).toHaveBeenCalledOnce());

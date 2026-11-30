@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { ConcatRenderResult } from "../../../shared/domain";
+import { userErrorMessage } from "../../user-error";
 
 /** Opens the finished MP4 in a publishing platform's upload flow (Chrome drag-and-drop / Bilibili / TikTok). */
 export function usePlatformHandoff(result: ConcatRenderResult | undefined) {
@@ -15,7 +16,7 @@ export function usePlatformHandoff(result: ConcatRenderResult | undefined) {
     try {
       setPlatformHandoffNotice((await window.sourceApp.openPlatformUpload(result.jobId, platform)).message);
     } catch (reason) {
-      setOutputOpenError(reason instanceof Error ? reason.message : String(reason));
+      setOutputOpenError(userErrorMessage(reason));
     } finally {
       setPlatformHandoffBusy(undefined);
     }
@@ -29,7 +30,7 @@ export function usePlatformHandoff(result: ConcatRenderResult | undefined) {
     try {
       setPlatformHandoffNotice((await window.sourceApp.prepareYoutubeChromeHandoff(result.jobId)).message);
     } catch (reason) {
-      setOutputOpenError(reason instanceof Error ? reason.message : String(reason));
+      setOutputOpenError(userErrorMessage(reason));
     } finally {
       setPlatformHandoffBusy(undefined);
     }

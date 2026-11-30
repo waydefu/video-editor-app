@@ -5,6 +5,7 @@ import type {
   ExternalPlayerSettingsSnapshot,
   SourceAsset,
 } from "../../shared/domain";
+import { userErrorMessage } from "../user-error";
 
 interface ExternalOpenModalProps {
   asset: SourceAsset;
@@ -22,7 +23,7 @@ export function ExternalOpenModal({ asset, onClose }: ExternalOpenModalProps) {
     void window.sourceApp
       .getExternalPlayerSettings()
       .then(setSnapshot)
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
+      .catch((reason: unknown) => setError(userErrorMessage(reason)));
   }, []);
 
   const selectedPlayer = useMemo(() => {
@@ -38,7 +39,7 @@ export function ExternalOpenModal({ asset, onClose }: ExternalOpenModalProps) {
     try {
       setResult(await window.sourceApp.openExternalMedia(asset.id, target));
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setBusy(false);
     }
@@ -58,7 +59,7 @@ export function ExternalOpenModal({ asset, onClose }: ExternalOpenModalProps) {
       >
         <header className="modal-header">
           <div>
-            <span className="eyebrow">EXTERNAL VIEW ONLY</span>
+            <span className="eyebrow">僅外部檢視</span>
             <h2>以外部播放器開啟</h2>
           </div>
           <button className="icon-button" type="button" onClick={onClose} aria-label="關閉">

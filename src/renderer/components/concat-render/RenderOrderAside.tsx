@@ -29,7 +29,7 @@ export function RenderOrderAside({
 }: RenderOrderAsideProps) {
   return (
     <aside className="concat-order">
-      <span className="eyebrow">CURRENT SORT ORDER</span>
+      <span className="eyebrow">目前排序</span>
       <h3>{renderItems.length} 個片段</h3>
       <p>
         {isIntro

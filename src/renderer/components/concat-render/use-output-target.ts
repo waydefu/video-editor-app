@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import type { OutputSelection, PreviewRenderPurpose } from "../../../shared/domain";
 import { suggestedFileName } from "./render-format";
+import { userErrorMessage } from "../../user-error";
 
 /**
  * The render output destination. Every request takes a revision number so a late
@@ -24,8 +25,7 @@ export function useOutputTarget({
       const prepared = await window.sourceApp.prepareConcatOutput(suggestedFileName(purpose));
       if (revision === outputRevision.current) setOutput(prepared);
     } catch (reason) {
-      if (revision === outputRevision.current && !preserveExistingError)
-        setError(reason instanceof Error ? reason.message : String(reason));
+      if (revision === outputRevision.current && !preserveExistingError) setError(userErrorMessage(reason));
     }
   };
 
@@ -38,7 +38,7 @@ export function useOutputTarget({
         setOutput(selected);
       }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     }
   };
 

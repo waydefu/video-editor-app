@@ -109,9 +109,9 @@ describe("studio workflow regression", () => {
     install({ prepareConcatOutput, startConcatRender, getUserPreferences: async () => ({ renderDefaults: {} }) });
     render(<ShortsStudio project={project([])} onClose={vi.fn()} onProjectUpdated={vi.fn()} />);
     fireEvent.change(screen.getByRole("combobox", { name: "長度上限" }), { target: { value: "180" } });
-    await waitFor(() => expect(screen.getByRole("button", { name: /產出 Shorts/ })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: /輸出 Shorts/ })).toBeEnabled());
     await act(async () => resolveOld({ token: "old", displayPath: "old.mp4" }));
-    fireEvent.click(screen.getByRole("button", { name: /產出 Shorts/ }));
+    fireEvent.click(screen.getByRole("button", { name: /輸出 Shorts/ }));
     await waitFor(() =>
       expect(startConcatRender).toHaveBeenCalledWith(
         expect.objectContaining({ outputToken: "new", shortsMaxDurationSec: 180 }),
@@ -227,8 +227,8 @@ describe("studio multi-step operation lifetime", () => {
     const startConcatRender = vi.fn(() => pending);
     install({ prepareConcatOutput, startConcatRender, getUserPreferences: async () => ({ renderDefaults: {} }) });
     const view = render(<ShortsStudio project={project([])} onClose={vi.fn()} onProjectUpdated={vi.fn()} />);
-    await waitFor(() => expect(screen.getByRole("button", { name: /產出 Shorts/ })).toBeEnabled());
-    fireEvent.click(screen.getByRole("button", { name: /產出 Shorts/ }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /輸出 Shorts/ })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: /輸出 Shorts/ }));
     await waitFor(() => expect(startConcatRender).toHaveBeenCalledOnce());
     view.unmount();
     await act(async () => finish({ jobId: "done", outputPath: "output.mp4", sizeBytes: 10 }));

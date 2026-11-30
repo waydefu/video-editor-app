@@ -87,7 +87,7 @@ export function useProjectSync({
       setProjectFilePath(change.filePath);
       setSaveState("SAVED");
       setSavedAt(change.updatedAt);
-      setNotice(`專案「${change.project.name}」已同步保存（${change.changedSections.join("、")}）。`);
+      setNotice(`專案「${change.project.name}」已儲存。`);
     });
     return () => offProjectChanged?.();
   }, []);

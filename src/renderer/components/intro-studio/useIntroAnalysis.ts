@@ -4,6 +4,7 @@ import type { useIntroState } from "./useIntroState";
 import type { useIntroOperations } from "./useIntroOperations";
 import type { useIntroDurationPlan } from "./useIntroDurationPlan";
 import type { IntroStudioProps } from "./types";
+import { userErrorMessage } from "../../user-error";
 
 type FromIntroState = ReturnType<typeof useIntroState>;
 type FromIntroOperations = ReturnType<typeof useIntroOperations>;
@@ -134,7 +135,7 @@ export function useIntroAnalysis(
       if (!updated.introSegments.length) setError("沒有產生可用建議；請確認影片 codec 與時長資訊，或手動加入素材。");
     } catch (reason) {
       if (!operation.isCurrent()) return;
-      const message = reason instanceof Error ? reason.message : String(reason);
+      const message = userErrorMessage(reason);
       setError(message.includes("取消") ? "精彩片頭分析已取消。" : message);
     } finally {
       if (operation.isCurrent()) {
@@ -154,7 +155,7 @@ export function useIntroAnalysis(
     try {
       await applyCompletedAnalysis(result, effectiveTargetDurationMs, operation.isCurrent);
     } catch (reason) {
-      if (operation.isCurrent()) setError(reason instanceof Error ? reason.message : String(reason));
+      if (operation.isCurrent()) setError(userErrorMessage(reason));
     } finally {
       operation.finish();
     }

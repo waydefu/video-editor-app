@@ -3,6 +3,7 @@ import type { Dispatch, SetStateAction } from "react";
 import type { ConcatRenderEstimate, ConcatRenderRequest, OutputSelection } from "../../../shared/domain";
 import { remoteModeWarnings, remoteWarningPrompt } from "./render-plan";
 import type { RenderResourceProfile } from "./render-plan";
+import { userErrorMessage } from "../../user-error";
 
 /**
  * Prepares a render for the iPhone remote start. The preparation is bound to a fingerprint of every
@@ -60,7 +61,7 @@ export function useRemoteRenderPreparation({
       setRemotePreparedFingerprint(remotePreparationFingerprint);
       setError(undefined);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     }
   };
 

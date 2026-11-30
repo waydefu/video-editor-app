@@ -91,6 +91,7 @@ import { PrimaryOutputSetting } from "./concat-render/PrimaryOutputSetting";
 import { RenderCompletePanel } from "./concat-render/RenderCompletePanel";
 import { PurposeSelector } from "./concat-render/PurposeSelector";
 import { ResumeOfferPanel } from "./concat-render/ResumeOfferPanel";
+import { userErrorMessage } from "../user-error";
 
 export function ConcatRenderModal({
   project,
@@ -137,7 +138,7 @@ export function ConcatRenderModal({
   const isMain = purpose === "CONCAT";
   const isYoutubeEligible = isMain || isIntro;
   const resourceProfile = resourceProfileFor(lowMemorySegmented, highSpeedMode);
-  const purposeTitle = isIntro ? "產出 Intro 預覽" : isClip ? "輸出最高 4K 時間段" : "產出串連預覽";
+  const purposeTitle = isIntro ? "輸出片頭預覽" : isClip ? "輸出最高 4K 時間段" : "輸出串連預覽";
   const historyTitle = isIntro ? "曾經輸出的片頭預覽" : isClip ? "曾經輸出的 4K 時間段" : "曾經輸出的正片預覽";
   const [prependIntro, setPrependIntro] = useState(() => isMain && Boolean(introClips?.length));
   const [autoUploadEnabled, setAutoUploadEnabled] = useState(() => isMain);
@@ -448,13 +449,13 @@ export function ConcatRenderModal({
       .then((offer) => {
         if (mountedRef.current) setResumeOffer(offer);
       })
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
+      .catch((reason: unknown) => setError(userErrorMessage(reason)));
     void window.sourceApp
       .getRenderHardwareCapabilities?.()
       .then((capabilities) => {
         if (mountedRef.current) setHardwareCapabilities(capabilities);
       })
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
+      .catch((reason: unknown) => setError(userErrorMessage(reason)));
     void window.sourceApp
       .getUserPreferences()
       .then((preferences) => {
@@ -496,7 +497,7 @@ export function ConcatRenderModal({
           setAutoUploadStatus(defaults.main.autoUploadStatus);
         }
       })
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
+      .catch((reason: unknown) => setError(userErrorMessage(reason)));
     return () => offConcatProgress();
   }, [initialResolution, introClips?.length, isClip, isIntro, isMain, isYoutubeEligible, projectName]);
 
@@ -532,9 +533,7 @@ export function ConcatRenderModal({
       <section className="concat-modal" role="dialog" aria-modal="true" aria-label={purposeTitle}>
         <header className="modal-header">
           <div>
-            <span className="eyebrow">
-              {isIntro ? "INTRO PREVIEW OUTPUT" : isClip ? "SOURCE-BASED 4K CLIP" : "CONCAT PREVIEW OUTPUT"}
-            </span>
+            <span className="eyebrow">{isIntro ? "片頭預覽輸出" : isClip ? "4K 片段輸出" : "串連預覽輸出"}</span>
             <h2>{purposeTitle}</h2>
           </div>
           <button
@@ -900,9 +899,7 @@ export function ConcatRenderModal({
             setMainStartCardConfirmed(true);
             setShowMainStartCard(false);
             setError(undefined);
-            void window.sourceApp
-              .setMainStartCue(cue)
-              .catch((reason) => setError(reason instanceof Error ? reason.message : String(reason)));
+            void window.sourceApp.setMainStartCue(cue).catch((reason) => setError(userErrorMessage(reason)));
             rememberRenderDefaults({ prependIntro: true, mainStartCard: next });
           }}
         />

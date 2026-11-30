@@ -100,7 +100,7 @@ export function ResumeOfferActions({
         className="secondary-button"
         type="button"
         disabled={resumeOffer.legacyRecoveryProtected}
-        title={resumeOffer.legacyRecoveryProtected ? "v0.79 原始續轉資料受保護，不能直接捨棄" : undefined}
+        title={resumeOffer.legacyRecoveryProtected ? "原始續轉資料受保護，不能直接捨棄" : undefined}
         onClick={() => void discardResume()}
       >
         捨棄舊進度

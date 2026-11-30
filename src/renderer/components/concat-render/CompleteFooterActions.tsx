@@ -1,5 +1,6 @@
 import type { ConcatRenderResult } from "../../../shared/domain";
 import type { Dispatch, SetStateAction } from "react";
+import { userErrorMessage } from "../../user-error";
 
 export interface CompleteFooterActionsProps {
   result: ConcatRenderResult;
@@ -39,9 +40,7 @@ export function CompleteFooterActions({
               setOutputOpenError(undefined);
               void window.sourceApp
                 .playConcatOutput(result.jobId)
-                .catch((reason: unknown) =>
-                  setOutputOpenError(reason instanceof Error ? reason.message : String(reason)),
-                );
+                .catch((reason: unknown) => setOutputOpenError(userErrorMessage(reason)));
             }}
           >
             ▶ 播放完成檔

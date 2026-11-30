@@ -191,7 +191,7 @@ export function SubtitleStudio(props: SubtitleStudioProps) {
       >
         <header className="modal-header">
           <div>
-            <span className="eyebrow">AI SUBTITLE REVIEW · 480P SYNC PREVIEW</span>
+            <span className="eyebrow">AI 字幕審核 · 480P 同步預覽</span>
             <h2>片頭／正片畫面與故事字幕審核</h2>
             <p>
               AI 新字幕只會建立待確認草稿；確認後才可成為正式 SRT。素材換序或插入時會依目前{" "}
@@ -368,7 +368,7 @@ export function SubtitleStudio(props: SubtitleStudioProps) {
           {reviewQueueIds.length > 0 && selected && reviewQueueIds.includes(selected.id) && (
             <section className="subtitle-guided-review" aria-label="逐筆 Proxy 字幕校對" aria-live="polite">
               <div>
-                <span className="eyebrow">FORCED TIMELINE REVIEW</span>
+                <span className="eyebrow">時間軸強制審核</span>
                 <strong>
                   第 {reviewQueueIds.indexOf(selected.id) + 1}／{reviewQueueIds.length} 筆：這個 Proxy
                   畫面、字幕文字與頭尾時間是否一致？

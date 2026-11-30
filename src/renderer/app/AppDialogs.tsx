@@ -22,7 +22,7 @@ export function LeaveProjectDialog({ action, busy, onCancel, onSaveFirst, onDisc
         aria-describedby="confirm-leave-project-description"
       >
         <header>
-          <span className="eyebrow">{action === "NEW" ? "NEW PROJECT" : "OPEN PROJECT"}</span>
+          <span className="eyebrow">{action === "NEW" ? "新增專案" : "開啟專案"}</span>
           <h2 id="confirm-leave-project-title">
             {action === "NEW" ? "要捨棄目前尚未儲存的專案嗎？" : "要捨棄目前尚未儲存的專案，開啟其他專案嗎？"}
           </h2>
@@ -74,7 +74,7 @@ export function CloseConfirmDialog({
         <div className="close-confirm-mascot" aria-hidden="true">
           🎬<span>✨</span>
         </div>
-        <span className="eyebrow">ONE MORE CHECK</span>
+        <span className="eyebrow">再確認一次</span>
         <h2>
           {renderInProgress
             ? "轉檔完成前不能關閉"
@@ -86,7 +86,7 @@ export function CloseConfirmDialog({
         </h2>
         <p>
           {renderInProgress
-            ? "目前仍在產出影片，Windows 防睡眠保護已開啟。請等待完成，或先回到轉檔頁取消並等候不完整檔清理完畢。"
+            ? "目前仍在輸出影片，Windows 防睡眠保護已開啟。請等待完成，或先回到轉檔頁取消並等候不完整檔清理完畢。"
             : powerActionStatus.state === "SCHEDULED"
               ? `目前仍有 ${powerActionStatus.secondsRemaining ?? 0} 秒電源動作倒數。若確認關閉 App，會明確取消這次倒數，不會靜默消失。`
               : subtitlesUnsaved
