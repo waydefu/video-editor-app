@@ -369,6 +369,11 @@ function createWindow(): BrowserWindow {
               }
               console.log("SCREENSHOT_READY");
             } else {
+              // Prove the renderer's IPC bridge passes sender validation (file:// URL on Windows), not just that the page loaded.
+              const bridgedVersion = await window.webContents.executeJavaScript(
+                `window.sourceApp.getAppInfo().then((info) => info.version)`,
+              );
+              if (bridgedVersion !== app.getVersion()) throw new Error(`SMOKE_IPC_MISMATCH ${String(bridgedVersion)}`);
               if (smokeMarkerPath) {
                 await mkdir(path.dirname(smokeMarkerPath), { recursive: true });
                 await writeFile(smokeMarkerPath, "SMOKE_READY\n", "utf8");
