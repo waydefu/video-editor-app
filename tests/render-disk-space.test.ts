@@ -30,22 +30,27 @@ describe("render disk reliability", () => {
     expect(remainingReservedWriteBytes(estimated, 2 * GIB, 50 * GIB)).toBe(0);
   });
 
-  it("uses independent soft reserves for TEMP and cross-volume final output", async () => {
-    const monitor = new RenderDiskMonitor({
-      tempRoot: "D:\\RenderTemp",
-      outputPath: "C:\\Exports\\final.mp4",
-      tempLocations: [{ id: "primary", path: "D:\\RenderTemp", role: "PRIMARY", enabled: true, reserveBytes: 6 * GIB }],
-      estimatedRemainingWriteBytes: () => 0,
-      estimatedFinalOutputBytes: 0,
-      diskSpaceForMonitoring: async () => ({ freeBytes: 5 * GIB, capacityBytes: 500 * GIB }),
-    });
-    const snapshot = await monitor.snapshot("TEST");
-    const primary = snapshot.volumes?.find((item) => item.role === "PRIMARY");
-    const output = snapshot.volumes?.find((item) => item.role === "FINAL_OUTPUT");
-    expect(primary?.reserveBytes).toBe(6 * GIB);
-    expect(output?.reserveBytes).toBe(2 * GIB);
-    expect(output?.pressureLevel).toBe("OK");
-  });
+  it.runIf(process.platform === "win32")(
+    "uses independent soft reserves for TEMP and cross-volume final output",
+    async () => {
+      const monitor = new RenderDiskMonitor({
+        tempRoot: "D:\\RenderTemp",
+        outputPath: "C:\\Exports\\final.mp4",
+        tempLocations: [
+          { id: "primary", path: "D:\\RenderTemp", role: "PRIMARY", enabled: true, reserveBytes: 6 * GIB },
+        ],
+        estimatedRemainingWriteBytes: () => 0,
+        estimatedFinalOutputBytes: 0,
+        diskSpaceForMonitoring: async () => ({ freeBytes: 5 * GIB, capacityBytes: 500 * GIB }),
+      });
+      const snapshot = await monitor.snapshot("TEST");
+      const primary = snapshot.volumes?.find((item) => item.role === "PRIMARY");
+      const output = snapshot.volumes?.find((item) => item.role === "FINAL_OUTPUT");
+      expect(primary?.reserveBytes).toBe(6 * GIB);
+      expect(output?.reserveBytes).toBe(2 * GIB);
+      expect(output?.pressureLevel).toBe("OK");
+    },
+  );
 
   it("reports an offline inactive primary without throwing", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "render-monitor-offline-"));
@@ -69,27 +74,30 @@ describe("render disk reliability", () => {
       await rm(root, { recursive: true, force: true });
     }
   });
-  it("uses the largest lifecycle branch instead of summing files that never coexist", () => {
-    const estimate = estimatePeakDiskUsage({
-      remainingIntermediateBytes: 50 * GIB,
-      concurrentPartialBytes: 10 * GIB,
-      audioTemporaryBytes: 2 * GIB,
-      estimatedFinalOutputBytes: 20 * GIB,
-      reusableBaseMasterBytes: 20 * GIB,
-      currentFreeBytes: 120 * GIB,
-      tempPath: "C:\\RenderTemp",
-      outputPath: "C:\\Output\\final.mp4",
-    });
-    expect(estimate.tempVolume).toBe("C:\\");
-    expect(estimate.outputVolume).toBe("C:\\");
-    expect(estimate.segmentBuildPeakBytes).toBe(60 * GIB);
-    expect(estimate.baseMasterBuildPeakBytes).toBe(70 * GIB);
-    expect(estimate.peakWorkingBytes).toBe(70 * GIB);
-    expect(estimate.safetyReserveBytes).toBeGreaterThanOrEqual(ABSOLUTE_DISK_SAFETY_RESERVE_BYTES);
-    expect(estimate.requiredPeakFreeBytes).toBe(estimate.peakWorkingBytes + estimate.safetyReserveBytes);
-  });
+  it.runIf(process.platform === "win32")(
+    "uses the largest lifecycle branch instead of summing files that never coexist",
+    () => {
+      const estimate = estimatePeakDiskUsage({
+        remainingIntermediateBytes: 50 * GIB,
+        concurrentPartialBytes: 10 * GIB,
+        audioTemporaryBytes: 2 * GIB,
+        estimatedFinalOutputBytes: 20 * GIB,
+        reusableBaseMasterBytes: 20 * GIB,
+        currentFreeBytes: 120 * GIB,
+        tempPath: "C:\\RenderTemp",
+        outputPath: "C:\\Output\\final.mp4",
+      });
+      expect(estimate.tempVolume).toBe("C:\\");
+      expect(estimate.outputVolume).toBe("C:\\");
+      expect(estimate.segmentBuildPeakBytes).toBe(60 * GIB);
+      expect(estimate.baseMasterBuildPeakBytes).toBe(70 * GIB);
+      expect(estimate.peakWorkingBytes).toBe(70 * GIB);
+      expect(estimate.safetyReserveBytes).toBeGreaterThanOrEqual(ABSOLUTE_DISK_SAFETY_RESERVE_BYTES);
+      expect(estimate.requiredPeakFreeBytes).toBe(estimate.peakWorkingBytes + estimate.safetyReserveBytes);
+    },
+  );
 
-  it("evaluates TEMP and output peaks independently on different volumes", () => {
+  it.runIf(process.platform === "win32")("evaluates TEMP and output peaks independently on different volumes", () => {
     const estimate = estimatePeakDiskUsage({
       remainingIntermediateBytes: 50 * GIB,
       concurrentPartialBytes: 10 * GIB,

@@ -6,6 +6,7 @@ import { buildConcatFilterGraph, type BgmRenderInput } from "../src/main/service
 import { buildInsertionAudioPostArguments } from "../src/main/services/insertion-audio-render";
 import { runProcess } from "../src/main/services/process-runner";
 import type { BgmTrack, InsertionAudioPlan } from "../src/shared/domain";
+import { requiresFfmpeg7 } from "./helpers/platform";
 
 let root: string;
 let silentVideo: string;
@@ -118,118 +119,122 @@ function range(): BgmRenderInput {
 }
 
 describe("canonical insertion audio FFmpeg mix", () => {
-  it("uses one post-audio pass with video stream copy and final DSP after source+BGM+SFX mix", async () => {
-    const plan: InsertionAudioPlan = {
-      version: "insertion-audio-plan-v1",
-      timelineDurationMs: 1_000,
-      transitionMs: 300,
-      items: [],
-      bgmRanges: [
-        {
-          id: "main:photo:bgm",
-          scope: "MAIN",
-          bgmTrackId: "bgm",
-          bgmTrackIndex: 1,
-          bgmTrackName: "short-bgm.wav",
-          timelineStartMs: 0,
-          timelineEndMs: 1_000,
-          durationMs: 1_000,
-          sourceInMs: 0,
-          sourceSpanMs: 450,
-          volumePercent: 28,
-          fadeInMs: 30,
-          fadeOutMs: 30,
-          loopCrossfadeMs: 100,
-          usesLoop: true,
-          loopStrategy: "CROSSFADE",
-          memberInstanceIds: ["photo"],
+  it.runIf(requiresFfmpeg7)(
+    "uses one post-audio pass with video stream copy and final DSP after source+BGM+SFX mix",
+    async () => {
+      const plan: InsertionAudioPlan = {
+        version: "insertion-audio-plan-v1",
+        timelineDurationMs: 1_000,
+        transitionMs: 300,
+        items: [],
+        bgmRanges: [
+          {
+            id: "main:photo:bgm",
+            scope: "MAIN",
+            bgmTrackId: "bgm",
+            bgmTrackIndex: 1,
+            bgmTrackName: "short-bgm.wav",
+            timelineStartMs: 0,
+            timelineEndMs: 1_000,
+            durationMs: 1_000,
+            sourceInMs: 0,
+            sourceSpanMs: 450,
+            volumePercent: 28,
+            fadeInMs: 30,
+            fadeOutMs: 30,
+            loopCrossfadeMs: 100,
+            usesLoop: true,
+            loopStrategy: "CROSSFADE",
+            memberInstanceIds: ["photo"],
+          },
+        ],
+        sfxEvents: [
+          {
+            instanceId: "photo",
+            scope: "MAIN",
+            timelineStartMs: 500,
+            sfxId: "DUNES_CAMERA_SHUTTER_CLICK_14671",
+            displayName: "快門",
+            volumePercent: 70,
+          },
+        ],
+        warnings: [],
+      };
+      const track: BgmTrack = {
+        id: "bgm",
+        sourcePath: bgm,
+        fileName: "short-bgm.wav",
+        sizeBytes: 1,
+        durationMs: 450,
+        sourceInMs: 0,
+        sourceOutMs: 450,
+        timelineInMs: 0,
+        timelineOutMs: 1_000,
+        fadeInMs: 30,
+        fadeOutMs: 30,
+        volumePercent: 28,
+        sourcePolicy: "READ_ONLY",
+        addedAt: "2026-09-15T00:00:00.000Z",
+      };
+      const output = path.join(root, "post-mixed.mp4");
+      const script = path.join(root, "post-mixed.filter.txt");
+      const post = buildInsertionAudioPostArguments({
+        baseMasterPath: sourceAudioVideo,
+        outputPath: output,
+        durationMs: 1_000,
+        baseHasAudio: true,
+        plan,
+        tracks: [track],
+        shutterPath: shutter,
+        audioProcessing: {
+          mode: "VIRTUAL_SURROUND_5_1",
+          preset: "NATURAL",
+          codec: "AAC",
+          bitrateKbps: 384,
+          sampleRate: 48_000,
+          surroundStrengthPercent: 65,
+          lfeStrengthPercent: 45,
+          lfeCutoffHz: 100,
+          loudnessTargetLufs: -16,
+          truePeakCeilingDb: -1.5,
+          stereoWidthPercent: 100,
+          eqLowDb: 0,
+          eqPresenceDb: 0,
         },
-      ],
-      sfxEvents: [
-        {
-          instanceId: "photo",
-          scope: "MAIN",
-          timelineStartMs: 500,
-          sfxId: "DUNES_CAMERA_SHUTTER_CLICK_14671",
-          displayName: "快門",
-          volumePercent: 70,
+        audioProtection: {
+          enabled: true,
+          autoDuckVoiceAndSuddenSounds: true,
+          preserveDistantCrowdAmbience: true,
+          preserveSceneMatchedSounds: true,
+          eqEnabled: true,
+          maxDuckingDb: 3,
+          eqReductionDb: 1,
+          peakCeilingDb: -1,
         },
-      ],
-      warnings: [],
-    };
-    const track: BgmTrack = {
-      id: "bgm",
-      sourcePath: bgm,
-      fileName: "short-bgm.wav",
-      sizeBytes: 1,
-      durationMs: 450,
-      sourceInMs: 0,
-      sourceOutMs: 450,
-      timelineInMs: 0,
-      timelineOutMs: 1_000,
-      fadeInMs: 30,
-      fadeOutMs: 30,
-      volumePercent: 28,
-      sourcePolicy: "READ_ONLY",
-      addedAt: "2026-09-15T00:00:00.000Z",
-    };
-    const output = path.join(root, "post-mixed.mp4");
-    const script = path.join(root, "post-mixed.filter.txt");
-    const post = buildInsertionAudioPostArguments({
-      baseMasterPath: sourceAudioVideo,
-      outputPath: output,
-      durationMs: 1_000,
-      baseHasAudio: true,
-      plan,
-      tracks: [track],
-      shutterPath: shutter,
-      audioProcessing: {
-        mode: "VIRTUAL_SURROUND_5_1",
-        preset: "NATURAL",
-        codec: "AAC",
-        bitrateKbps: 384,
-        sampleRate: 48_000,
-        surroundStrengthPercent: 65,
-        lfeStrengthPercent: 45,
-        lfeCutoffHz: 100,
-        loudnessTargetLufs: -16,
-        truePeakCeilingDb: -1.5,
-        stereoWidthPercent: 100,
-        eqLowDb: 0,
-        eqPresenceDb: 0,
-      },
-      audioProtection: {
-        enabled: true,
-        autoDuckVoiceAndSuddenSounds: true,
-        preserveDistantCrowdAmbience: true,
-        preserveSceneMatchedSounds: true,
-        eqEnabled: true,
-        maxDuckingDb: 3,
-        eqReductionDb: 1,
-        peakCeilingDb: -1,
-      },
-      filterScriptPath: script,
-    });
-    await import("node:fs/promises").then(({ writeFile }) => writeFile(script, post.filterScript));
-    expect(post.args).toContain("copy");
-    expect(post.args.join(" ")).not.toMatch(/-c:v (?!copy)/);
-    expect(post.filterScript).toContain("amix=inputs=3");
-    expect(post.filterScript.indexOf("amix=inputs=3")).toBeLessThan(post.filterScript.indexOf("asplit=6"));
-    expect(post.filterScript).toContain("acrossfade=d=0.1");
-    await runProcess("ffmpeg", post.args);
-    const probe = await runProcess("ffprobe", [
-      "-v",
-      "error",
-      "-select_streams",
-      "a:0",
-      "-show_entries",
-      "stream=channels,channel_layout",
-      "-of",
-      "json",
-      output,
-    ]);
-    expect(probe.stdout).toContain('"channels": 6');
-  }, 30_000);
+        filterScriptPath: script,
+      });
+      await import("node:fs/promises").then(({ writeFile }) => writeFile(script, post.filterScript));
+      expect(post.args).toContain("copy");
+      expect(post.args.join(" ")).not.toMatch(/-c:v (?!copy)/);
+      expect(post.filterScript).toContain("amix=inputs=3");
+      expect(post.filterScript.indexOf("amix=inputs=3")).toBeLessThan(post.filterScript.indexOf("asplit=6"));
+      expect(post.filterScript).toContain("acrossfade=d=0.1");
+      await runProcess("ffmpeg", post.args);
+      const probe = await runProcess("ffprobe", [
+        "-v",
+        "error",
+        "-select_streams",
+        "a:0",
+        "-show_entries",
+        "stream=channels,channel_layout",
+        "-of",
+        "json",
+        output,
+      ]);
+      expect(probe.stdout).toContain('"channels": 6');
+    },
+    30_000,
+  );
 
   it("uses a real bounded acrossfade loop and keeps SFX as an independent mix input", () => {
     const plan = buildConcatFilterGraph(

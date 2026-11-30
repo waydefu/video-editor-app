@@ -10,10 +10,13 @@ afterEach(async () => {
 });
 
 describe("automatic preview output path", () => {
-  it("keeps a readable MP4 name while neutralizing path and Windows-invalid characters", () => {
-    expect(safePreviewFileName("C:\\別的資料夾\\河內:片頭?.MP4")).toBe("河內_片頭_.mp4");
-    expect(safePreviewFileName("")).toBe("SceneryWalker_preview.mp4");
-  });
+  it.runIf(process.platform === "win32")(
+    "keeps a readable MP4 name while neutralizing path and Windows-invalid characters",
+    () => {
+      expect(safePreviewFileName("C:\\別的資料夾\\河內:片頭?.MP4")).toBe("河內_片頭_.mp4");
+      expect(safePreviewFileName("")).toBe("SceneryWalker_preview.mp4");
+    },
+  );
 
   it("uses the requested directory and generates a collision-safe next name without overwriting", async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), "scenerywalker-output-"));

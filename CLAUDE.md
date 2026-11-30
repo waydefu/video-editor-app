@@ -27,8 +27,8 @@ CI：`.github/workflows/ci.yml`（job `verify`，矩陣 ffmpeg `8.1.2` 與 `late
   - **Ponytail**（plugin）：要求最精簡的實作；`/ponytail` 可切換模式。
 - 只跑跟改動有關的測試：`npx vitest run --changed origin/main`（或直接指定檔案）。完整測試約 47 秒，交給 CI。
 - 容器的 ffmpeg 是 Ubuntu 的 6.1，CI 是 Windows + 8.1.2，Electron 執行檔也沒下載（需要時跑 `node node_modules/electron/install.js`，約 10 秒）。
-- 以下 12 個測試檔在 Linux 容器內**原本就會失敗**（Windows 路徑如 `C:\`、Windows 字型、ffmpeg 6.1 不認得 `-/filter_complex`），不是你的改動造成，不要花時間調查；要驗證就看 CI：
-  `audio-processing.integration`、`audio-track-gates-v075`、`concat-no-clobber`、`concat-render.integration`、`ffmpeg-safe-pause`、`insertion-audio-render.integration`、`output-path`、`preview-cache.integration`、`render-disk-space`、`render-estimate`、`render-temp-scheduler`、`user-preferences`（皆在 `tests/`，副檔名 `.test.ts`；2026-11-30 實測 59 個測試失敗、949 個通過）。
+- 需要 Windows 路徑、Windows 字型或 FFmpeg 7+ 的測試，在 Linux 會自動略過（`tests/helpers/platform.ts` 的 `requiresWindowsFonts`／`requiresFfmpeg7`；Windows CI 若缺 FFmpeg 7+ 會直接報錯，不會默默略過）。2026-11-30 實測 Linux：949 過、58 略過、3 失敗。
+  剩下 3 個在 Linux（ffmpeg 6.1）失敗、原因未確認，CI 上是通過的，不必在容器內調查：`ffmpeg-safe-pause`（EMERGENCY 優雅停止後 partial 為 0 位元組）、`insertion-audio-render.integration`（source+BGM+SFX 混音偵測到靜音）、`preview-cache.integration`（黑場後第一個可見片頭影格）。
 
 ## 目錄地圖
 
