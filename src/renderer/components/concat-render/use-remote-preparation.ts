@@ -1,0 +1,68 @@
+import { useEffect, useState } from "react";
+import type { Dispatch, SetStateAction } from "react";
+import type { ConcatRenderEstimate, ConcatRenderRequest, OutputSelection } from "../../../shared/domain";
+import { remoteModeWarnings, remoteWarningPrompt } from "./render-plan";
+import type { RenderResourceProfile } from "./render-plan";
+
+/**
+ * Prepares a render for the iPhone remote start. The preparation is bound to a fingerprint of every
+ * setting that affects the render; changing any of them drops the prepared state on the main side too.
+ */
+export function useRemoteRenderPreparation({
+  remotePreparationFingerprint,
+  output,
+  renderEstimate,
+  isMain,
+  prependIntro,
+  mainStartCardConfirmed,
+  resourceProfile,
+  currentRenderRequest,
+  setShowMainStartCard,
+  setError,
+}: {
+  remotePreparationFingerprint: string;
+  output: OutputSelection | undefined;
+  renderEstimate: ConcatRenderEstimate | undefined;
+  isMain: boolean;
+  prependIntro: boolean;
+  mainStartCardConfirmed: boolean;
+  resourceProfile: RenderResourceProfile;
+  currentRenderRequest: (resourceWarningAcknowledged?: boolean) => ConcatRenderRequest;
+  setShowMainStartCard: Dispatch<SetStateAction<boolean>>;
+  setError: Dispatch<SetStateAction<string | undefined>>;
+}) {
+  const [remotePreparedAt, setRemotePreparedAt] = useState<string>();
+  const [remotePreparedFingerprint, setRemotePreparedFingerprint] = useState<string>();
+
+  useEffect(() => {
+    if (!remotePreparedFingerprint || remotePreparedFingerprint === remotePreparationFingerprint) return;
+    setRemotePreparedFingerprint(undefined);
+    setRemotePreparedAt(undefined);
+    void window.sourceApp.clearRemotePreparedRender?.();
+  }, [remotePreparationFingerprint, remotePreparedFingerprint]);
+
+  const prepareRemoteRender = async () => {
+    if (!output || !window.sourceApp.prepareRemoteRender) return;
+    if (!renderEstimate) {
+      setError("請先等待 Windows 端完成轉檔資源預估與輸出預檢。");
+      return;
+    }
+    if (isMain && prependIntro && !mainStartCardConfirmed) {
+      setError("請先確認正片開始提示頁，再開放 iPhone 遠端啟動。");
+      setShowMainStartCard(true);
+      return;
+    }
+    const warnings = remoteModeWarnings(renderEstimate, resourceProfile);
+    if (warnings?.length && !window.confirm(remoteWarningPrompt(warnings))) return;
+    try {
+      const prepared = await window.sourceApp.prepareRemoteRender(currentRenderRequest(true));
+      setRemotePreparedAt(prepared.preparedAt);
+      setRemotePreparedFingerprint(remotePreparationFingerprint);
+      setError(undefined);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    }
+  };
+
+  return { remotePreparedAt, prepareRemoteRender };
+}
