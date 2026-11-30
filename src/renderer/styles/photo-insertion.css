@@ -148,7 +148,7 @@
 .empty-inline {
   margin: 0;
   color: var(--muted);
-  font-size: 0.833rem;
+  font-size: 15px;
   line-height: 1.5;
   line-height: 1.5;
 }
@@ -216,9 +216,9 @@
   grid-column: 1 / -1;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.65rem 1rem;
-  margin: 0.55rem 0;
-  padding: 0.85rem;
+  gap: 11.5px 18px;
+  margin: 10px 0;
+  padding: 15.5px;
   border: 1px solid color-mix(in srgb, var(--accent-purple, #9b78ff) 45%, transparent);
   border-radius: var(--card-radius, 12px);
   background: color-mix(in srgb, var(--accent-purple, #9b78ff) 8%, transparent);
@@ -226,9 +226,9 @@
 
 .preview-insertion-audio-context {
   display: grid;
-  gap: 0.65rem;
-  margin: 1rem 0;
-  padding: 0.9rem;
+  gap: 11.5px;
+  margin: 18px 0;
+  padding: 16px;
   border: 1px solid var(--accent-purple, #8b5cf6);
   border-radius: var(--card-radius, 12px);
   background: color-mix(in srgb, var(--accent-purple, #8b5cf6) 9%, transparent);
@@ -241,16 +241,16 @@
 
 .preview-insertion-audio-context label {
   display: grid;
-  gap: 0.35rem;
+  gap: 6.5px;
 }
 
 .insertion-image-preview-with-audio {
   display: grid;
-  gap: 0.45rem;
+  gap: 8px;
 }
 
 .insertion-audio-controls legend {
-  padding: 0 0.4rem;
+  padding: 0 7px;
   font-weight: 750;
 }
 
@@ -259,7 +259,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.35rem 0.75rem;
+  gap: 6.5px 13.5px;
 }
 
 .audio-track-gates {
@@ -270,26 +270,26 @@
 .main-audio-gates label {
   display: inline-flex;
   align-items: center;
-  gap: 0.28rem;
+  gap: 5px;
   white-space: nowrap;
   font-size: var(--fs-sm);
 }
 
 .main-audio-gates {
-  margin: 0.4rem 0 0.2rem;
-  padding: 0.35rem 0.5rem;
+  margin: 7px 0 3.5px;
+  padding: 6.5px 9px;
   border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
   border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
   background: color-mix(in srgb, var(--accent-purple, #9b78ff) 4%, transparent);
 }
 
 .insertion-audio-controls.is-compact {
-  margin: 0.35rem 0;
-  padding: 0.5rem 0;
+  margin: 6.5px 0;
+  padding: 9px 0;
   border-width: 1px 0 0;
   border-radius: 0;
   background: transparent;
-  gap: 0.4rem 0.75rem;
+  gap: 7px 13.5px;
 }
 
 .insertion-audio-controls.is-compact legend {
@@ -301,7 +301,7 @@
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  gap: 0.5rem;
+  gap: 9px;
 }
 
 .insertion-audio-controls.is-compact select {
@@ -317,12 +317,12 @@
 .insertion-audio-controls label {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 9px;
   min-width: 0;
 }
 
 .insertion-audio-controls select {
-  min-width: 10rem;
+  min-width: 180px;
   flex: 1;
 }
 
@@ -335,21 +335,21 @@
 .insertion-audio-levels {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.75rem 1.25rem;
+  gap: 13.5px 22.5px;
 }
 
 .insertion-audio-levels input {
-  width: 5.25rem;
+  width: 94.5px;
 }
 
 .insertion-sfx-audition {
-  width: min(100%, 28rem);
-  height: 2.25rem;
+  width: min(100%, 504px);
+  height: 40.5px;
 }
 
 .insertion-audio-review {
-  margin: 1rem 0;
-  padding: 0.9rem;
+  margin: 18px 0;
+  padding: 16px;
   border: 1px solid color-mix(in srgb, var(--accent-purple, #9b78ff) 42%, transparent);
   border-radius: var(--card-radius, 12px);
   background: color-mix(in srgb, var(--accent-purple, #9b78ff) 7%, transparent);
@@ -357,26 +357,26 @@
 
 .insertion-audio-review h4,
 .insertion-audio-review p {
-  margin: 0 0 0.55rem;
+  margin: 0 0 10px;
 }
 
 .insertion-audio-review-table {
   display: grid;
-  gap: 0.55rem;
+  gap: 10px;
 }
 
 .insertion-audio-review-table article {
   display: grid;
-  gap: 0.2rem;
-  padding: 0.65rem;
+  gap: 3.5px;
+  padding: 11.5px;
   border-radius: var(--card-radius);
   background: color-mix(in srgb, var(--surface, #111c26) 90%, white 10%);
 }
 
 .audio-scope-summary {
   display: grid;
-  gap: 0.45rem;
-  padding-block: 0.55rem;
+  gap: 8px;
+  padding-block: 10px;
   border-top: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
 }
 
@@ -393,8 +393,8 @@
 
 .insertion-bgm-ranges {
   display: grid;
-  gap: 0.35rem;
-  margin-top: 0.75rem;
+  gap: 6.5px;
+  margin-top: 13.5px;
 }
 
 @media (max-width: 720px) {
