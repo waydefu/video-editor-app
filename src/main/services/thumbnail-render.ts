@@ -4,6 +4,7 @@ import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { SourceAsset, ThumbnailCandidate } from "../../shared/domain";
 import { finalizePartialOutput } from "./atomic-output";
+import { registerChild } from "./child-registry";
 import { assertOutputPathNotProtected, type ProtectedPathEntry } from "./protected-output-path";
 
 export interface ThumbnailRenderOptions {
@@ -107,30 +108,43 @@ export async function renderThumbnail(
   }
 }
 
+const THUMBNAIL_TIMEOUT_MS = 120_000;
+
 function runThumbnailFfmpeg(executable: string, args: string[], signal?: AbortSignal): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     if (signal?.aborted) {
       reject(new Error("縮圖產出已取消。"));
       return;
     }
-    const child = spawn(executable, args, {
-      shell: false,
-      windowsHide: true,
-      stdio: ["ignore", "ignore", "pipe"],
-    });
+    const child = registerChild(
+      spawn(executable, args, {
+        shell: false,
+        windowsHide: true,
+        stdio: ["ignore", "ignore", "pipe"],
+      }),
+    );
     let stderr = "";
-    const onAbort = () => child.kill();
+    // A stalled ffmpeg may ignore SIGTERM and has no other deadline; force-kill it.
+    const onAbort = () => child.kill("SIGKILL");
     signal?.addEventListener("abort", onAbort, { once: true });
+    let timedOut = false;
+    const deadline = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGKILL");
+    }, THUMBNAIL_TIMEOUT_MS);
     child.stderr?.on("data", (chunk) => {
       stderr = (stderr + String(chunk)).slice(-4_000);
     });
     child.once("error", (error) => {
+      clearTimeout(deadline);
       signal?.removeEventListener("abort", onAbort);
       reject(error);
     });
     child.once("close", (code) => {
+      clearTimeout(deadline);
       signal?.removeEventListener("abort", onAbort);
       if (signal?.aborted) reject(new Error("縮圖產出已取消。"));
+      else if (timedOut) reject(new Error("縮圖產出逾時，已停止。"));
       else if (code === 0) resolve();
       else reject(new Error(`縮圖產出失敗：${stderr.trim().slice(-400)}`));
     });

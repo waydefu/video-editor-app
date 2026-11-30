@@ -1023,4 +1023,43 @@ describe("concat render background mode", () => {
         expect(screen.getByText("累積轉檔耗時：03:20:00")).toBeInTheDocument();
     },
   );
+  it("starts only one render when the start button is clicked twice before rendering state is set", async () => {
+    Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
+    render(
+      <ConcatRenderModal
+        assets={[asset]}
+        mainClips={[{ assetId: "a", inMs: 0, outMs: 1000 }] as never}
+        onClose={vi.fn()}
+      />,
+    );
+    const startButton = await screen.findByRole("button", { name: "OK，開始產出" });
+    await waitFor(() => expect(startButton).not.toBeDisabled());
+    fireEvent.click(startButton);
+    fireEvent.click(startButton);
+    await waitFor(() => expect(api.startConcatRender).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(api.startConcatRender).toHaveBeenCalledTimes(1);
+  });
+
+  it("still shows the render error and re-enables start when the resume-offer lookup also fails", async () => {
+    const getOffer = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValue(new Error("offer lookup failed"));
+    api.startConcatRender.mockImplementationOnce(() => Promise.reject(new Error("FFmpeg 崩潰")));
+    Object.defineProperty(window, "sourceApp", {
+      configurable: true,
+      value: { ...api, getConcatRenderResumeOffer: getOffer },
+    });
+    render(
+      <ConcatRenderModal
+        assets={[asset]}
+        mainClips={[{ assetId: "a", inMs: 0, outMs: 1000 }] as never}
+        onClose={vi.fn()}
+      />,
+    );
+    const startButton = await screen.findByRole("button", { name: "OK，開始產出" });
+    await waitFor(() => expect(startButton).not.toBeDisabled());
+    fireEvent.click(startButton);
+    await waitFor(() => expect(getOffer).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText(/FFmpeg 崩潰/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "OK，開始產出" })).not.toBeDisabled());
+  });
 });

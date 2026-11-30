@@ -24,6 +24,7 @@ import { IntroAnalyzer } from "./services/intro-analyzer";
 import { MediaProbe } from "./services/media-probe";
 import { PreviewCache } from "./services/preview-cache";
 import { registerPreviewProtocol } from "./services/preview-protocol";
+import { killAllRegisteredChildren } from "./services/child-registry";
 import { ProjectStore } from "./services/project-store";
 import { SourceService } from "./services/source-service";
 import { ExternalPlayerService } from "./services/external-player";
@@ -127,6 +128,15 @@ const postSuccessPower = new PostSuccessPowerScheduler({
   isBusy: () => blockingWork({ ignoreRenderAdmission: true }) !== undefined,
 });
 const confirmedCloseWindowIds = new Set<number>();
+
+// Last line of defence against orphaned ffmpeg encoders when the app exits without a graceful render stop.
+// will-quit fires only after before-quit confirmation succeeded; "exit" covers crashes/process.exit paths.
+app.on("will-quit", () => {
+  killAllRegisteredChildren();
+});
+process.on("exit", () => {
+  killAllRegisteredChildren();
+});
 
 app.on("before-quit", (event) => {
   const automated =

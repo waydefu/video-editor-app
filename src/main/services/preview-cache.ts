@@ -12,6 +12,7 @@ import {
 import { assertSafeHexId, assertWithinRoot } from "./path-safety";
 import { finalizePartialOutput } from "./atomic-output";
 import { fileVersion, sameFileVersion } from "./file-version";
+import { scaledJobTimeoutMs, SHORT_JOB_TIMEOUT_MS } from "./job-timeout";
 import { ProcessFailure, runProcess } from "./process-runner";
 import { MediaProbe } from "./media-probe";
 import { ProjectStore, StaleProjectContextError, type ProjectContext } from "./project-store";
@@ -531,6 +532,7 @@ export class PreviewCache {
                 partialPath,
               ],
               signal,
+              { timeoutMs: SHORT_JOB_TIMEOUT_MS },
             );
           } catch (error) {
             if (isAbort(error)) throw error;
@@ -561,6 +563,7 @@ export class PreviewCache {
                 partialPath,
               ],
               signal,
+              { timeoutMs: SHORT_JOB_TIMEOUT_MS },
             );
           }
         } else {
@@ -583,6 +586,7 @@ export class PreviewCache {
               partialPath,
             ],
             signal,
+            { timeoutMs: SHORT_JOB_TIMEOUT_MS },
           );
         }
         if (!(await isUsableCachedOutput(partialPath, "THUMBNAIL"))) throw new Error("FFmpeg 未產生有效片頭縮圖。");
@@ -738,6 +742,7 @@ export class PreviewCache {
         outputPath,
       ],
       signal,
+      { timeoutMs: SHORT_JOB_TIMEOUT_MS },
     );
   }
 
@@ -820,7 +825,9 @@ export class PreviewCache {
     for (const [hardware, audio] of attempts) {
       try {
         await rm(outputPath, { force: true });
-        await runProcess(this.ffmpegExecutable, args(hardware, audio), signal);
+        await runProcess(this.ffmpegExecutable, args(hardware, audio), signal, {
+          timeoutMs: scaledJobTimeoutMs(range?.durationMs ?? asset.mediaInfo?.durationMs),
+        });
         return;
       } catch (error) {
         if (isAbort(error)) throw error;

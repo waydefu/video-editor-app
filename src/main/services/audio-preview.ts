@@ -4,6 +4,7 @@ import path from "node:path";
 import type { AudioPreviewRequest, AudioPreviewResult } from "../../shared/domain";
 import { finalizePartialOutput } from "./atomic-output";
 import { buildAudioProcessingFilter, parseEbur128Summary, sanitizeAudioProcessingOptions } from "./audio-processing";
+import { scaledJobTimeoutMs } from "./job-timeout";
 import { runProcess } from "./process-runner";
 import { StaleProjectContextError, type ProjectStore } from "./project-store";
 import { MediaProbe } from "./media-probe";
@@ -92,6 +93,7 @@ export class AudioPreviewService {
     const surroundPath = path.join(root, `${cacheKey}.5.1.m4a`);
     const meterPath = path.join(root, `${cacheKey}.meter.json`);
     const plan = buildAudioProcessingFilter(options);
+    const timeoutMs = scaledJobTimeoutMs(durationMs);
     if (options.mode === "VIRTUAL_SURROUND_5_1") {
       const surround = await stat(surroundPath).catch(() => undefined);
       if (!surround?.isFile() || surround.size <= 0) {
@@ -125,6 +127,7 @@ export class AudioPreviewService {
               partialSurroundPath,
             ],
             signal,
+            { timeoutMs },
           );
           await assertSourceUnchanged();
           await finalizePartialOutput(partialSurroundPath, surroundPath);
@@ -161,7 +164,7 @@ export class AudioPreviewService {
       }
       args.push("-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", partialPath);
       try {
-        await runProcess(this.ffmpeg, args, signal);
+        await runProcess(this.ffmpeg, args, signal, { timeoutMs });
         await assertSourceUnchanged();
         await finalizePartialOutput(partialPath, outputPath);
       } finally {
@@ -197,6 +200,7 @@ export class AudioPreviewService {
           "-",
         ],
         signal,
+        { timeoutMs },
       );
       await assertSourceUnchanged();
       meter = parseEbur128Summary(measured.stderr);
