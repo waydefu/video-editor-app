@@ -64,9 +64,6 @@
   .ai-account-layout {
     grid-template-columns: 200px minmax(0, 1fr);
   }
-  .subtitle-review-layout {
-    grid-template-columns: minmax(430px, 46%) minmax(0, 1fr);
-  }
   .upload-countdown {
     grid-template-columns: 1fr;
   }
@@ -90,6 +87,7 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
 .timecode-input {
   display: inline-flex;
   align-items: center;
@@ -487,14 +485,6 @@
   font-size: var(--fs-xs);
 }
 @media (max-width: 900px) {
-  .subtitle-review-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .subtitle-cue-list {
-    max-height: min(42vh, 380px);
-    border-right: 0;
-    border-bottom: 1px solid var(--line);
-  }
   .publish-results-summary {
     grid-template-columns: 1fr;
   }
@@ -514,6 +504,7 @@
     grid-template-columns: 1fr;
   }
 }
+
 @media (max-width: 620px) {
   .watermark-text-grid,
   .watermark-schedule,
@@ -525,6 +516,7 @@
     width: 100%;
   }
 }
+
 .post-success-power-options {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

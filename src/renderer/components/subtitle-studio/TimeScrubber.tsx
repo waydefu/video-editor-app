@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { formatDuration } from "../../format";
 import { adjacentCue } from "../../subtitle-playback";
 import {
+  IconClapperboard,
   IconLocateFixed,
   IconPause,
   IconPlay,
@@ -208,6 +209,7 @@ export function TimeScrubber({
             <button
               type="button"
               className="btn btn--quiet btn--sm"
+              aria-label={useIntroTimelinePreview ? "改看單筆來源" : introPreview ? "播放片頭 480P" : "建立片頭 480P"}
               disabled={buildingPreview || generating}
               onClick={() =>
                 introPreview
@@ -215,7 +217,10 @@ export function TimeScrubber({
                   : void buildIntroPreview().catch((reason: unknown) => setPreviewError(userErrorMessage(reason)))
               }
             >
-              {useIntroTimelinePreview ? "改看單筆來源" : introPreview ? "播放片頭 480P" : "建立片頭 480P"}
+              <IconClapperboard />
+              <span className="btn-label">
+                {useIntroTimelinePreview ? "改看單筆來源" : introPreview ? "播放片頭 480P" : "建立片頭 480P"}
+              </span>
             </button>
           )}
           <details className="subtitle-style-pop">

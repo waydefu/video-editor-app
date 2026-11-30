@@ -221,16 +221,6 @@ export function CueInlineEditor({
           <IconBan />
           排除
         </button>
-        {cue.reviewStatus !== "DRAFT" && (
-          <button
-            type="button"
-            className="btn btn--quiet btn--sm"
-            disabled={busy}
-            onClick={() => void setStatus(cue.id, "DRAFT")}
-          >
-            改回待確認
-          </button>
-        )}
         <button
           type="button"
           className="btn btn--secondary btn--sm cue-editor__confirm"

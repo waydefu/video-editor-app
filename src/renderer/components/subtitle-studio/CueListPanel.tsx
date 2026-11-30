@@ -123,27 +123,40 @@ export function CueListPanel(model: CueListModel) {
   return (
     <aside className="subtitle-cue-list" data-testid="project-subtitle-cue-list">
       <div className="subtitle-cue-list__head">
-        <div className="subtitle-cue-filter" role="group" aria-label="字幕狀態篩選">
-          {FILTERS.map((item) => (
-            <button key={item.id} type="button" aria-pressed={filter === item.id} onClick={() => setFilter(item.id)}>
-              {item.label} <span>{item.count(counts, visibleCues.length)}</span>
-            </button>
-          ))}
-        </div>
-        {reviewableVisibleCues.length > 0 && (
-          <div className="subtitle-selection-actions" role="toolbar" aria-label="字幕全部操作">
-            <button
-              type="button"
-              className="btn btn--quiet btn--sm"
-              title={`目前範圍 ${reviewableVisibleCues.length} 筆`}
-              disabled={disabled}
-              onClick={() => void toggleAllConfirmation()}
-            >
-              <IconCheckCheck />
-              {allVisibleConfirmed ? "全部取消確認並保存" : "全部確認並保存"}
-            </button>
+        <div className="subtitle-cue-list__bar">
+          <div className="subtitle-cue-filter" role="group" aria-label="字幕狀態篩選">
+            {FILTERS.map((item) => (
+              <button key={item.id} type="button" aria-pressed={filter === item.id} onClick={() => setFilter(item.id)}>
+                {item.label} <span>{item.count(counts, visibleCues.length)}</span>
+              </button>
+            ))}
           </div>
-        )}
+          <button
+            type="button"
+            className="btn btn--quiet btn--sm btn--icon subtitle-cue-add"
+            aria-label={`在 ${formatDuration(cursor)} 新增人工字幕`}
+            title={`在 ${formatDuration(cursor)} 新增人工字幕`}
+            disabled={selectedTimelineDurationMs <= 0}
+            onClick={add}
+          >
+            <IconPlus />
+          </button>
+          {reviewableVisibleCues.length > 0 && (
+            <div className="subtitle-selection-actions" role="toolbar" aria-label="字幕全部操作">
+              <button
+                type="button"
+                className="btn btn--quiet btn--sm"
+                aria-label={allVisibleConfirmed ? "全部取消確認並保存" : "全部確認並保存"}
+                title={`目前範圍 ${reviewableVisibleCues.length} 筆：${allVisibleConfirmed ? "全部取消確認並保存" : "全部確認並保存"}`}
+                disabled={disabled}
+                onClick={() => void toggleAllConfirmation()}
+              >
+                <IconCheckCheck />
+                {allVisibleConfirmed ? "全部取消確認" : "全部確認"}
+              </button>
+            </div>
+          )}
+        </div>
         {selectedIds.size > 1 && (
           <div className="subtitle-selection-actions is-batch" role="toolbar" aria-label="字幕批次操作">
             <span>已選 {selectedIds.size} 筆</span>
@@ -211,6 +224,12 @@ export function CueListPanel(model: CueListModel) {
             { id: "width", label: "行寬", disabled, onSelect: () => openLineWidthEditor(cue) },
             { id: "position", label: "位置", disabled, onSelect: () => openPositionEditor(cue) },
             { id: "sep", kind: "separator" },
+            {
+              id: "draft",
+              label: "改回待確認",
+              disabled: busy || cue.reviewStatus === "DRAFT",
+              onSelect: () => void setStatus(cue.id, "DRAFT"),
+            },
             {
               id: "reject",
               label: "排除",
@@ -309,14 +328,6 @@ export function CueListPanel(model: CueListModel) {
           );
         })}
       </div>
-      <button
-        className="btn btn--secondary btn--sm subtitle-add-cue"
-        type="button"
-        disabled={selectedTimelineDurationMs <= 0}
-        onClick={add}
-      >
-        <IconPlus />在 {formatDuration(cursor)} 新增人工字幕
-      </button>
     </aside>
   );
 }
