@@ -197,10 +197,11 @@
   color: var(--muted);
   font-size: var(--fs-sm);
 }
+/* AI actions use the neutral secondary look; no category color. */
 .ai-intro-button {
-  color: #f4edff;
-  background: linear-gradient(135deg, rgba(171, 124, 255, 0.18), rgba(120, 215, 221, 0.12));
-  border: 1px solid rgba(182, 145, 255, 0.32);
+  color: #edf2f6;
+  background: #1b2a34;
+  border: 1px solid rgba(255, 255, 255, 0.12);
 }
 /* Small buttons: inside cards, list rows, table rows */
 .inline-play-button,
