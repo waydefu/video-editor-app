@@ -3006,7 +3006,7 @@ describe("App source workflow", () => {
     await waitFor(() =>
       expect(api.updateBgmTrack).toHaveBeenCalledWith(expect.objectContaining({ volumePercent: 200 })),
     );
-    fireEvent.click(within(dialog).getByRole("button", { name: "完成" }));
+    fireEvent.click(screen.getByRole("button", { name: "01 素材與順序" }));
     await chooseMoreItem(/CC 字幕/);
     dialog = await screen.findByRole("dialog", { name: "AI 字幕審核與 SRT" });
     fireEvent.click(within(dialog).getByRole("button", { name: /新增人工字幕/ }));
@@ -3218,7 +3218,7 @@ describe("App source workflow", () => {
       expect(api.addBgmYoutubeReferences).toHaveBeenCalledWith(["https://www.youtube.com/watch?v=abc123XYZ"]),
     );
     expect(within(dialog).getByText(/只供試聽與選曲/)).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole("button", { name: "完成" }));
+    fireEvent.click(screen.getByRole("button", { name: "01 素材與順序" }));
     await chooseMoreItem(/^配樂/);
     const reopened = await screen.findByRole("region", { name: "配樂與混音" });
     expect(await within(reopened).findByText(/City Walk/)).toBeInTheDocument();
@@ -4362,7 +4362,7 @@ describe("App source workflow", () => {
     fireEvent.change(within(dialog).getByLabelText("浮水印顯示週期秒數"), { target: { value: "180" } });
     fireEvent.change(within(dialog).getByLabelText("浮水印顯示時間秒數"), { target: { value: "10" } });
     fireEvent.change(within(dialog).getByLabelText("中文浮水印文字"), { target: { value: "山海漫步" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "保存浮水印設定" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
     await waitFor(() =>
       expect(api.setWatermarkSettings).toHaveBeenCalledWith(
         expect.objectContaining({

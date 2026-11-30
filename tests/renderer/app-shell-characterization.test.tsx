@@ -524,4 +524,59 @@ describe("workspace pages", () => {
     expect(harness.api.newProject).not.toHaveBeenCalled();
     expect(screen.getByLabelText("素材原音音量")).toHaveValue(55);
   });
+  it("offers 返回編輯 / 放棄並繼續 / 保存並繼續 and saves before switching", async () => {
+    const setSourceAudioVolume = vi.fn(async (n: number) => ({
+      ...structuredClone(project),
+      sourceAudioVolumePercent: n,
+    }));
+    install(createHarness({ setSourceAudioVolume }));
+    render(<App />);
+    await screen.findByText("素材清單");
+    await openStep("03 配樂");
+    await screen.findByRole("region", { name: "配樂與混音" });
+    fireEvent.change(screen.getByLabelText("素材原音音量"), { target: { value: "55" } });
+    expect(screen.getByText("未保存")).toBeInTheDocument();
+    await openStep("05 浮水印");
+    const confirm = await screen.findByRole("alertdialog", { name: "配樂有未保存修改" });
+    const labels = within(confirm)
+      .getAllByRole("button", { name: /返回編輯|放棄並繼續|保存並繼續/ })
+      .map((b) => b.textContent);
+    expect(labels).toEqual(["返回編輯", "放棄並繼續", "保存並繼續"]);
+    fireEvent.click(within(confirm).getByRole("button", { name: "保存並繼續" }));
+    expect(await screen.findByRole("region", { name: "浮水印設定" })).toBeInTheDocument();
+    expect(setSourceAudioVolume).toHaveBeenCalledWith(55);
+  });
+
+  it("stays on the page and shows the error when 保存並繼續 fails", async () => {
+    const setSourceAudioVolume = vi.fn(async () => {
+      throw new Error("寫入失敗");
+    });
+    install(createHarness({ setSourceAudioVolume }));
+    render(<App />);
+    await screen.findByText("素材清單");
+    await openStep("03 配樂");
+    await screen.findByRole("region", { name: "配樂與混音" });
+    fireEvent.change(screen.getByLabelText("素材原音音量"), { target: { value: "55" } });
+    await openStep("05 浮水印");
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "保存並繼續" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("寫入失敗");
+    expect(screen.getByRole("region", { name: "配樂與混音" })).toBeInTheDocument();
+    expect(screen.getByLabelText("素材原音音量")).toHaveValue(55);
+  });
+
+  it("saves the watermark draft from the guard dialog before switching", async () => {
+    const setWatermarkSettings = vi.fn(async (watermarkSettings: unknown) => ({
+      ...structuredClone(project),
+      watermarkSettings,
+    }));
+    install(createHarness({ setWatermarkSettings }));
+    render(<App />);
+    await screen.findByText("素材清單");
+    await openStep("05 浮水印");
+    fireEvent.change(await screen.findByLabelText("浮水印顯示週期秒數"), { target: { value: "99" } });
+    await openStep("03 配樂");
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "保存並繼續" }));
+    expect(await screen.findByRole("region", { name: "配樂與混音" })).toBeInTheDocument();
+    expect(setWatermarkSettings).toHaveBeenCalledWith(expect.objectContaining({ intervalSeconds: 99 }));
+  });
 });

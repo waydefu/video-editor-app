@@ -11,17 +11,22 @@ export interface ConfirmOptions {
   cancelLabel: string;
   /** danger = destructive action (red confirm button). */
   tone?: "default" | "danger";
+  /** Optional third button (rightmost, primary), used by `useConfirmChoice` for 保存並繼續. */
+  alternateLabel?: string;
 }
+
+export type ConfirmChoice = "cancel" | "confirm" | "alternate";
+export type ConfirmChoiceFn = (options: ConfirmOptions) => Promise<ConfirmChoice>;
 
 export type ConfirmFn = (options: ConfirmOptions) => Promise<boolean>;
 
 interface Pending {
   opener: HTMLElement | undefined;
   options: ConfirmOptions;
-  resolve: (value: boolean) => void;
+  resolve: (value: ConfirmChoice) => void;
 }
 
-const ConfirmContext = createContext<ConfirmFn | undefined>(undefined);
+const ConfirmContext = createContext<{ confirm: ConfirmFn; choose: ConfirmChoiceFn } | undefined>(undefined);
 
 /** Mount once near the app root. Requests made while a dialog is open are queued. */
 export function ConfirmProvider({ children }: { children: ReactNode }) {
@@ -34,9 +39,9 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
     setCurrent(next);
   }, []);
 
-  const confirm = useCallback<ConfirmFn>(
+  const choose = useCallback<ConfirmChoiceFn>(
     (options) =>
-      new Promise<boolean>((resolve) => {
+      new Promise<ConfirmChoice>((resolve) => {
         const active = document.activeElement;
         const pending = {
           options,
@@ -48,9 +53,10 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
       }),
     [show],
   );
+  const confirm = useCallback<ConfirmFn>((options) => choose(options).then((choice) => choice === "confirm"), [choose]);
 
   const settle = useCallback(
-    (value: boolean) => {
+    (value: ConfirmChoice) => {
       const done = currentRef.current;
       if (!done) return;
       const next = queue.current.shift();
@@ -64,7 +70,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
 
   const options = current?.options;
   const danger = options?.tone === "danger";
-  const value = useMemo(() => confirm, [confirm]);
+  const value = useMemo(() => ({ confirm, choose }), [confirm, choose]);
   return (
     <ConfirmContext.Provider value={value}>
       {children}
@@ -74,20 +80,25 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
           size="small"
           nested
           title={options.title}
-          onClose={() => settle(false)}
-          onEscape={() => settle(false)}
+          onClose={() => settle("cancel")}
+          onEscape={() => settle("cancel")}
           footer={
             <>
-              <SafeDefaultButton type="button" className="btn btn--secondary btn--md" onClick={() => settle(false)}>
+              <SafeDefaultButton type="button" className="btn btn--secondary btn--md" onClick={() => settle("cancel")}>
                 {options.cancelLabel}
               </SafeDefaultButton>
               <button
                 type="button"
-                className={`btn btn--md ${danger ? "btn--danger ui-confirm__danger" : "btn--primary"}`}
-                onClick={() => settle(true)}
+                className={`btn btn--md ${danger ? "btn--danger ui-confirm__danger" : options.alternateLabel ? "btn--secondary" : "btn--primary"}`}
+                onClick={() => settle("confirm")}
               >
                 {options.confirmLabel}
               </button>
+              {options.alternateLabel && (
+                <button type="button" className="btn btn--md btn--primary" onClick={() => settle("alternate")}>
+                  {options.alternateLabel}
+                </button>
+              )}
             </>
           }
         >
@@ -109,5 +120,10 @@ const declineWithoutProvider: ConfirmFn = async (options) => {
 };
 
 export function useConfirm(): ConfirmFn {
-  return useContext(ConfirmContext) ?? declineWithoutProvider;
+  return useContext(ConfirmContext)?.confirm ?? declineWithoutProvider;
+}
+
+/** Three-way variant: cancel / confirm / alternate (e.g. 返回編輯 / 放棄並繼續 / 保存並繼續). */
+export function useConfirmChoice(): ConfirmChoiceFn {
+  return useContext(ConfirmContext)?.choose ?? (async () => "cancel");
 }
