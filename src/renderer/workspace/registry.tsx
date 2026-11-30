@@ -10,6 +10,20 @@ import type { WorkspaceEntry, WorkspaceEntryProps, WorkspaceId } from "./types";
 
 /* ---- page entries (full pages below the step bar) ---- */
 
+function BgmPage({ ctx }: WorkspaceEntryProps) {
+  return (
+    <BgmStudio
+      project={ctx.project}
+      timelineDurationMs={ctx.timelineDurationMs}
+      onProjectUpdated={ctx.onProjectUpdated}
+    />
+  );
+}
+
+function WatermarkPage({ ctx }: WorkspaceEntryProps) {
+  return <WatermarkSettingsModal project={ctx.project} onProjectUpdated={ctx.onProjectUpdated} />;
+}
+
 function IntroPage({ ctx }: WorkspaceEntryProps) {
   const { views } = ctx;
   return (

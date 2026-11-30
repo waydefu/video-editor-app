@@ -35,7 +35,10 @@ const project = {
   subtitleCues: [cue("c1", 1000, "DRAFT"), cue("c2", 3000, "CONFIRMED"), cue("c3", 500, "REJECTED", "INTRO")],
 } as unknown as ProjectManifest;
 
-beforeEach(() => window.localStorage.clear());
+beforeEach(() => {
+  window.localStorage.clear();
+  Object.defineProperty(window, "innerHeight", { configurable: true, value: 1000 });
+});
 afterEach(cleanup);
 
 describe("buildTimelineOverview", () => {
@@ -100,6 +103,18 @@ describe("ConcatTimeline", () => {
     const empty = { ...project, timelineOrder: [], introSegments: [] } as unknown as ProjectManifest;
     const { container } = render(<ConcatTimeline project={empty} onSelectAsset={vi.fn()} onOpenCue={vi.fn()} />);
     expect(container).toBeEmptyDOMElement();
+  });
+});
+
+describe("ConcatTimeline default state", () => {
+  it("starts collapsed in short windows unless the user chose otherwise", () => {
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 700 });
+    const view = render(<ConcatTimeline project={project} onSelectAsset={vi.fn()} onOpenCue={vi.fn()} />);
+    expect(screen.queryByRole("group", { name: "正片" })).not.toBeInTheDocument();
+    view.unmount();
+    window.localStorage.setItem("concat-timeline-expanded", "1");
+    render(<ConcatTimeline project={project} onSelectAsset={vi.fn()} onOpenCue={vi.fn()} />);
+    expect(screen.getByRole("group", { name: "正片" })).toBeInTheDocument();
   });
 });
 

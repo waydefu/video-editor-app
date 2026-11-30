@@ -10,8 +10,7 @@ import {
 import { formatDuration } from "../format";
 import { useProjectOperationLifetime } from "../project-operation-lifetime";
 import { TimecodeInput } from "./TimecodeInput";
-import { SafeDefaultButton } from "./SafeDefaultButton";
-import { useConfirm } from "../ui/ConfirmProvider";
+import { useConfirm, useConfirmChoice } from "../ui/ConfirmProvider";
 import { useWorkspaceLeaveGuard } from "../workspace/leave-guard";
 import { WorkspacePage } from "../workspace/WorkspacePage";
 import { userErrorMessage } from "../user-error";
@@ -20,15 +19,15 @@ interface Props {
   project: ProjectManifest;
   timelineDurationMs: number;
   onProjectUpdated(project: ProjectManifest): void;
-  onClose(): void;
 }
 
 type EditableTrackField =
   "sourceInMs" | "sourceOutMs" | "timelineInMs" | "timelineOutMs" | "fadeInMs" | "fadeOutMs" | "volumePercent";
 type TrackPatch = Partial<Pick<BgmTrack, EditableTrackField>>;
 
-export function BgmStudio({ project, timelineDurationMs, onProjectUpdated, onClose }: Props) {
+export function BgmStudio({ project, timelineDurationMs, onProjectUpdated }: Props) {
   const confirm = useConfirm();
+  const choose = useConfirmChoice();
   const captureOperation = useProjectOperationLifetime(project.id);
   // Keep only the user's edited fields; other tracks and untouched metadata follow the newest project.
   const [trackPatches, setTrackPatches] = useState<Map<string, TrackPatch>>(() => new Map());
@@ -47,7 +46,6 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated, onClo
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
-  const [closePrompt, setClosePrompt] = useState(false);
 
   useEffect(() => {
     setSuggestionResult(project.musicSuggestionResult ? structuredClone(project.musicSuggestionResult) : undefined);
@@ -201,23 +199,24 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated, onClo
       setBusy(false);
     }
   };
-  const requestClose = () => {
-    if (busy || suggesting) return;
-    if (localDirty) setClosePrompt(true);
-    else onClose();
-  };
-  useWorkspaceLeaveGuard(
-    () =>
-      !localDirty ||
-      confirm({
-        title: "配樂有未保存修改",
-        message: "繼續（切換步驟、復原／重做或更換專案）會放棄本次未保存的配樂與素材原音設定。",
-        confirmLabel: "放棄並繼續",
-        cancelLabel: "返回編輯",
-        tone: "danger",
-      }),
-  );
-  const saveAndClose = async () => {
+  useWorkspaceLeaveGuard(async () => {
+    if (!localDirty) return true;
+    const choice = await choose({
+      title: "配樂有未保存修改",
+      message: "繼續（切換步驟、復原／重做或更換專案）前，要保存本次未保存的配樂與素材原音設定，還是放棄？",
+      cancelLabel: "返回編輯",
+      confirmLabel: "放棄並繼續",
+      alternateLabel: "保存並繼續",
+      tone: "danger",
+    });
+    if (choice === "cancel") return false;
+    if (choice === "alternate") return saveAll();
+    setTrackPatches(new Map());
+    setSourceVolumeDraft(undefined);
+    return true;
+  });
+  /** Saves every draft; resolves false (staying on the page, error shown) when anything fails. */
+  const saveAll = async (): Promise<boolean> => {
     const isCurrent = captureOperation();
     setBusy(true);
     setError(undefined);
@@ -229,20 +228,21 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated, onClo
         );
         if (!current) throw new Error("未保存的配樂已不存在或不再可編輯，請確認專案後再離開。");
         latest = await window.sourceApp.updateBgmTrack({ ...current, ...patch });
-        if (!isCurrent()) return;
+        if (!isCurrent()) return false;
         onProjectUpdated(latest);
         clearTrackDraft(id);
       }
       if (sourceVolumeDraft !== undefined) {
         const updated = await window.sourceApp.setSourceAudioVolume(sourceVolumeDraft);
-        if (!isCurrent()) return;
+        if (!isCurrent()) return false;
         onProjectUpdated(updated);
         setSourceVolumeDraft(undefined);
       }
-      setClosePrompt(false);
-      onClose();
+      setNotice("配樂與素材原音設定已保存。");
+      return true;
     } catch (reason) {
       report(reason);
+      return false;
     } finally {
       setBusy(false);
     }
@@ -320,10 +320,15 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated, onClo
     <WorkspacePage
       className="bgm-page"
       title="配樂與混音"
-      subtitle="本機 MP3 唯讀，不會被修改"
+      subtitle={localDirty ? <span className="ws-unsaved">未保存</span> : "本機 MP3 唯讀，不會被修改"}
       actions={
-        <button type="button" className="btn btn--primary btn--md" disabled={busy || suggesting} onClick={requestClose}>
-          完成
+        <button
+          type="button"
+          className="btn btn--primary btn--md"
+          disabled={busy || suggesting || !localDirty}
+          onClick={() => void saveAll()}
+        >
+          保存
         </button>
       }
     >
@@ -346,7 +351,7 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated, onClo
             />
             <span>%</span>
           </label>
-          <button className="secondary-button" disabled={busy} onClick={() => void saveSourceVolume()}>
+          <button className="btn btn--secondary btn--md" disabled={busy} onClick={() => void saveSourceVolume()}>
             保存原音
           </button>
         </div>
@@ -662,7 +667,11 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated, onClo
                     />
                     <span>%</span>
                   </label>
-                  <button className="save-track-button" disabled={busy} onClick={() => void save(track)}>
+                  <button
+                    className="btn btn--secondary btn--md save-track-button"
+                    disabled={busy}
+                    onClick={() => void save(track)}
+                  >
                     保存此曲
                   </button>
                 </div>
@@ -680,30 +689,6 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated, onClo
       <p className="ws-note">
         本機 MP3 不會被修改；待補、離線或不存在會阻擋影片輸出並指出曲名。YouTube 連結只作來源與授權紀錄。
       </p>
-      {closePrompt && (
-        <div className="inline-close-guard" role="alertdialog" aria-label="配樂未保存">
-          <strong>配樂有未保存修改</strong>
-          <p>要先保存本次未保存的配樂及素材原音設定再離開，還是放棄這次修改？</p>
-          <button className="primary-button" disabled={busy} onClick={() => void saveAndClose()}>
-            保存並離開
-          </button>
-          <button
-            className="danger-secondary-button"
-            disabled={busy}
-            onClick={() => {
-              setTrackPatches(new Map());
-              setSourceVolumeDraft(undefined);
-              setClosePrompt(false);
-              onClose();
-            }}
-          >
-            放棄並離開
-          </button>
-          <SafeDefaultButton className="secondary-button" disabled={busy} onClick={() => setClosePrompt(false)}>
-            返回編輯
-          </SafeDefaultButton>
-        </div>
-      )}
     </WorkspacePage>
   );
 }
