@@ -24,7 +24,7 @@ function workload(inputCount: number, width = 3840, height = 2160, fps = 59.94):
 }
 
 describe("render preflight estimate", () => {
-  it("estimates output size/time and preserves a 1 GB reserve", () => {
+  it.runIf(process.platform === "win32")("estimates output size/time and preserves a 1 GB reserve", () => {
     const estimate = buildRenderEstimate("C:\\Output\\preview.mp4", 20 * 1024 ** 3, 60_000, "4K", "H265_QSV");
     expect(estimate).toMatchObject({
       driveRoot: "C:\\",
