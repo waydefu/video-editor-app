@@ -52,21 +52,6 @@ function AiPublishPage({ ctx }: WorkspaceEntryProps) {
   return <AiPublishStudio project={ctx.project} onProjectUpdated={ctx.onProjectUpdated} onClose={ctx.close} />;
 }
 
-function BgmPage({ ctx }: WorkspaceEntryProps) {
-  return (
-    <BgmStudio
-      project={ctx.project}
-      timelineDurationMs={ctx.timelineDurationMs}
-      onProjectUpdated={ctx.onProjectUpdated}
-      onClose={ctx.close}
-    />
-  );
-}
-
-function WatermarkPage({ ctx }: WorkspaceEntryProps) {
-  return <WatermarkSettingsModal project={ctx.project} onProjectUpdated={ctx.onProjectUpdated} />;
-}
-
 /* ---- legacy dialog entries (still modals over 01; convert one at a time) ---- */
 
 function SubtitlesDialog({ ctx }: WorkspaceEntryProps) {
