@@ -378,7 +378,7 @@ export function MediaInsertionModal({ project, video, onProjectUpdated, onClose 
       >
         <header className="modal-header">
           <div>
-            <span className="eyebrow">MEDIA INSERTION · NON-DESTRUCTIVE</span>
+            <span className="eyebrow">安插素材 · 不改動來源檔</span>
             <h2>於影片時段插入照片／影片</h2>
             <p>{video.fileName}</p>
           </div>

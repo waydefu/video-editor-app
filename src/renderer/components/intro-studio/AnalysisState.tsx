@@ -15,7 +15,7 @@ export function AnalysisState({
         <i />
         <i />
       </span>
-      <span className="eyebrow">LOCAL CANDIDATES → OPENAI STORY MATCH</span>
+      <span className="eyebrow">本機候選 → OpenAI 故事比對</span>
       <h3>{phaseLabel(progress)}</h3>
       <p>
         {progress?.processed ?? 0} / {progress?.total ?? videos.length} 支影片

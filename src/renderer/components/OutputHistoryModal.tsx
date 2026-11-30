@@ -119,9 +119,9 @@ export function OutputHistoryModal({ onClose, onOpenYoutubeSettings }: Props) {
       <section className="output-history-modal" role="dialog" aria-modal="true" aria-label="預覽成品紀錄">
         <header className="modal-header">
           <div>
-            <span className="eyebrow">PREVIEW OUTPUT LIBRARY</span>
+            <span className="eyebrow">預覽輸出庫</span>
             <h2>以前轉出的預覽檔案</h2>
-            <p>自動保存 App 產出的正片、片頭與取消後有效短片；重新開啟 App 後仍可播放、找出或上傳。</p>
+            <p>自動保存 App 輸出的正片、片頭與取消後有效短片；重新開啟 App 後仍可播放、找出或上傳。</p>
           </div>
           <button className="icon-button" type="button" onClick={onClose} aria-label="關閉">
             ×
@@ -236,7 +236,7 @@ export function OutputHistoryModal({ onClose, onOpenYoutubeSettings }: Props) {
                       <div>
                         <dt>來源</dt>
                         <dd>
-                          {output.origin === "APP_RENDERED" ? "本 App 產出" : "使用者手動加入"}
+                          {output.origin === "APP_RENDERED" ? "本 App 輸出" : "使用者手動加入"}
                           {output.cancelled ? " · 取消後有效短片" : ""}
                         </dd>
                       </div>
@@ -290,7 +290,7 @@ export function OutputHistoryModal({ onClose, onOpenYoutubeSettings }: Props) {
           ) : (
             <div className="empty-state">
               <h2>尚無預覽成品紀錄</h2>
-              <p>下一次產出會自動出現在這裡；也可按「加入以前的 MP4」找回舊檔。</p>
+              <p>下一次輸出會自動出現在這裡；也可按「加入以前的 MP4」找回舊檔。</p>
             </div>
           )}
           {notice && (

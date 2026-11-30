@@ -299,7 +299,7 @@ export function YoutubeUploadModal({
       >
         <header className="modal-header">
           <div>
-            <span className="eyebrow">YOUTUBE PREVIEW DELIVERY · v0.53</span>
+            <span className="eyebrow">YouTube 預覽上傳</span>
             <h2>{reviewing ? "上傳前集中確認" : `上傳${previewLabel}到 YouTube`}</h2>
             <p>
               {reviewing
@@ -415,7 +415,7 @@ export function YoutubeUploadModal({
             <section className="youtube-review-copy">
               <span>③ 標題 · {titleLength}/100</span>
               <h3>{title}</h3>
-              <span>④ 實際送出的說明 · {descriptionBytes}/5000 UTF-8 位元組</span>
+              <span>④ 實際送出的說明 · 已用 {descriptionBytes}/5000（中文字約佔 3）</span>
               <pre>{description}</pre>
             </section>
             <section className="youtube-review-checklist" aria-label="YouTube 上傳檢查清單">
@@ -429,7 +429,7 @@ export function YoutubeUploadModal({
               </div>
               <div className={!descriptionError ? "is-ready" : "is-blocked"}>
                 <strong>{!descriptionError ? "✓" : "!"} 說明</strong>
-                <span>{descriptionError ?? `${descriptionBytes}/5000 UTF-8 位元組`}</span>
+                <span>{descriptionError ?? `已用 ${descriptionBytes}/5000（中文字約佔 3）`}</span>
               </div>
               <div className={chaptersIncluded && chaptersValid ? "is-ready" : "is-blocked"}>
                 <strong>{chaptersIncluded && chaptersValid ? "✓" : "!"} 章節</strong>
@@ -581,7 +581,7 @@ export function YoutubeUploadModal({
                     }}
                   />
                   <small>
-                    {descriptionBytes}/5000 UTF-8 位元組
+                    已用 {descriptionBytes}/5000（中文字約佔 3）
                     {descriptionError ? ` · ${descriptionError}` : ""}
                     {chapters.length
                       ? ` · ${chaptersIncluded ? `已含 ${chapters.length} 段章節` : "章節已被移除"}`

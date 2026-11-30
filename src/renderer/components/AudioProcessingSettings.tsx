@@ -387,7 +387,7 @@ export function AudioProcessingSettings({
         </button>
         <small>
           {previewAsset
-            ? `畫面複用 ${previewAsset.fileName} 的 H.264 Proxy，不重新 Encode；參數改變後自動 debounce 重建。`
+            ? `畫面複用 ${previewAsset.fileName} 的 H.264 代理檔，不重新編碼；調整參數後會稍待片刻再自動重建試聽。`
             : "目前清單中沒有已識別音軌的影片。"}
         </small>
       </div>

@@ -115,7 +115,7 @@ export function YoutubeSettingsModal({ onClose, onSettingsChanged }: Props) {
       <section className="youtube-settings-modal" role="dialog" aria-modal="true" aria-label="平台上傳設定">
         <header className="modal-header">
           <div>
-            <span className="eyebrow">PUBLISHING ACCOUNTS · SAFE OAUTH</span>
+            <span className="eyebrow">發布帳號 · 安全授權</span>
             <h2>平台帳號與上傳設定</h2>
             <p>
               YouTube 使用 Google 官方 OAuth；BiliBili／TikTok 使用官方登入／投稿頁。帳號密碼只交給平台官方頁面，本 App

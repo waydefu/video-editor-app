@@ -183,7 +183,7 @@ describe("App shell characterization (M3-03 safety net)", () => {
     render(<App />);
     await screen.findByText("素材清單");
     act(() => harness.emit.projectChanged?.(changeEvent()));
-    expect(await screen.findByText("專案「同步後專案」已同步保存（SUBTITLES、BGM）。")).toBeInTheDocument();
+    expect(await screen.findByText("專案「同步後專案」已儲存。")).toBeInTheDocument();
     const footer = screen.getByText(/專案：同步後專案/);
     expect(footer).toHaveTextContent("已連結專案檔");
     expect(footer).toHaveAttribute("title", "C:\\Projects\\sync.swproj");

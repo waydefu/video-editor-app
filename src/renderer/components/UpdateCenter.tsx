@@ -83,7 +83,7 @@ export function UpdateCenter({ version }: { version?: string }) {
           >
             <header>
               <div>
-                <span className="eyebrow">SCENERYWALKER</span>
+                <span className="eyebrow">SceneryWalker</span>
                 <h2 id="update-title">版本與更新</h2>
               </div>
               <SafeDefaultButton

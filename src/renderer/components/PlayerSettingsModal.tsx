@@ -115,7 +115,7 @@ export function PlayerSettingsModal({ onClose }: PlayerSettingsModalProps) {
       <section className="player-settings-modal" role="dialog" aria-modal="true" aria-label="外部播放器設定">
         <header className="modal-header">
           <div>
-            <span className="eyebrow">SETTINGS · EXTERNAL PLAYBACK</span>
+            <span className="eyebrow">設定 · 外部播放器</span>
             <h2>外部播放器設定</h2>
           </div>
           <button className="icon-button" type="button" onClick={onClose} aria-label="關閉">

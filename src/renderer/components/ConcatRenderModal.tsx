@@ -275,7 +275,7 @@ export function ConcatRenderModal({
   const isMain = purpose === "CONCAT";
   const isYoutubeEligible = isMain || isIntro;
   const resourceProfile = lowMemorySegmented ? "LOW_DISK" : highSpeedMode ? "HIGH_SPEED" : "BALANCED";
-  const purposeTitle = isIntro ? "產出 Intro 預覽" : isClip ? "輸出最高 4K 時間段" : "產出串連預覽";
+  const purposeTitle = isIntro ? "輸出片頭預覽" : isClip ? "輸出最高 4K 時間段" : "輸出串連預覽";
   const historyTitle = isIntro ? "曾經輸出的片頭預覽" : isClip ? "曾經輸出的 4K 時間段" : "曾經輸出的正片預覽";
   const [prependIntro, setPrependIntro] = useState(() => isMain && Boolean(introClips?.length));
   const [autoUploadEnabled, setAutoUploadEnabled] = useState(() => isMain);
@@ -973,7 +973,7 @@ export function ConcatRenderModal({
   const startRenderUnguarded = async () => {
     if (!output) return;
     if (isMain && prependIntro && !mainStartCardConfirmed) {
-      setError("請先確認 3–7 秒的正片開始提示頁設定，才會開始串接輸出。");
+      setError("請先確認 3–7 秒的正片開始提示頁設定，才會開始串連輸出。");
       setShowMainStartCard(true);
       return;
     }
@@ -1073,7 +1073,7 @@ export function ConcatRenderModal({
     } catch (reason) {
       const message = userErrorMessage(reason);
       if (!mountedRef.current) return;
-      setError(message.includes("取消") ? "已取消產出；未留下不完整的輸出檔。" : message);
+      setError(message.includes("取消") ? "已取消輸出；未留下不完整的輸出檔。" : message);
       if (!message.includes("取消") && window.sourceApp.getConcatRenderResumeOffer) {
         try {
           setResumeOffer(await window.sourceApp.getConcatRenderResumeOffer());
@@ -1112,9 +1112,9 @@ export function ConcatRenderModal({
         ? `紀錄中有 ${resumeOffer.recordedCompletedSegmentCount ?? resumeOffer.completedSegmentCount} 個完成片段，但其中 ${missingRecorded} 個實體檔案已遺失；續轉時會重新建立缺失片段。`
         : `可沿用 ${resumeOffer.completedSegmentCount}/${resumeOffer.totalSegmentCount} 個目前存在的片段；正式使用前仍會逐檔驗證。`;
     const recoveryNotice = resumeOffer.legacyRecoveryProtected
-      ? "舊 checkpoint 與片段會作為唯讀復原來源，先驗證再建立 v0.82 的獨立工作狀態。"
+      ? "舊 checkpoint 與片段會作為唯讀復原來源，先驗證再建立獨立的工作狀態。"
       : resumeOffer.recoverySourcePreserved
-        ? "v0.79 原始復原資料會保留不變。"
+        ? "原始復原資料會保留不變。"
         : "";
     if (
       confirmBeforeResume &&
@@ -1355,7 +1355,7 @@ export function ConcatRenderModal({
   const discardResume = async () => {
     if (!resumeOffer || !window.sourceApp.discardConcatRenderResume) return;
     if (resumeOffer.legacyRecoveryProtected) {
-      setError("v0.79 原始續轉資料受保護，不能在此刪除。請先選擇接續上次轉檔，由 v0.80 驗證後建立獨立工作狀態。");
+      setError("原始續轉資料受保護，不能在此刪除。請先選擇接續上次轉檔，驗證後會建立獨立的工作狀態。");
       return;
     }
     if (!window.confirm("捨棄後會刪除可重建的轉檔中繼片段與診斷 checkpoint，不會刪除來源或既有成品。是否捨棄？"))
@@ -1531,9 +1531,7 @@ export function ConcatRenderModal({
       <section className="concat-modal" role="dialog" aria-modal="true" aria-label={purposeTitle}>
         <header className="modal-header">
           <div>
-            <span className="eyebrow">
-              {isIntro ? "INTRO PREVIEW OUTPUT" : isClip ? "SOURCE-BASED 4K CLIP" : "CONCAT PREVIEW OUTPUT"}
-            </span>
+            <span className="eyebrow">{isIntro ? "片頭預覽輸出" : isClip ? "4K 片段輸出" : "串連預覽輸出"}</span>
             <h2>{purposeTitle}</h2>
           </div>
           <button
@@ -1550,7 +1548,7 @@ export function ConcatRenderModal({
         {resumeOffer && !rendering && !result && (
           <section className="render-resume-offer" role="status" aria-label="未完成轉檔續轉">
             <div>
-              <span className="eyebrow">RESUMABLE RENDER</span>
+              <span className="eyebrow">可續轉輸出</span>
               <strong>偵測到上一次未完成的轉檔</strong>
               <p>
                 實體存在 {resumeOffer.completedSegmentCount}/{resumeOffer.totalSegmentCount} 個片段；
@@ -1573,12 +1571,10 @@ export function ConcatRenderModal({
               )}
               {resumeOffer.legacyRecoveryProtected && (
                 <small className="warning-text">
-                  v0.79 原 checkpoint 與片段受保護；接續時會建立 v0.80 獨立工作狀態，不覆寫原資料。
+                  原始檢查點與片段受保護；接續時會建立獨立的工作狀態，不覆寫原資料。
                 </small>
               )}
-              {resumeOffer.recoverySourcePreserved && (
-                <small>v0.79 原始復原資料已保留，這次只操作 v0.80 工作狀態。</small>
-              )}
+              {resumeOffer.recoverySourcePreserved && <small>原始復原資料已保留，這次只操作獨立的工作狀態。</small>}
               {(resumeOffer.currentTempFreeBytes !== undefined ||
                 resumeOffer.estimatedRemainingWriteBytes !== undefined) && (
                 <small>
@@ -1764,8 +1760,8 @@ export function ConcatRenderModal({
                               : "備援 TEMP"}
                         </strong>
                         <span>
-                          可用 {formatBytes(volume.freeBytes)} · Soft Reserve {formatBytes(volume.softReserveBytes)} ·
-                          Hard Safety Limit {formatBytes(volume.hardSafetyLimitBytes)}
+                          可用 {formatBytes(volume.freeBytes)} · 磁碟預留空間 {formatBytes(volume.softReserveBytes)} ·
+                          硬性安全下限 {formatBytes(volume.hardSafetyLimitBytes)}
                         </span>
                         <span>
                           TEMP {formatBytes(volume.tempUsageBytes)}（完成片段 {formatBytes(volume.completedBytes)}
@@ -2173,7 +2169,7 @@ export function ConcatRenderModal({
                 className="secondary-button"
                 type="button"
                 disabled={resumeOffer.legacyRecoveryProtected}
-                title={resumeOffer.legacyRecoveryProtected ? "v0.79 原始續轉資料受保護，不能直接捨棄" : undefined}
+                title={resumeOffer.legacyRecoveryProtected ? "原始續轉資料受保護，不能直接捨棄" : undefined}
                 onClick={() => void discardResume()}
               >
                 捨棄舊進度
@@ -2195,7 +2191,7 @@ export function ConcatRenderModal({
               />
               <span>
                 <strong>正片預覽</strong>
-                <small>依目前正片順序輸出；可選擇在前方串接片頭。</small>
+                <small>依目前正片順序輸出；可選擇在前方串連片頭。</small>
               </span>
             </label>
             <label className={isIntro ? "is-selected" : !introClips?.length ? "is-disabled" : ""}>
@@ -2225,9 +2221,9 @@ export function ConcatRenderModal({
               <span className="eyebrow">{result.cancelled ? "轉檔已取消" : "轉檔完成"}</span>
               <h3>
                 {result.cancelled
-                  ? "已停止產出並完成較短的可播放 MP4"
+                  ? "已停止輸出並完成較短的可播放 MP4"
                   : isIntro
-                    ? "Intro 預覽已完成"
+                    ? "片頭預覽已完成"
                     : isClip
                       ? "4K 時間段已完成"
                       : "串連預覽已完成"}
@@ -2238,7 +2234,7 @@ export function ConcatRenderModal({
                 ? `已在取消位置安全寫完 MPEG-4 尾端並驗證可播放；成品較原計畫短（原計畫 ${formatDuration(result.plannedDurationMs)}）。`
                 : isClip
                   ? "已從最高品質來源重新編碼固定時間段，並套用已保存的局部放大；未使用代理作為輸出來源。"
-                  : `已依目前順序串接 ${renderItems.length} 個${isIntro ? "建議片段" : "影片／照片片段"}${result.includedIntroSegmentCount ? `，前方包含 ${result.includedIntroSegmentCount} 段已確認片頭${result.mainStartCardDurationSeconds ? `及 ${result.mainStartCardDurationSeconds} 秒正片開始提示頁` : ""}` : ""}，交接處套用 ${result.transitionSeconds} 秒疊化${result.photoShutterAppliedCount ? `，${result.photoShutterAppliedCount} 次照片出現已加入沙丘快門聲` : ""}${result.bgmAppliedCount ? `，並在${result.bgmScopesApplied?.intro && result.bgmScopesApplied?.main ? "片頭與正片" : result.bgmScopesApplied?.intro ? "片頭" : "正片"}混入 ${result.bgmAppliedCount} 首配樂` : ""}${result.autoDubClipCount ? `，其中 ${result.autoDubClipCount} 個無聲片段已自動鋪上第一首配樂` : ""}。`}
+                  : `已依目前順序串連 ${renderItems.length} 個${isIntro ? "建議片段" : "影片／照片片段"}${result.includedIntroSegmentCount ? `，前方包含 ${result.includedIntroSegmentCount} 段已確認片頭${result.mainStartCardDurationSeconds ? `及 ${result.mainStartCardDurationSeconds} 秒正片開始提示頁` : ""}` : ""}，交接處套用 ${result.transitionSeconds} 秒疊化${result.photoShutterAppliedCount ? `，${result.photoShutterAppliedCount} 次照片出現已加入沙丘快門聲` : ""}${result.bgmAppliedCount ? `，並在${result.bgmScopesApplied?.intro && result.bgmScopesApplied?.main ? "片頭與正片" : result.bgmScopesApplied?.intro ? "片頭" : "正片"}混入 ${result.bgmAppliedCount} 首配樂` : ""}${result.autoDubClipCount ? `，其中 ${result.autoDubClipCount} 個無聲片段已自動鋪上第一首配樂` : ""}。`}
             </p>
             {result.historyWarning && (
               <p className="notice error" role="alert">
@@ -2340,7 +2336,7 @@ export function ConcatRenderModal({
             {isYoutubeEligible && autoUploadStatus === "COUNTING" && (
               <section className="upload-countdown" aria-live="polite">
                 <div>
-                  <span className="eyebrow">UPLOAD HANDOFF READY</span>
+                  <span className="eyebrow">可上傳</span>
                   <strong>
                     {uploadCountdownSeconds} 秒後
                     {youtubeFullAutoUploadEnabled ? "開始 YouTube 全自動上傳" : "開啟 YouTube 上傳確認"}
@@ -2486,13 +2482,13 @@ export function ConcatRenderModal({
                   <div>
                     <span className="setting-step">01</span>
                     <div>
-                      <h3>片頭＋正片串接</h3>
+                      <h3>片頭＋正片串連</h3>
                       <p>這是正片輸出的第一個設定；有已確認片頭時預設勾選並放在正片最前方。</p>
                     </div>
                   </div>
                   <label className={`subtitle-burn-toggle ${!introClips?.length ? "is-disabled" : ""}`}>
                     <input
-                      aria-label="自動串接已確認片頭加正片"
+                      aria-label="自動串連已確認片頭加正片"
                       type="checkbox"
                       checked={prependIntro}
                       disabled={rendering || !introClips?.length}
@@ -2614,7 +2610,8 @@ export function ConcatRenderModal({
                           {hardwareCapabilities
                             ? ` ${hardwareCapabilities.recommendedVideoCodec}`
                             : "會在探測完成後決定"}
-                          。依 CPU、GPU、RAM、 Commit 與 SSD 餘量動態調整 2–4 個工作，不會為提高速度犧牲 OOM 安全保留。
+                          。依 CPU、GPU、RAM、 Commit 與 SSD 餘量動態調整 2–4
+                          個工作，不會為提高速度犧牲記憶體不足的安全保留。
                         </small>
                       </span>
                     </label>
@@ -3285,7 +3282,7 @@ export function ConcatRenderModal({
               >
                 <header>
                   <div>
-                    <span className="eyebrow">RENDER PREFLIGHT</span>
+                    <span className="eyebrow">輸出前檢查</span>
                     <h3>轉檔前預估</h3>
                   </div>
                   {estimateBusy && <span className="spinner" />}
@@ -3338,7 +3335,7 @@ export function ConcatRenderModal({
                     );
                     const reason =
                       status?.unavailableReason === "BELOW_RESERVE"
-                        ? "低於 Soft Reserve（警告）"
+                        ? "低於預留空間（警告）"
                         : status?.unavailableReason === "UNWRITABLE"
                           ? "資料夾無法寫入"
                           : status?.unavailableReason === "DISABLED"
@@ -3361,9 +3358,9 @@ export function ConcatRenderModal({
                         <div className="render-temp-location-stats">
                           <span>磁碟可用 {status ? formatBytes(status.freeBytes) : "—"}</span>
                           <label className="render-temp-reserve">
-                            Soft Reserve
+                            預留空間
                             <input
-                              aria-label={`${status?.volume ?? (location.path.toUpperCase().startsWith("C:") ? "C:" : location.role === "PRIMARY" ? "主要 TEMP" : "備援 TEMP")} Soft Reserve GB`}
+                              aria-label={`${status?.volume ?? (location.path.toUpperCase().startsWith("C:") ? "C:" : location.role === "PRIMARY" ? "主要 TEMP" : "備援 TEMP")} 預留空間 GB`}
                               type="number"
                               min="0"
                               max="1024"
@@ -3502,71 +3499,72 @@ export function ConcatRenderModal({
                         renderEstimate.safetyMarginBytes !== undefined && (
                           <span>
                             最低估算可用空間：{formatBytes(renderEstimate.requiredFreeBytes)}；額外建議餘量：{" "}
-                            {formatBytes(renderEstimate.safetyMarginBytes)}（僅供規劃，與 Soft Reserve／Hard Safety
-                            Limit 分開）
+                            {formatBytes(renderEstimate.safetyMarginBytes)}（僅供規劃，與預留空間／硬性安全下限分開）
                           </span>
                         )}
-                      <span>目前可用 RAM：{formatBytes(renderEstimate.currentAvailableRamBytes)}</span>
-                      {renderEstimate.systemResources && (
-                        <>
-                          <span>App RAM：約 {formatBytes(renderEstimate.systemResources.appWorkingSetBytes)}</span>
-                          <span>
-                            其他程式 RAM：約 {formatBytes(renderEstimate.systemResources.otherProgramsRamBytes)}
-                          </span>
-                          <span>
-                            Pagefile：
-                            {renderEstimate.systemResources.pagefileEnabled
-                              ? `${formatBytes(renderEstimate.systemResources.pagefileUsedBytes ?? 0)} / ${formatBytes(renderEstimate.systemResources.pagefileTotalBytes ?? 0)}`
-                              : "未啟用"}
-                          </span>
-                          {renderEstimate.systemResources.committedBytes &&
-                            renderEstimate.systemResources.commitLimitBytes && (
+                      <details className="render-estimate-details">
+                        <summary>詳細資訊（系統資源）</summary>
+                        <span>目前可用 RAM：{formatBytes(renderEstimate.currentAvailableRamBytes)}</span>
+                        {renderEstimate.systemResources && (
+                          <>
+                            <span>App RAM：約 {formatBytes(renderEstimate.systemResources.appWorkingSetBytes)}</span>
+                            <span>
+                              其他程式 RAM：約 {formatBytes(renderEstimate.systemResources.otherProgramsRamBytes)}
+                            </span>
+                            <span>
+                              分頁檔：
+                              {renderEstimate.systemResources.pagefileEnabled
+                                ? `${formatBytes(renderEstimate.systemResources.pagefileUsedBytes ?? 0)} / ${formatBytes(renderEstimate.systemResources.pagefileTotalBytes ?? 0)}`
+                                : "未啟用"}
+                            </span>
+                            {renderEstimate.systemResources.committedBytes &&
+                              renderEstimate.systemResources.commitLimitBytes && (
+                                <span>
+                                  系統記憶體提交量：{formatBytes(renderEstimate.systemResources.committedBytes)} /{" "}
+                                  {formatBytes(renderEstimate.systemResources.commitLimitBytes)}
+                                </span>
+                              )}
+                            <span>
+                              TEMP 可用：
+                              {renderEstimate.systemResources.unavailableVolumes?.includes("TEMP")
+                                ? "無法取得"
+                                : formatBytes(renderEstimate.systemResources.tempDriveFreeBytes)}
+                            </span>
+                            {renderEstimate.systemResources.cpuUsagePercent !== undefined && (
+                              <span>目前 CPU：{renderEstimate.systemResources.cpuUsagePercent.toFixed(0)}%</span>
+                            )}
+                            {renderEstimate.systemResources.gpuUsagePercent !== undefined && (
+                              <span>目前 GPU：{renderEstimate.systemResources.gpuUsagePercent.toFixed(0)}%</span>
+                            )}
+                            {renderEstimate.systemResources.gpuEncodeUsagePercent !== undefined && (
+                              <span>GPU 編碼：{renderEstimate.systemResources.gpuEncodeUsagePercent.toFixed(0)}%</span>
+                            )}
+                            {renderEstimate.systemResources.gpuDecodeUsagePercent !== undefined && (
+                              <span>GPU 解碼：{renderEstimate.systemResources.gpuDecodeUsagePercent.toFixed(0)}%</span>
+                            )}
+                            {renderEstimate.systemResources.gpuComputeUsagePercent !== undefined && (
+                              <span>GPU 運算：{renderEstimate.systemResources.gpuComputeUsagePercent.toFixed(0)}%</span>
+                            )}
+                            {renderEstimate.systemResources.vramUsedBytes !== undefined && (
                               <span>
-                                System Commit：{formatBytes(renderEstimate.systemResources.committedBytes)} /{" "}
-                                {formatBytes(renderEstimate.systemResources.commitLimitBytes)}
+                                VRAM：{formatBytes(renderEstimate.systemResources.vramUsedBytes)}
+                                {renderEstimate.systemResources.vramTotalBytes
+                                  ? ` / ${formatBytes(renderEstimate.systemResources.vramTotalBytes)}`
+                                  : ""}
                               </span>
                             )}
+                          </>
+                        )}
+                        {renderEstimate.runtimePolicy && (
                           <span>
-                            TEMP 可用：
-                            {renderEstimate.systemResources.unavailableVolumes?.includes("TEMP")
-                              ? "無法取得"
-                              : formatBytes(renderEstimate.systemResources.tempDriveFreeBytes)}
+                            目前模式 RAM 預算：約 {formatBytes(renderEstimate.runtimePolicy.renderRamBudgetBytes)}
+                            ；保留系統 {formatBytes(
+                              renderEstimate.runtimePolicy.systemSafetyReserveBytes,
+                            )}；平行工作 {renderEstimate.runtimePolicy.initialParallelJobs}→
+                            {renderEstimate.runtimePolicy.maximumParallelJobs}
                           </span>
-                          {renderEstimate.systemResources.cpuUsagePercent !== undefined && (
-                            <span>目前 CPU：{renderEstimate.systemResources.cpuUsagePercent.toFixed(0)}%</span>
-                          )}
-                          {renderEstimate.systemResources.gpuUsagePercent !== undefined && (
-                            <span>目前 GPU：{renderEstimate.systemResources.gpuUsagePercent.toFixed(0)}%</span>
-                          )}
-                          {renderEstimate.systemResources.gpuEncodeUsagePercent !== undefined && (
-                            <span>GPU Encode：{renderEstimate.systemResources.gpuEncodeUsagePercent.toFixed(0)}%</span>
-                          )}
-                          {renderEstimate.systemResources.gpuDecodeUsagePercent !== undefined && (
-                            <span>GPU Decode：{renderEstimate.systemResources.gpuDecodeUsagePercent.toFixed(0)}%</span>
-                          )}
-                          {renderEstimate.systemResources.gpuComputeUsagePercent !== undefined && (
-                            <span>
-                              GPU Compute：{renderEstimate.systemResources.gpuComputeUsagePercent.toFixed(0)}%
-                            </span>
-                          )}
-                          {renderEstimate.systemResources.vramUsedBytes !== undefined && (
-                            <span>
-                              VRAM：{formatBytes(renderEstimate.systemResources.vramUsedBytes)}
-                              {renderEstimate.systemResources.vramTotalBytes
-                                ? ` / ${formatBytes(renderEstimate.systemResources.vramTotalBytes)}`
-                                : ""}
-                            </span>
-                          )}
-                        </>
-                      )}
-                      {renderEstimate.runtimePolicy && (
-                        <span>
-                          目前模式 RAM 預算：約 {formatBytes(renderEstimate.runtimePolicy.renderRamBudgetBytes)}
-                          ；保留系統 {formatBytes(renderEstimate.runtimePolicy.systemSafetyReserveBytes)}；平行工作{" "}
-                          {renderEstimate.runtimePolicy.initialParallelJobs}→
-                          {renderEstimate.runtimePolicy.maximumParallelJobs}
-                        </span>
-                      )}
+                        )}
+                      </details>
                     </div>
                     <div className="render-mode-comparison" role="table" aria-label="三種轉檔資源策略比較">
                       {(
@@ -3921,61 +3919,64 @@ export function ConcatRenderModal({
                     </div>
                   )}
                   {progress?.resourceUsage && (
-                    <div className="render-runtime-resources">
-                      <span>Encoder：{progress.resourceUsage.encoderName ?? "偵測中"}</span>
-                      <span>Decoder：{progress.resourceUsage.decoderName ?? "偵測中"}</span>
-                      <span>RAM 可用：{formatBytes(progress.resourceUsage.availableRamBytes)}</span>
-                      <span>FFmpeg RAM：{formatBytes(progress.resourceUsage.ffmpegPrivateBytes ?? 0)}</span>
-                      <span>App RAM：{formatBytes(progress.resourceUsage.appWorkingSetBytes)}</span>
-                      {progress.resourceUsage.cpuUsagePercent !== undefined && (
-                        <span>CPU Usage：{progress.resourceUsage.cpuUsagePercent.toFixed(0)}%</span>
-                      )}
-                      {progress.resourceUsage.gpuEncodeUsagePercent !== undefined && (
-                        <span>GPU Encode Usage：{progress.resourceUsage.gpuEncodeUsagePercent.toFixed(0)}%</span>
-                      )}
-                      {progress.resourceUsage.gpuDecodeUsagePercent !== undefined && (
-                        <span>GPU Decode Usage：{progress.resourceUsage.gpuDecodeUsagePercent.toFixed(0)}%</span>
-                      )}
-                      {progress.resourceUsage.gpuComputeUsagePercent !== undefined && (
-                        <span>GPU Compute Usage：{progress.resourceUsage.gpuComputeUsagePercent.toFixed(0)}%</span>
-                      )}
-                      {progress.resourceUsage.vramUsedBytes !== undefined && (
+                    <details className="render-runtime-details">
+                      <summary>詳細資訊（資源使用）</summary>
+                      <div className="render-runtime-resources">
+                        <span>編碼器：{progress.resourceUsage.encoderName ?? "偵測中"}</span>
+                        <span>解碼器：{progress.resourceUsage.decoderName ?? "偵測中"}</span>
+                        <span>RAM 可用：{formatBytes(progress.resourceUsage.availableRamBytes)}</span>
+                        <span>FFmpeg RAM：{formatBytes(progress.resourceUsage.ffmpegPrivateBytes ?? 0)}</span>
+                        <span>App RAM：{formatBytes(progress.resourceUsage.appWorkingSetBytes)}</span>
+                        {progress.resourceUsage.cpuUsagePercent !== undefined && (
+                          <span>CPU 使用率：{progress.resourceUsage.cpuUsagePercent.toFixed(0)}%</span>
+                        )}
+                        {progress.resourceUsage.gpuEncodeUsagePercent !== undefined && (
+                          <span>GPU 編碼使用率：{progress.resourceUsage.gpuEncodeUsagePercent.toFixed(0)}%</span>
+                        )}
+                        {progress.resourceUsage.gpuDecodeUsagePercent !== undefined && (
+                          <span>GPU 解碼使用率：{progress.resourceUsage.gpuDecodeUsagePercent.toFixed(0)}%</span>
+                        )}
+                        {progress.resourceUsage.gpuComputeUsagePercent !== undefined && (
+                          <span>GPU 運算使用率：{progress.resourceUsage.gpuComputeUsagePercent.toFixed(0)}%</span>
+                        )}
+                        {progress.resourceUsage.vramUsedBytes !== undefined && (
+                          <span>
+                            VRAM：{formatBytes(progress.resourceUsage.vramUsedBytes)}
+                            {progress.resourceUsage.vramTotalBytes
+                              ? ` / ${formatBytes(progress.resourceUsage.vramTotalBytes)}`
+                              : ""}
+                          </span>
+                        )}
+                        {progress.resourceUsage.currentJobs !== undefined && (
+                          <span>目前平行工作：{progress.resourceUsage.currentJobs}</span>
+                        )}
+                        {progress.resourceUsage.ffmpegFps !== undefined && (
+                          <span>FFmpeg FPS：{progress.resourceUsage.ffmpegFps.toFixed(1)}</span>
+                        )}
+                        {progress.resourceUsage.ffmpegSpeed !== undefined && (
+                          <span>speed={progress.resourceUsage.ffmpegSpeed.toFixed(2)}x</span>
+                        )}
+                        {progress.resourceUsage.diskReadBytesPerSecond !== undefined && (
+                          <span>SSD 讀取：{formatBytes(progress.resourceUsage.diskReadBytesPerSecond)}/秒</span>
+                        )}
+                        {progress.resourceUsage.diskWriteBytesPerSecond !== undefined && (
+                          <span>SSD 寫入：{formatBytes(progress.resourceUsage.diskWriteBytesPerSecond)}/秒</span>
+                        )}
                         <span>
-                          VRAM：{formatBytes(progress.resourceUsage.vramUsedBytes)}
-                          {progress.resourceUsage.vramTotalBytes
-                            ? ` / ${formatBytes(progress.resourceUsage.vramTotalBytes)}`
-                            : ""}
+                          SSD 輸出可用：
+                          {progress.resourceUsage.unavailableVolumes?.includes("OUTPUT")
+                            ? "無法取得"
+                            : formatBytes(progress.resourceUsage.outputDriveFreeBytes)}
                         </span>
-                      )}
-                      {progress.resourceUsage.currentJobs !== undefined && (
-                        <span>Current Parallel Jobs：{progress.resourceUsage.currentJobs}</span>
-                      )}
-                      {progress.resourceUsage.ffmpegFps !== undefined && (
-                        <span>FFmpeg FPS：{progress.resourceUsage.ffmpegFps.toFixed(1)}</span>
-                      )}
-                      {progress.resourceUsage.ffmpegSpeed !== undefined && (
-                        <span>speed={progress.resourceUsage.ffmpegSpeed.toFixed(2)}x</span>
-                      )}
-                      {progress.resourceUsage.diskReadBytesPerSecond !== undefined && (
-                        <span>SSD 讀取：{formatBytes(progress.resourceUsage.diskReadBytesPerSecond)}/秒</span>
-                      )}
-                      {progress.resourceUsage.diskWriteBytesPerSecond !== undefined && (
-                        <span>SSD 寫入：{formatBytes(progress.resourceUsage.diskWriteBytesPerSecond)}/秒</span>
-                      )}
-                      <span>
-                        SSD 輸出可用：
-                        {progress.resourceUsage.unavailableVolumes?.includes("OUTPUT")
-                          ? "無法取得"
-                          : formatBytes(progress.resourceUsage.outputDriveFreeBytes)}
-                      </span>
-                      <span>
-                        TEMP 可用：
-                        {progress.resourceUsage.unavailableVolumes?.includes("TEMP")
-                          ? "無法取得"
-                          : formatBytes(progress.resourceUsage.tempDriveFreeBytes)}
-                      </span>
-                      <span>SSD / TEMP 工作檔：{formatBytes(progress.resourceUsage.renderWorkingBytes ?? 0)}</span>
-                    </div>
+                        <span>
+                          TEMP 可用：
+                          {progress.resourceUsage.unavailableVolumes?.includes("TEMP")
+                            ? "無法取得"
+                            : formatBytes(progress.resourceUsage.tempDriveFreeBytes)}
+                        </span>
+                        <span>SSD / TEMP 工作檔：{formatBytes(progress.resourceUsage.renderWorkingBytes ?? 0)}</span>
+                      </div>
+                    </details>
                   )}
                   {progress?.diskStatus && (
                     <div className={`render-runtime-resources is-${progress.diskStatus.pressureLevel.toLowerCase()}`}>
@@ -4039,7 +4040,7 @@ export function ConcatRenderModal({
                     disabled={cancelling}
                     onClick={() => void cancelRender()}
                   >
-                    {cancelling ? "正在取消…" : "取消產出"}
+                    {cancelling ? "正在取消…" : "取消輸出"}
                   </button>
                 ) : (
                   <>
@@ -4070,7 +4071,7 @@ export function ConcatRenderModal({
                       }
                       onClick={() => void startRender()}
                     >
-                      OK，開始產出
+                      OK，開始輸出
                     </button>
                   </>
                 )}
@@ -4078,7 +4079,7 @@ export function ConcatRenderModal({
             </div>
 
             <aside className="concat-order">
-              <span className="eyebrow">CURRENT SORT ORDER</span>
+              <span className="eyebrow">目前排序</span>
               <h3>{renderItems.length} 個片段</h3>
               <p>
                 {isIntro

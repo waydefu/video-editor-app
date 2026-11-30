@@ -40,7 +40,7 @@ export function DisplaySettingsModal({
       <section className="display-settings-modal" role="dialog" aria-modal="true" aria-label="介面顯示設定">
         <header className="modal-header">
           <div>
-            <span className="eyebrow">SETTINGS · READABILITY</span>
+            <span className="eyebrow">設定 · 易讀性</span>
             <h2>介面顯示設定</h2>
             <p>一次調整整個 App 的文字，包括網格預覽下方的檔名、規格、路徑與操作說明。</p>
           </div>

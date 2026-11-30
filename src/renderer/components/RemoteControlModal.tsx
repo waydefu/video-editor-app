@@ -42,7 +42,7 @@ export function RemoteControlModal({ onClose }: { onClose(): void }) {
       <section className="modal remote-control-modal" role="dialog" aria-modal="true" aria-labelledby="remote-title">
         <header className="modal-header">
           <div>
-            <span className="eyebrow">LOCAL NETWORK ONLY</span>
+            <span className="eyebrow">僅限區域網路</span>
             <h2 id="remote-title">iPhone 遠端控制</h2>
           </div>
           <SafeDefaultButton type="button" className="icon-button" onClick={onClose} aria-label="關閉遠端控制設定">

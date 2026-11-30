@@ -160,7 +160,7 @@ export function useSubtitleFiles(
       if (!(await persistCueList(cues, "目前字幕修改已保存。", true))) return;
       setExporting(true);
       const result = await window.sourceApp.exportSubtitles(output.token, selectedScopes);
-      setNotice(`已匯出 ${result.cueCount} 筆已確認 UTF-8 SRT：${result.outputPath}`);
+      setNotice(`已匯出 ${result.cueCount} 筆已確認字幕（UTF-8 SRT）：${result.outputPath}`);
     } catch (reason) {
       setError(userErrorMessage(reason));
     } finally {

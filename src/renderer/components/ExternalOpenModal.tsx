@@ -59,7 +59,7 @@ export function ExternalOpenModal({ asset, onClose }: ExternalOpenModalProps) {
       >
         <header className="modal-header">
           <div>
-            <span className="eyebrow">EXTERNAL VIEW ONLY</span>
+            <span className="eyebrow">僅外部檢視</span>
             <h2>以外部播放器開啟</h2>
           </div>
           <button className="icon-button" type="button" onClick={onClose} aria-label="關閉">

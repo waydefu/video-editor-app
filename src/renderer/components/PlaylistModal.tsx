@@ -299,7 +299,7 @@ export function PlaylistModal({ assets, clips, project, onClose, onAssetUpdated 
                 下一項 →
               </button>
             </div>
-            <p>此功能逐項播放 App cache 中的預覽，不會合併、剪輯或輸出來源。</p>
+            <p>此功能逐項播放 App cache 中的預覽，不會串連、剪輯或輸出來源。</p>
           </div>
         </div>
       </section>

@@ -400,7 +400,7 @@ export function AiSettingsModal({ project, onProjectUpdated, onClose }: Props) {
       <section className="ai-settings-modal" role="dialog" aria-modal="true" aria-label="AI 帳號與故事設定">
         <header className="modal-header">
           <div>
-            <span className="eyebrow">AI SETTINGS · REVIEW FIRST</span>
+            <span className="eyebrow">AI 設定 · 先審核再套用</span>
             <h2>AI 帳號與故事判斷設定</h2>
           </div>
           <button className="icon-button" type="button" onClick={onClose} aria-label="關閉">

@@ -211,9 +211,9 @@ export function ShortsStudio({ project, onClose }: Props) {
       <section className="editor-modal shorts-modal" role="dialog" aria-modal="true" aria-label="製作 Shorts">
         <header className="modal-header">
           <div>
-            <span className="eyebrow">SHORTS · INTRO SEGMENTS</span>
+            <span className="eyebrow">Shorts · 片頭片段</span>
             <h2>製作 Shorts</h2>
-            <p>只複製目前已確認片頭片段的選擇與順序，不改動原本 Intro。直式輸出保留比例，橫式素材使用同源模糊背景。</p>
+            <p>只複製目前已確認片頭片段的選擇與順序，不改動原本片頭。直式輸出保留比例，橫式素材使用同源模糊背景。</p>
           </div>
           <button className="icon-button" onClick={onClose} aria-label="關閉">
             ×
@@ -324,7 +324,7 @@ export function ShortsStudio({ project, onClose }: Props) {
             <section className={`render-preflight ${estimate.canRender ? "" : "is-blocked"}`}>
               <header>
                 <div>
-                  <span className="eyebrow">RENDER PREFLIGHT</span>
+                  <span className="eyebrow">輸出前檢查</span>
                   <h3>Shorts 轉檔前預估</h3>
                 </div>
               </header>
@@ -425,10 +425,10 @@ export function ShortsStudio({ project, onClose }: Props) {
               onClick={() => void start()}
             >
               {busy
-                ? "產出中…"
+                ? "輸出中…"
                 : checking
                   ? "正在檢查資源…"
-                  : `產出 Shorts ${resolution === "1440P" ? "1440×2560" : "1080×1920"}`}
+                  : `輸出 Shorts ${resolution === "1440P" ? "1440×2560" : "1080×1920"}`}
             </button>
             <button className="secondary-button" onClick={onClose}>
               完成
@@ -436,7 +436,7 @@ export function ShortsStudio({ project, onClose }: Props) {
           </div>
         </div>
         <footer className="settings-footer">
-          <small>Shorts 使用 purpose=SHORTS 並進入共用輸出歷史；本版不自動上傳、不改寫來源。</small>
+          <small>用途：Shorts。成品會列入共用輸出歷史；不會自動上傳，也不會改動來源檔。</small>
         </footer>
       </section>
     </div>

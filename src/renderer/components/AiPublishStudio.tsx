@@ -170,7 +170,7 @@ export function AiPublishStudio({ project, onProjectUpdated, onClose }: Props) {
       <section className="editor-modal publish-assets-modal" role="dialog" aria-modal="true" aria-label="AI 發布素材">
         <header className="modal-header">
           <div>
-            <span className="eyebrow">AI PUBLISHING ASSETS · CHATGPT FIRST</span>
+            <span className="eyebrow">AI 發布素材 · 以 ChatGPT 為主</span>
             <h2>標題與縮圖工作台</h2>
             <p>
               ChatGPT 先依主題、片頭候選畫面與正片內容產生；Gemini
@@ -257,7 +257,7 @@ export function AiPublishStudio({ project, onProjectUpdated, onClose }: Props) {
             <>
               <section className="publish-results-summary" ref={resultsRef} aria-label="AI 標題與縮圖產生結果">
                 <div>
-                  <span className="eyebrow">CHATGPT PRIMARY RESULT</span>
+                  <span className="eyebrow">ChatGPT 主要結果</span>
                   <h3>
                     已產生 {assets.titles.length} 個標題＋
                     {assets.thumbnails.length} 張縮圖
@@ -394,7 +394,7 @@ export function AiPublishStudio({ project, onProjectUpdated, onClose }: Props) {
                     )
                   }
                 >
-                  匯出 UTF-8 說明／章節
+                  輸出說明／章節（UTF-8）
                 </button>
               </section>
               <section className="setting-block publish-external-section">

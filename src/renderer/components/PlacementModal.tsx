@@ -34,7 +34,7 @@ export function PlacementModal({ asset, anchors, onDecide, onClose }: Props) {
       >
         <header className="modal-header">
           <div>
-            <span className="eyebrow">SUPPLEMENTAL MEDIA PLACEMENT</span>
+            <span className="eyebrow">補充素材安排</span>
             <h2>決定安插位置</h2>
           </div>
           <button className="icon-button" onClick={onClose} aria-label="關閉">

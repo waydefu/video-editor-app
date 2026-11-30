@@ -299,7 +299,7 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated, onClo
       <section className="editor-modal bgm-modal" role="dialog" aria-modal="true" aria-label="配樂與混音">
         <header className="modal-header">
           <div>
-            <span className="eyebrow">BGM · READ-ONLY SOURCES</span>
+            <span className="eyebrow">BGM · 唯讀來源</span>
             <h2>配樂與混音</h2>
           </div>
           <button className="icon-button" onClick={requestClose} disabled={busy || suggesting} aria-label="關閉">
@@ -332,13 +332,13 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated, onClo
             </div>
             <p>
               新專案素材原音預設 100%、新配樂預設 35%；兩者可在 0–300% 調整。舊專案有效的 80% 等設定會保留。混合後仍套用
-              0.95 peak limiter，因此 300% 是數位增益上限，不保證聽感三倍。
+              0.95 峰值限制器，因此 300% 是數位增益上限，不保證聽感三倍。
             </p>
           </div>
           <section className="music-suggestion-panel" aria-label="AI 配樂建議">
             <div className="music-suggestion-heading">
               <div>
-                <span className="eyebrow">AI MUSIC DISCOVERY</span>
+                <span className="eyebrow">AI 音樂搜尋</span>
                 <h3>依影片主題找配樂</h3>
                 <p>
                   目前主題：
@@ -580,9 +580,9 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated, onClo
                   ) : (
                     <div className="bgm-fields">
                       <label>
-                        Timeline 開始
+                        在時間軸的開始
                         <TimecodeInput
-                          label={`${track.fileName} Timeline 開始`}
+                          label={`${track.fileName} 在時間軸的開始`}
                           disabled={busy}
                           valueMs={track.timelineInMs}
                           maxMs={timelineDurationMs}
@@ -590,9 +590,9 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated, onClo
                         />
                       </label>
                       <label>
-                        Timeline 結束
+                        在時間軸的結束
                         <TimecodeInput
-                          label={`${track.fileName} Timeline 結束`}
+                          label={`${track.fileName} 在時間軸的結束`}
                           disabled={busy}
                           valueMs={track.timelineOutMs}
                           maxMs={timelineDurationMs}
@@ -600,9 +600,9 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated, onClo
                         />
                       </label>
                       <label>
-                        Source IN
+                        來源入點 IN
                         <TimecodeInput
-                          label={`${track.fileName} Source IN`}
+                          label={`${track.fileName} 來源入點 IN`}
                           disabled={busy}
                           valueMs={track.sourceInMs}
                           maxMs={track.durationMs}
@@ -610,9 +610,9 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated, onClo
                         />
                       </label>
                       <label>
-                        Source OUT
+                        來源出點 OUT
                         <TimecodeInput
-                          label={`${track.fileName} Source OUT`}
+                          label={`${track.fileName} 來源出點 OUT`}
                           disabled={busy}
                           valueMs={track.sourceOutMs}
                           maxMs={track.durationMs}
