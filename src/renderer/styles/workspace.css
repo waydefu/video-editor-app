@@ -185,16 +185,16 @@
   min-width: 0;
 }
 .output-library-compact li strong,
-.output-library-compact li > div > button {
+.output-library-compact li > div > button:not(.btn) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.output-library-compact li > div > button {
+.output-library-compact li > div > button:not(.btn) {
   border: 0;
   padding: 0;
   background: none;
-  color: var(--accent);
+  color: var(--t1);
   text-align: left;
   cursor: pointer;
   font: inherit;
