@@ -211,8 +211,8 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated, onClo
       !localDirty ||
       confirm({
         title: "配樂有未保存修改",
-        message: "切換步驟會放棄本次未保存的配樂與素材原音設定。",
-        confirmLabel: "放棄並離開",
+        message: "繼續（切換步驟、復原／重做或更換專案）會放棄本次未保存的配樂與素材原音設定。",
+        confirmLabel: "放棄並繼續",
         cancelLabel: "返回編輯",
         tone: "danger",
       }),

@@ -69,7 +69,8 @@ export function useProjectViews() {
     setMaterialEditorSection("INSERT");
   };
 
-  const closeProjectViews = () => {
+  /** Dismisses every dialog and the open page; `keepPage` leaves the page (and its drafts) alone. */
+  const closeProjectViews = (options?: { keepPage?: boolean }) => {
     setSelectedAsset(undefined);
     setShowPlaylist(false);
     setShowConcatRender(false);
@@ -90,7 +91,7 @@ export function useProjectViews() {
     setMaterialEditorAsset(undefined);
     setShowFileMenu(false);
     setExternalOpeningId(undefined);
-    router.setPage("SOURCES");
+    if (!options?.keepPage) router.setPage("SOURCES");
   };
   /**
    * Switch step. Leaving a page asks its registered guard first (unsaved edits); a refused guard
@@ -168,6 +169,8 @@ export function useProjectViews() {
     setMaterialEditorSection,
     activeWorkspace,
     registerLeaveGuard: router.register,
+    closeDialogs: () => closeProjectViews({ keepPage: true }),
+    confirmLeavePage: router.leave,
     closePage: () => router.setPage("SOURCES"),
     closeProjectViews,
     openWorkspace,

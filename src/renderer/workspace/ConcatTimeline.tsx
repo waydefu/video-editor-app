@@ -25,39 +25,42 @@ export interface TimelineOverviewModel {
 }
 
 /**
- * One axis: 片頭 first, then 正片 (offset by the intro length). BGM and MAIN cues live on the
+ * One axis from `buildTimelinePlan` with the intro: 片頭 first, then 正片 (starting at its outputStartMs). BGM and MAIN cues live on the
  * 正片 clock, INTRO cues on the 片頭 clock; both are shifted onto the shared axis here.
  */
 export function buildTimelineOverview(project: ProjectManifest): TimelineOverviewModel {
   const assets = new Map(project.sources.map((asset) => [asset.id, asset] as const));
   const anchors = new Map((project.mediaInsertions ?? []).map((item) => [item.id, item.anchorVideoAssetId] as const));
-  const introPlan = buildTimelinePlan({ ...project, timelineOrder: [] }, { includeIntro: true });
-  const mainPlan = buildTimelinePlan(project);
-  const introMs = introPlan.durationMs;
-  const clipBlock = (clip: (typeof mainPlan.clips)[number], offset: number, index: number): OverviewBlock => {
+  // The same plan the renderer uses (intro + main with the project's transition), so boundaries match the output.
+  const plan = buildTimelinePlan(project, { includeIntro: true, transitionSeconds: project.timelineTransitionSeconds });
+  const firstMain = plan.clips.find((clip) => clip.scope === "MAIN");
+  // BGM and MAIN cues start at the first main clip; INTRO cues at 0.
+  const mainOriginMs = firstMain?.outputStartMs ?? plan.durationMs;
+  const clipBlock = (clip: (typeof plan.clips)[number], index: number): OverviewBlock => {
     const asset = assets.get(clip.assetId);
     return {
       key: `${clip.scope}-${clip.segmentId ?? clip.mediaInsertionId ?? clip.assetId}-${index}`,
-      startMs: offset + clip.outputStartMs,
-      endMs: offset + clip.outputEndMs,
+      startMs: clip.outputStartMs,
+      endMs: clip.outputEndMs,
       label: asset?.fileName ?? "（找不到素材）",
       assetId: (clip.mediaInsertionId ? anchors.get(clip.mediaInsertionId) : undefined) ?? clip.assetId,
       kind: asset?.kind,
     };
   };
+  const blocks = plan.clips.map((clip, i) => [clip.scope, clipBlock(clip, i)] as const);
   return {
-    totalMs: introMs + mainPlan.durationMs,
-    introMs,
-    intro: introPlan.clips.filter((clip) => clip.scope === "INTRO").map((clip, i) => clipBlock(clip, 0, i)),
-    main: mainPlan.clips.map((clip, i) => clipBlock(clip, introMs, i)),
+    totalMs: plan.durationMs,
+    introMs: mainOriginMs,
+    intro: blocks.filter(([scope]) => scope === "INTRO").map(([, block]) => block),
+    main: blocks.filter(([scope]) => scope === "MAIN").map(([, block]) => block),
     bgm: project.bgmTracks.map((track) => ({
       key: track.id,
-      startMs: introMs + track.timelineInMs,
-      endMs: introMs + track.timelineOutMs,
+      startMs: mainOriginMs + track.timelineInMs,
+      endMs: mainOriginMs + track.timelineOutMs,
       label: track.fileName,
     })),
     cues: project.subtitleCues.map((cue) => {
-      const offset = cue.timelineScope === "INTRO" ? 0 : introMs;
+      const offset = cue.timelineScope === "INTRO" ? 0 : mainOriginMs;
       return {
         key: cue.id,
         startMs: offset + cue.startMs,

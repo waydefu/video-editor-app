@@ -54,12 +54,19 @@ function AppShell() {
   const files = useProjectFiles({
     store,
     closeProjectViews: views.closeProjectViews,
+    confirmLeavePage: views.confirmLeavePage,
     setShowFileMenu: views.setShowFileMenu,
     resetImport: imports.resetImport,
     setNotice,
     setError,
   });
-  const history = useUndoRedo({ store, closeProjectViews: views.closeProjectViews, setNotice, setError });
+  const history = useUndoRedo({
+    store,
+    closeDialogs: views.closeDialogs,
+    confirmLeavePage: views.confirmLeavePage,
+    setNotice,
+    setError,
+  });
   const actions = useAssetActions({ store, views, setNotice, setError });
   const grid = useGridInteractions({
     store,

@@ -60,8 +60,8 @@ export function WatermarkSettingsModal({ project, onProjectUpdated }: Props) {
       !dirty ||
       confirm({
         title: "浮水印設定尚未保存",
-        message: "切換步驟會放棄本次未保存的浮水印修改。",
-        confirmLabel: "放棄並離開",
+        message: "繼續（切換步驟、復原／重做或更換專案）會放棄本次未保存的浮水印修改。",
+        confirmLabel: "放棄並繼續",
         cancelLabel: "返回編輯",
         tone: "danger",
       }),

@@ -52,6 +52,16 @@ describe("buildTimelineOverview", () => {
   });
 });
 
+describe("buildTimelineOverview transition", () => {
+  it("starts 正片 where the render plan does (overlapping the intro by the transition)", () => {
+    const withTransition = { ...project, timelineTransitionSeconds: 0.5 } as unknown as ProjectManifest;
+    const model = buildTimelineOverview(withTransition);
+    expect(model.main[0].startMs).toBe(3500);
+    expect(model.bgm[0].startMs).toBe(3500);
+    expect(model.totalMs).toBe(model.main.at(-1)?.endMs);
+  });
+});
+
 describe("ConcatTimeline", () => {
   it("renders every track from the project and colors cues by review status", () => {
     render(<ConcatTimeline project={project} onSelectAsset={vi.fn()} onOpenCue={vi.fn()} />);
