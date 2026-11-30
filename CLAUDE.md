@@ -42,16 +42,15 @@ CI：`.github/workflows/ci.yml`（job `verify`，矩陣 ffmpeg `8.1.2` 與 `late
 
 ## 不要整份讀（先 Grep 定位，再用 offset/limit 分段讀）
 
-| 檔案                                         | 行數              |
-| -------------------------------------------- | ----------------- |
-| `src/renderer/styles/subtitle-studio.css`    | 1292              |
-| `src/renderer/styles/intro-studio.css`       | 1123              |
-| `src/main/services/concat-render.ts`         | 4146              |
-| `src/renderer/components/SubtitleStudio.tsx` | 3014              |
-| `src/main/ipc.ts`                            | 2953              |
-| `src/shared/domain.ts`                       | 2556              |
-| `README.md`                                  | 629 行（約 90KB） |
-| `CURRENT_PRODUCT_SPEC.md`                    | 347 行（約 58KB） |
+| 檔案                                      | 行數              |
+| ----------------------------------------- | ----------------- |
+| `src/renderer/styles/subtitle-studio.css` | 1292              |
+| `src/renderer/styles/intro-studio.css`    | 1123              |
+| `src/main/services/concat-render.ts`      | 4146              |
+| `src/main/ipc.ts`                         | 3448              |
+| `src/shared/domain.ts`                    | 2556              |
+| `README.md`                               | 629 行（約 90KB） |
+| `CURRENT_PRODUCT_SPEC.md`                 | 347 行（約 58KB） |
 
 （行數為 2026-11-23 以 `wc -l` 實測，之後會變動。）
 
