@@ -1,0 +1,96 @@
+.progress-banner,
+.notice {
+  max-width: calc(1500px - 108px);
+  margin: 0 auto 18px;
+  border-radius: 13px;
+}
+.background-jobs-banner {
+  max-width: calc(1500px - 108px);
+  margin: 0 auto 18px;
+  padding: 10px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  border: 1px solid rgba(116, 191, 226, 0.22);
+  border-radius: 13px;
+  color: #cfe7ef;
+  background: rgba(22, 48, 62, 0.62);
+  font-size: var(--fs-sm);
+}
+.background-jobs-banner > div:first-child {
+  display: grid;
+  gap: 3px;
+}
+.background-jobs-banner strong {
+  color: var(--accent);
+}
+.background-jobs-banner span {
+  color: var(--muted);
+}
+.background-jobs-list {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.background-job {
+  padding: 4px 7px;
+  border: 1px solid rgba(149, 195, 209, 0.22);
+  border-radius: 999px;
+  white-space: nowrap;
+  color: #cfe7ef !important;
+}
+.background-job b {
+  margin-right: 4px;
+  color: var(--accent);
+}
+.background-job.is-failed {
+  color: #ffb4a9 !important;
+  border-color: rgba(255, 139, 124, 0.35);
+}
+.background-job.is-cancelled {
+  color: #d7bd83 !important;
+}
+@media (max-width: 900px) {
+  .background-jobs-banner {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .background-jobs-list {
+    justify-content: flex-start;
+  }
+}
+.progress-banner {
+  padding: 14px 18px;
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  border: 1px solid rgba(120, 215, 221, 0.2);
+  background: rgba(120, 215, 221, 0.08);
+}
+.progress-banner div {
+  display: grid;
+  flex: 1;
+  gap: 3px;
+}
+.progress-banner div span,
+.progress-banner > span:last-child {
+  color: #a7bbc3;
+  font-size: var(--fs-sm);
+}
+.notice {
+  padding: 12px 16px;
+  white-space: pre-line;
+  font-size: var(--fs-md);
+}
+.notice.success {
+  color: #c9e8a0;
+  border: 1px solid rgba(198, 243, 107, 0.18);
+  background: rgba(198, 243, 107, 0.07);
+}
+.notice.error {
+  color: #ffb4a9;
+  border: 1px solid rgba(255, 139, 124, 0.24);
+  background: rgba(255, 139, 124, 0.08);
+}
