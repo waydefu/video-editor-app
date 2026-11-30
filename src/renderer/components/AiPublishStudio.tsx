@@ -11,6 +11,7 @@ import {
 import { formatDuration } from "../format";
 import { useProjectOperationLifetime } from "../project-operation-lifetime";
 import { SafeDefaultButton } from "./SafeDefaultButton";
+import { userErrorMessage } from "../user-error";
 
 interface Props {
   project: ProjectManifest;
@@ -109,7 +110,7 @@ export function AiPublishStudio({ project, onProjectUpdated, onClose }: Props) {
       setNotice("AI 發布素材已保存。");
       return true;
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
       return false;
     } finally {
       setSaving(false);
@@ -140,7 +141,7 @@ export function AiPublishStudio({ project, onProjectUpdated, onClose }: Props) {
         }),
       );
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setGenerating(false);
     }
@@ -468,7 +469,7 @@ export function AiPublishStudio({ project, onProjectUpdated, onClose }: Props) {
                         });
                         setNotice("外部發布素材已通過完整 schema 驗證；請逐項確認後保存。");
                       } catch (reason) {
-                        setError(reason instanceof Error ? reason.message : String(reason));
+                        setError(userErrorMessage(reason));
                       }
                     }}
                   >

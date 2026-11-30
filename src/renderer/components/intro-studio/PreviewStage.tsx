@@ -1,5 +1,6 @@
 import { PHOTO_SOUND_PREVIEW_URL } from "../../../shared/domain";
 import type { IntroStudioModel } from "./useIntroStudioModel";
+import { userErrorMessage } from "../../user-error";
 
 /** Selected segment preview with error recovery. */
 export function PreviewStage({
@@ -115,9 +116,7 @@ export function PreviewStage({
                 onClick={() =>
                   void window.sourceApp
                     .openExternalMedia(selectedAsset.id, "ORIGINAL")
-                    .catch((reason: unknown) =>
-                      setPreviewError(reason instanceof Error ? reason.message : String(reason)),
-                    )
+                    .catch((reason: unknown) => setPreviewError(userErrorMessage(reason)))
                 }
               >
                 用外部播放器查看原檔

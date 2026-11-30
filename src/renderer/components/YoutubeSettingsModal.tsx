@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { BrowserUploadPlatform, YoutubeBrowser, YoutubeSettingsSnapshot } from "../../shared/domain";
+import { userErrorMessage } from "../user-error";
 
 interface Props {
   onClose(): void;
@@ -27,7 +28,7 @@ export function YoutubeSettingsModal({ onClose, onSettingsChanged }: Props) {
     void window.sourceApp
       .getYoutubeSettings()
       .then(adopt)
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
+      .catch((reason: unknown) => setError(userErrorMessage(reason)));
   }, []);
 
   const save = async () => {
@@ -38,7 +39,7 @@ export function YoutubeSettingsModal({ onClose, onSettingsChanged }: Props) {
       adopt(await window.sourceApp.updateYoutubeSettings({ preferredBrowser, targetChannelName }));
       setNotice("YouTube 設定已保存。");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setBusy(false);
     }
@@ -55,7 +56,7 @@ export function YoutubeSettingsModal({ onClose, onSettingsChanged }: Props) {
         setNotice("已安全匯入 Desktop app OAuth client；現在可使用 Google 官方登入頁連結頻道。");
       }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setBusy(false);
     }
@@ -71,7 +72,7 @@ export function YoutubeSettingsModal({ onClose, onSettingsChanged }: Props) {
       adopt(next);
       setNotice(`已連結 YouTube 頻道「${next.channelTitle}」。App 沒有取得或保存 Google 密碼。`);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
       setNotice(undefined);
     } finally {
       setConnecting(false);
@@ -86,7 +87,7 @@ export function YoutubeSettingsModal({ onClose, onSettingsChanged }: Props) {
       adopt(await window.sourceApp.disconnectYoutube());
       setNotice("已移除 App 內的 YouTube 授權；Google 端撤銷採最佳努力處理。");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setBusy(false);
     }
@@ -99,7 +100,7 @@ export function YoutubeSettingsModal({ onClose, onSettingsChanged }: Props) {
     try {
       setNotice((await window.sourceApp.openPlatformPortal(platform)).message);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setPortalBusy(undefined);
     }

@@ -8,6 +8,7 @@ import type {
   SubtitleAiCheckProposal,
   SubtitleCue,
 } from "../../shared/domain";
+import { userErrorMessage } from "../user-error";
 
 export interface StandaloneSubtitleDraftHandle {
   save(): Promise<StandaloneSubtitleWorkspace | undefined>;
@@ -91,7 +92,7 @@ function AiEvidencePanel({
       );
       setFrames(loaded);
     } catch (error) {
-      onError(error instanceof Error ? error.message : String(error));
+      onError(userErrorMessage(error));
     }
   };
   return (
@@ -188,7 +189,7 @@ export function StandaloneSubtitleReview({
           if (mounted && snapshot?.workspaceId === workspace.id) setAiProposals(snapshot.proposals);
         })
         .catch((error) => {
-          if (mounted) onError(error instanceof Error ? error.message : String(error));
+          if (mounted) onError(userErrorMessage(error));
         });
     });
     void api
@@ -206,7 +207,7 @@ export function StandaloneSubtitleReview({
         }
       })
       .catch((error) => {
-        if (mounted) onError(error instanceof Error ? error.message : String(error));
+        if (mounted) onError(userErrorMessage(error));
       });
     return () => {
       mounted = false;
@@ -224,7 +225,7 @@ export function StandaloneSubtitleReview({
         if (active) setFrameUrl(result.url);
       })
       .catch((error) => {
-        if (active) onError(error instanceof Error ? error.message : String(error));
+        if (active) onError(userErrorMessage(error));
       });
     return () => {
       active = false;
@@ -308,7 +309,7 @@ export function StandaloneSubtitleReview({
     try {
       return await operation();
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = userErrorMessage(error);
       setWriteError(message);
       onError(message);
       return undefined;
@@ -432,7 +433,7 @@ export function StandaloneSubtitleReview({
       setAiProgress(snapshot.progress);
       setAiProposals(snapshot.proposals);
     } catch (error) {
-      onError(error instanceof Error ? error.message : String(error));
+      onError(userErrorMessage(error));
     }
   };
 
@@ -440,7 +441,7 @@ export function StandaloneSubtitleReview({
     try {
       await window.sourceApp.pauseSubtitleAiCheck?.();
     } catch (error) {
-      onError(error instanceof Error ? error.message : String(error));
+      onError(userErrorMessage(error));
     }
   };
 
@@ -453,7 +454,7 @@ export function StandaloneSubtitleReview({
         setAiProposals(snapshot.proposals);
       }
     } catch (error) {
-      onError(error instanceof Error ? error.message : String(error));
+      onError(userErrorMessage(error));
     }
   };
 
@@ -465,7 +466,7 @@ export function StandaloneSubtitleReview({
         setAiProposals(snapshot.proposals);
       }
     } catch (error) {
-      onError(error instanceof Error ? error.message : String(error));
+      onError(userErrorMessage(error));
     }
   };
 

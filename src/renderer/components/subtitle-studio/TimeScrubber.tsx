@@ -1,6 +1,7 @@
 import { formatDuration } from "../../format";
 import { adjacentCue } from "../../subtitle-playback";
 import type { SubtitleStudioModel } from "./useSubtitleStudioModel";
+import { userErrorMessage } from "../../user-error";
 
 /** Playback position, transport buttons and rate. */
 export function TimeScrubber({
@@ -148,9 +149,7 @@ export function TimeScrubber({
             onClick={() =>
               introPreview
                 ? setUseIntroTimelinePreview((current) => !current)
-                : void buildIntroPreview().catch((reason: unknown) =>
-                    setPreviewError(reason instanceof Error ? reason.message : String(reason)),
-                  )
+                : void buildIntroPreview().catch((reason: unknown) => setPreviewError(userErrorMessage(reason)))
             }
           >
             {useIntroTimelinePreview ? "改看單筆來源" : introPreview ? "播放片頭 480P" : "建立片頭 480P"}

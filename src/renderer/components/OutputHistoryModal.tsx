@@ -4,6 +4,7 @@ import { formatBytes, formatDate, formatDuration } from "../format";
 import { YoutubeUploadModal } from "./YoutubeUploadModal";
 import { OutputRecordActions, useOutputLibrary } from "./OutputLibrary";
 import { SafeDefaultButton } from "./SafeDefaultButton";
+import { userErrorMessage } from "../user-error";
 
 interface Props {
   onClose(): void;
@@ -47,7 +48,7 @@ export function OutputHistoryModal({ onClose, onOpenYoutubeSettings }: Props) {
         );
       if (result.errors.length) setError(result.errors.join("\n"));
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setImporting(false);
     }
@@ -60,7 +61,7 @@ export function OutputHistoryModal({ onClose, onOpenYoutubeSettings }: Props) {
     try {
       setNotice((await window.sourceApp.openPlatformUpload(output.jobId, platform)).message);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setBusyId(undefined);
     }
@@ -77,7 +78,7 @@ export function OutputHistoryModal({ onClose, onOpenYoutubeSettings }: Props) {
     try {
       setNotice((await window.sourceApp.prepareYoutubeChromeHandoff(output.jobId)).message);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setBusyId(undefined);
     }
@@ -90,7 +91,7 @@ export function OutputHistoryModal({ onClose, onOpenYoutubeSettings }: Props) {
       setOutputs((await window.sourceApp.removePreviewOutputRecord(jobId)).outputs);
       setNotice("已從歷史清單移除紀錄；磁碟上的 MP4 沒有刪除或修改。");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setBusyId(undefined);
       setConfirmRemoveId(undefined);
@@ -106,7 +107,7 @@ export function OutputHistoryModal({ onClose, onOpenYoutubeSettings }: Props) {
       setOutputs(outputs.map((item) => (item.jobId === updated.jobId ? updated : item)));
       setNotice("已確認此檔案為這筆成品；現在可以使用上傳與投稿功能。");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setBusyId(undefined);
       setConfirmIdentityId(undefined);

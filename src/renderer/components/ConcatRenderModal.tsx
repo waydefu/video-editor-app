@@ -52,6 +52,7 @@ import { AudioProtectionSettings } from "./AudioProtectionSettings";
 import { AudioProcessingSettings } from "./AudioProcessingSettings";
 import { outputDimensions } from "../../shared/render-profile";
 import { buildInsertionAudioPlan } from "../../shared/insertion-audio-plan";
+import { userErrorMessage } from "../user-error";
 
 interface ConcatRenderModalProps {
   project?: ProjectManifest;
@@ -410,8 +411,7 @@ export function ConcatRenderModal({
       const prepared = await window.sourceApp.prepareConcatOutput(suggestedFileName(purpose));
       if (revision === outputRevision.current) setOutput(prepared);
     } catch (reason) {
-      if (revision === outputRevision.current && !preserveExistingError)
-        setError(reason instanceof Error ? reason.message : String(reason));
+      if (revision === outputRevision.current && !preserveExistingError) setError(userErrorMessage(reason));
     }
   };
 
@@ -427,13 +427,13 @@ export function ConcatRenderModal({
       .then((offer) => {
         if (mountedRef.current) setResumeOffer(offer);
       })
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
+      .catch((reason: unknown) => setError(userErrorMessage(reason)));
     void window.sourceApp
       .getRenderHardwareCapabilities?.()
       .then((capabilities) => {
         if (mountedRef.current) setHardwareCapabilities(capabilities);
       })
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
+      .catch((reason: unknown) => setError(userErrorMessage(reason)));
     void window.sourceApp
       .getUserPreferences()
       .then((preferences) => {
@@ -503,7 +503,7 @@ export function ConcatRenderModal({
           setAutoUploadStatus(preferences.renderDefaults.autoUpload ? "ARMED" : "DISABLED");
         }
       })
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
+      .catch((reason: unknown) => setError(userErrorMessage(reason)));
     return () => offConcatProgress();
   }, [initialResolution, introClips?.length, isClip, isIntro, isMain, isYoutubeEligible, projectName]);
 
@@ -580,7 +580,7 @@ export function ConcatRenderModal({
     preferencesTouchedRef.current = true;
     void window.sourceApp
       .updateUserPreferences({ renderDefaults: update })
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
+      .catch((reason: unknown) => setError(userErrorMessage(reason)));
   };
 
   const updateSubtitleBurnIn = (next: SubtitleBurnInOptions) => {
@@ -588,7 +588,7 @@ export function ConcatRenderModal({
     setSubtitleBurnIn(next);
     void window.sourceApp
       .updateUserPreferences({ subtitleBurnInDefaults: next })
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
+      .catch((reason: unknown) => setError(userErrorMessage(reason)));
   };
 
   // The checkbox must always remain usable for turning permanent subtitle burn-in
@@ -662,7 +662,7 @@ export function ConcatRenderModal({
         subtitleBurnInDefaults: next,
         subtitlePreviewStyle: styleProfile,
       })
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
+      .catch((reason: unknown) => setError(userErrorMessage(reason)));
   };
 
   useEffect(() => {
@@ -752,7 +752,7 @@ export function ConcatRenderModal({
       .catch((reason: unknown) => {
         if (active) {
           setRenderEstimate(undefined);
-          setEstimateError(reason instanceof Error ? reason.message : String(reason));
+          setEstimateError(userErrorMessage(reason));
         }
       })
       .finally(() => {
@@ -789,7 +789,7 @@ export function ConcatRenderModal({
           if (active) setTempLocationStatuses(statuses);
         })
         .catch((reason: unknown) => {
-          if (active) setError(reason instanceof Error ? reason.message : String(reason));
+          if (active) setError(userErrorMessage(reason));
         });
     }
     return () => {
@@ -805,7 +805,7 @@ export function ConcatRenderModal({
       setRenderTempRefreshKey((value) => value + 1);
       setError(undefined);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     }
   };
 
@@ -836,7 +836,7 @@ export function ConcatRenderModal({
       ];
       await saveTempLocations(next);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     }
   };
 
@@ -847,7 +847,7 @@ export function ConcatRenderModal({
       if (!selected) return;
       await saveTempLocations(tempLocations.map((item) => (item.id === id ? { ...item, path: selected.path } : item)));
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     }
   };
 
@@ -868,7 +868,7 @@ export function ConcatRenderModal({
     setTempLocationSelection(selection);
     void window.sourceApp
       .updateUserPreferences({ renderDefaults: { tempLocationSelection: selection } })
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
+      .catch((reason: unknown) => setError(userErrorMessage(reason)));
   };
 
   const setAutoFallback = (enabled: boolean) => {
@@ -886,7 +886,7 @@ export function ConcatRenderModal({
         setOutput(selected);
       }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     }
   };
 
@@ -956,7 +956,7 @@ export function ConcatRenderModal({
       setRemotePreparedFingerprint(remotePreparationFingerprint);
       setError(undefined);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     }
   };
 
@@ -981,7 +981,7 @@ export function ConcatRenderModal({
       try {
         await window.sourceApp.setTimelineTransitionSeconds(transitionSeconds);
       } catch (reason) {
-        setError(reason instanceof Error ? reason.message : String(reason));
+        setError(userErrorMessage(reason));
         return;
       }
     }
@@ -1034,7 +1034,7 @@ export function ConcatRenderModal({
           if (!resourceWarningAcknowledged) return;
         }
       } catch (reason) {
-        const message = reason instanceof Error ? reason.message : String(reason);
+        const message = userErrorMessage(reason);
         setEstimateError(message);
         setError(message);
         return;
@@ -1071,7 +1071,7 @@ export function ConcatRenderModal({
         expectedDurationMs: completed.expectedDurationMs,
       }));
     } catch (reason) {
-      const message = reason instanceof Error ? reason.message : String(reason);
+      const message = userErrorMessage(reason);
       if (!mountedRef.current) return;
       setError(message.includes("取消") ? "已取消產出；未留下不完整的輸出檔。" : message);
       if (!message.includes("取消") && window.sourceApp.getConcatRenderResumeOffer) {
@@ -1136,7 +1136,7 @@ export function ConcatRenderModal({
       setHistoryRefreshKey((value) => value + 1);
     } catch (reason) {
       if (!mountedRef.current) return;
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
       setResumeOffer(await window.sourceApp.getConcatRenderResumeOffer?.());
     } finally {
       if (mountedRef.current) setRendering(false);
@@ -1165,7 +1165,7 @@ export function ConcatRenderModal({
     } catch (reason) {
       if (mountedRef.current) {
         setResumeCompatibility(undefined);
-        setError(reason instanceof Error ? reason.message : String(reason));
+        setError(userErrorMessage(reason));
       }
     } finally {
       if (mountedRef.current) setResumeAnalysisBusy(false);
@@ -1202,7 +1202,7 @@ export function ConcatRenderModal({
       });
       applyArtifactActionResult(result);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setStorageActionBusy(false);
     }
@@ -1215,7 +1215,7 @@ export function ConcatRenderModal({
     if (resumeOffer && analyzeStorage) {
       void analyzeStorage(resumeOffer.checkpointId)
         .then(setResumeStorageAnalysis)
-        .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
+        .catch((reason: unknown) => setError(userErrorMessage(reason)));
     }
     setBackgroundNotice(
       result.action === "DELETE"
@@ -1265,7 +1265,7 @@ export function ConcatRenderModal({
       if (allowAutoResume && storageWizardAutoResume && analysis.canResumeWithoutCleanup)
         await resumeRender(false, remap.checkpointId, refreshedCompatibility);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setStorageActionBusy(false);
     }
@@ -1304,7 +1304,7 @@ export function ConcatRenderModal({
         await resumeRender(false, result.checkpointId, refreshedCompatibility);
       }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setStorageActionBusy(false);
     }
@@ -1346,7 +1346,7 @@ export function ConcatRenderModal({
       setRemapFromRoot("");
       setBackgroundNotice(`已驗證並重新對應 ${remapped.remappedSegmentCount} 個完成片段；原始資料未搬移。`);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setRemapBusy(false);
     }
@@ -1364,7 +1364,7 @@ export function ConcatRenderModal({
       await window.sourceApp.discardConcatRenderResume(resumeOffer.checkpointId);
       setResumeOffer(undefined);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     }
   };
 
@@ -1379,7 +1379,7 @@ export function ConcatRenderModal({
     try {
       await window.sourceApp.discardConcatVideoMaster();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     }
   };
 
@@ -1388,7 +1388,7 @@ export function ConcatRenderModal({
     try {
       await window.sourceApp.cancelConcatRender();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
       setCancelling(false);
     }
   };
@@ -1401,7 +1401,7 @@ export function ConcatRenderModal({
     try {
       setPlatformHandoffNotice((await window.sourceApp.openPlatformUpload(result.jobId, platform)).message);
     } catch (reason) {
-      setOutputOpenError(reason instanceof Error ? reason.message : String(reason));
+      setOutputOpenError(userErrorMessage(reason));
     } finally {
       setPlatformHandoffBusy(undefined);
     }
@@ -1415,7 +1415,7 @@ export function ConcatRenderModal({
     try {
       setPlatformHandoffNotice((await window.sourceApp.prepareYoutubeChromeHandoff(result.jobId)).message);
     } catch (reason) {
-      setOutputOpenError(reason instanceof Error ? reason.message : String(reason));
+      setOutputOpenError(userErrorMessage(reason));
     } finally {
       setPlatformHandoffBusy(undefined);
     }
@@ -1451,7 +1451,7 @@ export function ConcatRenderModal({
       await navigator.clipboard.writeText(targetPath);
       setBackgroundNotice(`已複製路徑：${targetPath}`);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "無法存取剪貼簿。請手動選取並複製路徑。");
+      setError(reason instanceof Error ? userErrorMessage(reason) : "無法存取剪貼簿。請手動選取並複製路徑。");
     }
   };
   const revealStoragePath = async (targetPath: string) => {
@@ -1460,7 +1460,7 @@ export function ConcatRenderModal({
     try {
       await reveal(targetPath);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     }
   };
   const chooseRecoveryDestination = async (): Promise<boolean> => {
@@ -1504,7 +1504,7 @@ export function ConcatRenderModal({
       setBackgroundNotice(`已登錄次要 TEMP：${selected.path}；空間方案已重新分析。`);
       return true;
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
       return false;
     } finally {
       setStorageActionBusy(false);
@@ -2412,9 +2412,7 @@ export function ConcatRenderModal({
                       setOutputOpenError(undefined);
                       void window.sourceApp
                         .playConcatOutput(result.jobId)
-                        .catch((reason: unknown) =>
-                          setOutputOpenError(reason instanceof Error ? reason.message : String(reason)),
-                        );
+                        .catch((reason: unknown) => setOutputOpenError(userErrorMessage(reason)));
                     }}
                   >
                     ▶ 播放完成檔
@@ -4258,9 +4256,7 @@ export function ConcatRenderModal({
             setMainStartCardConfirmed(true);
             setShowMainStartCard(false);
             setError(undefined);
-            void window.sourceApp
-              .setMainStartCue(cue)
-              .catch((reason) => setError(reason instanceof Error ? reason.message : String(reason)));
+            void window.sourceApp.setMainStartCue(cue).catch((reason) => setError(userErrorMessage(reason)));
             rememberRenderDefaults({ prependIntro: true, mainStartCard: next });
           }}
         />

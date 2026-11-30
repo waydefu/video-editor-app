@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AudioPreviewResult, AudioProcessingMode, AudioProcessingOptions, SourceAsset } from "../../shared/domain";
+import { userErrorMessage } from "../user-error";
 
 interface Props {
   value: AudioProcessingOptions;
@@ -166,7 +167,7 @@ export function AudioProcessingSettings({
       }
       requestAnimationFrame(() => synchronize(true));
     } catch (reason) {
-      if (sequence === requestSequence.current) setError(reason instanceof Error ? reason.message : String(reason));
+      if (sequence === requestSequence.current) setError(userErrorMessage(reason));
     } finally {
       if (sequence === requestSequence.current) setBusy(false);
     }

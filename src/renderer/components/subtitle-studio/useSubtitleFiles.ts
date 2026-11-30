@@ -2,6 +2,7 @@ import type { SubtitleGenerationScope, SubtitleTimelineScope } from "../../../sh
 import { cueScope, fileName } from "./helpers";
 import type { useStudioState } from "./useStudioState";
 import type { useCuePersistence } from "./useCuePersistence";
+import { userErrorMessage } from "../../user-error";
 
 type FromStudioState = ReturnType<typeof useStudioState>;
 type FromCuePersistence = ReturnType<typeof useCuePersistence>;
@@ -72,7 +73,7 @@ export function useSubtitleFiles(
       const selected = await window.sourceApp.chooseSubtitleAnalysisVideo?.();
       if (selected) setAnalysisVideo(selected);
     } catch (selectionError) {
-      setError(selectionError instanceof Error ? selectionError.message : String(selectionError));
+      setError(userErrorMessage(selectionError));
     }
   };
 
@@ -90,7 +91,7 @@ export function useSubtitleFiles(
       setStandaloneWorkspace(workspace);
       setNotice("已用目前 projectId 的成功輸出建立 AI 逐筆檢查工作區；所有建議仍需人工保留、套用、編輯或略過。");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setBusy(false);
     }
@@ -111,7 +112,7 @@ export function useSubtitleFiles(
         setNotice("已將既有 SRT 複製到所選影片的獨立 AI draft 工作區；來源 SRT 與目前專案字幕都不會被修改。");
       }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setBusy(false);
     }
@@ -130,7 +131,7 @@ export function useSubtitleFiles(
     if (!next.intro) setUseIntroTimelinePreview(false);
     void window.sourceApp
       .updateUserPreferences({ subtitleGenerationScope: next })
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
+      .catch((reason: unknown) => setError(userErrorMessage(reason)));
   };
 
   const saveStyle = async () => {
@@ -141,7 +142,7 @@ export function useSubtitleFiles(
       setSubtitleStyle(saved.subtitlePreviewStyle);
       setNotice("字幕位置、大小、顏色、陰影、外框與選填的批次行寬已保存為下次預設。");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setBusy(false);
     }
@@ -161,7 +162,7 @@ export function useSubtitleFiles(
       const result = await window.sourceApp.exportSubtitles(output.token, selectedScopes);
       setNotice(`已匯出 ${result.cueCount} 筆已確認 UTF-8 SRT：${result.outputPath}`);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setBusy(false);
       setExporting(false);
@@ -187,7 +188,7 @@ export function useSubtitleFiles(
       setSavedDraftToken({ token: output.token, officialExists: saved.officialExists });
       setNotice(`已安全保存 ${saved.cueCount} 筆待確認字幕：${saved.draftPath}`);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setBusy(false);
     }
@@ -211,7 +212,7 @@ export function useSubtitleFiles(
         `已升級為正式 SRT：${promoted.outputPath}${promoted.backupPath ? `；舊檔備份：${promoted.backupPath}` : ""}`,
       );
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setBusy(false);
     }
@@ -245,7 +246,7 @@ export function useSubtitleFiles(
         `已匯入 ${result.fileName} 的 ${imported.length} 筆字幕（${targetScope === "INTRO" ? "片頭" : "正片"}）；可逐項修改時間與文字。`,
       );
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setBusy(false);
     }

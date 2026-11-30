@@ -1,5 +1,6 @@
 import type { useIntroState } from "./useIntroState";
 import type { IntroStudioProps } from "./types";
+import { userErrorMessage } from "../../user-error";
 
 type FromIntroState = ReturnType<typeof useIntroState>;
 
@@ -118,7 +119,7 @@ export function useIntroPlayback(
         if (player) void player.play().catch(() => undefined);
       }, 0);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
       setIncludeBgmPreview(false);
     } finally {
       setBuildingBgmPreview(false);

@@ -2,6 +2,7 @@ import { cueScope } from "./helpers";
 import type { SubtitleVisualAnalysisOptions } from "../../../shared/domain";
 import type { useStudioState } from "./useStudioState";
 import type { SubtitleStudioProps } from "./types";
+import { userErrorMessage } from "../../user-error";
 
 type FromStudioState = ReturnType<typeof useStudioState>;
 
@@ -148,13 +149,11 @@ export function useAiGeneration(
         try {
           await buildIntroPreview();
         } catch (reason) {
-          setPreviewError(
-            `字幕草稿已建立，但 480P 片頭代理失敗：${reason instanceof Error ? reason.message : String(reason)}`,
-          );
+          setPreviewError(`字幕草稿已建立，但 480P 片頭代理失敗：${userErrorMessage(reason)}`);
         }
       }
     } catch (reason) {
-      const message = reason instanceof Error ? reason.message : String(reason);
+      const message = userErrorMessage(reason);
       setError(
         message.includes("取消") || (reason instanceof Error && reason.name === "AbortError")
           ? "AI 字幕分析已取消；未完成的草稿不會寫入專案。"
@@ -224,9 +223,9 @@ export function useAiGeneration(
       setVisualProgress((current) => ({
         ...current,
         status: "FAILED",
-        error: reason instanceof Error ? reason.message : String(reason),
+        error: userErrorMessage(reason),
       }));
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     }
   };
 
@@ -245,7 +244,7 @@ export function useAiGeneration(
       if (action === "pause") setVisualProgress((current) => ({ ...current, status: "PAUSED" }));
       if (action === "cancel") setVisualProgress((current) => ({ ...current, status: "CANCELLED" }));
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     }
   };
 

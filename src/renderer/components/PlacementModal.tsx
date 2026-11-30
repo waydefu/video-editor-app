@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { PlacementAction, PlacementRequest, SourceAsset } from "../../shared/domain";
+import { userErrorMessage } from "../user-error";
 
 interface Props {
   asset: SourceAsset;
@@ -19,7 +20,7 @@ export function PlacementModal({ asset, anchors, onDecide, onClose }: Props) {
     try {
       await onDecide({ action, anchorAssetId: action === "BEFORE" || action === "AFTER" ? anchorAssetId : undefined });
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
       setBusy(false);
     }
   };

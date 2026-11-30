@@ -10,6 +10,7 @@ import type {
   VoiceInputLanguage,
 } from "../../shared/domain";
 import { VoiceInputButton } from "./VoiceInputButton";
+import { userErrorMessage } from "../user-error";
 
 interface Props {
   project: ProjectManifest;
@@ -79,7 +80,7 @@ export function AiSettingsModal({ project, onProjectUpdated, onClose }: Props) {
         setGeminiEnabled(next.geminiReview?.enabled === true);
         setGeminiModel(next.geminiReview?.model ?? "gemini-2.5-flash");
       })
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
+      .catch((reason: unknown) => setError(userErrorMessage(reason)));
     void window.sourceApp
       .getUserPreferences()
       .then((preferences) => setVoiceLanguage(preferences.voiceInputLanguage))
@@ -87,7 +88,7 @@ export function AiSettingsModal({ project, onProjectUpdated, onClose }: Props) {
     void window.sourceApp
       .getTranslationSettings()
       .then(setTranslationSnapshot)
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
+      .catch((reason: unknown) => setError(userErrorMessage(reason)));
   }, []);
 
   const appendText = (current: string, transcript: string, separator = " ") =>
@@ -97,7 +98,7 @@ export function AiSettingsModal({ project, onProjectUpdated, onClose }: Props) {
     setVoiceLanguage(language);
     void window.sourceApp
       .updateUserPreferences({ voiceInputLanguage: language })
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
+      .catch((reason: unknown) => setError(userErrorMessage(reason)));
   };
 
   const chooseAccount = (id: string) => {
@@ -128,7 +129,7 @@ export function AiSettingsModal({ project, onProjectUpdated, onClose }: Props) {
         `已更新 ${provider === "OPENAI" ? "OpenAI" : "Gemini"} 模型清單；候選模型仍需實際測試後才會標記為可用。`,
       );
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       provider === "OPENAI" ? setCatalogBusy(false) : setGeminiCatalogBusy(false);
     }
@@ -181,7 +182,7 @@ export function AiSettingsModal({ project, onProjectUpdated, onClose }: Props) {
         });
       setNotice(result.message);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       provider === "OPENAI" ? setVisionTesting(false) : setGeminiVisionTesting(false);
     }
@@ -207,7 +208,7 @@ export function AiSettingsModal({ project, onProjectUpdated, onClose }: Props) {
       setForm(profileForm(active));
       setNotice("AI 帳號已保存並設為目前使用；API Key 不會寫進專案檔。");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setBusy(false);
     }
@@ -222,7 +223,7 @@ export function AiSettingsModal({ project, onProjectUpdated, onClose }: Props) {
       setSnapshot(next);
       setNotice(`已改用「${selected.name}」。`);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setBusy(false);
     }
@@ -240,7 +241,7 @@ export function AiSettingsModal({ project, onProjectUpdated, onClose }: Props) {
       const result = await window.sourceApp.testAiAccount(selected.id);
       setNotice(result.message);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setTesting(false);
     }
@@ -263,7 +264,7 @@ export function AiSettingsModal({ project, onProjectUpdated, onClose }: Props) {
       setSnapshot(next);
       setNotice("已清除這個帳號在 App 內保存的 API Key。");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setBusy(false);
     }
@@ -282,7 +283,7 @@ export function AiSettingsModal({ project, onProjectUpdated, onClose }: Props) {
       setForm(profileForm(active));
       setNotice("帳號設定與其加密憑證已移除。");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setBusy(false);
     }
@@ -304,7 +305,7 @@ export function AiSettingsModal({ project, onProjectUpdated, onClose }: Props) {
       setPeopleText(updated.aiStoryContext.people.join("、"));
       setNotice("專案故事背景已保存；後續片頭與字幕 AI 會以此作為比對基準。");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setBusy(false);
     }
@@ -322,7 +323,7 @@ export function AiSettingsModal({ project, onProjectUpdated, onClose }: Props) {
       setGoogleApiKey("");
       setNotice("Google Cloud Translation API Key 已使用 Windows 安全儲存加密；只在 OpenAI 翻譯不可用時啟用。");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setTranslationBusy(false);
     }
@@ -335,7 +336,7 @@ export function AiSettingsModal({ project, onProjectUpdated, onClose }: Props) {
     try {
       setNotice((await window.sourceApp.testGoogleTranslation()).message);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setTranslationTesting(false);
     }
@@ -355,7 +356,7 @@ export function AiSettingsModal({ project, onProjectUpdated, onClose }: Props) {
       setGoogleApiKey("");
       setNotice("已清除 App 內加密保存的 Google Cloud Translation API Key。");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setTranslationBusy(false);
     }
@@ -384,7 +385,7 @@ export function AiSettingsModal({ project, onProjectUpdated, onClose }: Props) {
           : "Gemini 已設為發布素材的可選第二位審稿者；ChatGPT 仍是主要生成者。",
       );
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setGeminiBusy(false);
     }

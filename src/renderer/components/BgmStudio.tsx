@@ -11,6 +11,7 @@ import { formatDuration } from "../format";
 import { useProjectOperationLifetime } from "../project-operation-lifetime";
 import { TimecodeInput } from "./TimecodeInput";
 import { SafeDefaultButton } from "./SafeDefaultButton";
+import { userErrorMessage } from "../user-error";
 
 interface Props {
   project: ProjectManifest;
@@ -73,7 +74,7 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated, onClo
       return next;
     });
   };
-  const report = (reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason));
+  const report = (reason: unknown) => setError(userErrorMessage(reason));
 
   const add = async () => {
     setBusy(true);
@@ -268,7 +269,7 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated, onClo
         `已由「${result.accountName}」找到 ${yt} 個 YouTube 試聽建議${includeTikTokTrending ? `、${tiktok} 個 TikTok／抖音趨勢項目` : ""}${royaltyFreeOnly ? "（已套用授權線索篩選）" : ""}。`,
       );
     } catch (reason) {
-      const message = reason instanceof Error ? reason.message : String(reason);
+      const message = userErrorMessage(reason);
       setError(
         message.includes("取消") || (reason instanceof Error && reason.name === "AbortError")
           ? "已取消 AI 配樂搜尋；沒有保存未完成結果。"

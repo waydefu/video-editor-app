@@ -5,6 +5,7 @@ import type { useIntroState } from "./useIntroState";
 import type { useIntroOperations } from "./useIntroOperations";
 import type { useIntroDurationPlan } from "./useIntroDurationPlan";
 import type { IntroStudioProps } from "./types";
+import { userErrorMessage } from "../../user-error";
 
 type FromIntroState = ReturnType<typeof useIntroState>;
 type FromIntroOperations = ReturnType<typeof useIntroOperations>;
@@ -93,7 +94,7 @@ export function useIntroSegments(
       setSelectedId(segment.id);
       setNotice(`已把「${ready.fileName}」加入片頭；來源檔保持唯讀。`);
     } catch (reason) {
-      if (operation.isCurrent()) setError(reason instanceof Error ? reason.message : String(reason));
+      if (operation.isCurrent()) setError(userErrorMessage(reason));
     } finally {
       operation.finish();
     }
@@ -143,7 +144,7 @@ export function useIntroSegments(
         `已加入 ${next.length - result.project.introSegments.length} 個手動片頭片段；既有片段範圍與片頭目標時間都沒有重算，新來源也保留在專案待決定區。`,
       );
     } catch (reason) {
-      if (operation.isCurrent()) setError(reason instanceof Error ? reason.message : String(reason));
+      if (operation.isCurrent()) setError(userErrorMessage(reason));
     } finally {
       if (operation.isCurrent()) setImporting(false);
       operation.finish();
@@ -173,7 +174,7 @@ export function useIntroSegments(
       if (isCurrent()) setPreviewRetry((value) => value + 1);
     } catch (reason) {
       if (!isCurrent()) return;
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
       if (!isCurrent()) return;
       try {
         const refreshed = await window.sourceApp.getProject();
@@ -213,7 +214,7 @@ export function useIntroSegments(
       if (!operation.isCurrent()) return;
       setNotice("片頭順序已保存；對應字幕已依疊化秒數同步移動。");
     } catch (reason) {
-      if (operation.isCurrent()) setError(reason instanceof Error ? reason.message : String(reason));
+      if (operation.isCurrent()) setError(userErrorMessage(reason));
     } finally {
       operation.finish();
     }
@@ -270,7 +271,7 @@ export function useIntroSegments(
         `已用滑鼠調整片頭順序；目前為第 ${next.findIndex((item) => item.id === draggedId) + 1} 段，對應字幕已依疊化秒數同步移動。`,
       );
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
       if (!isCurrent()) return;
       try {
         const refreshed = await window.sourceApp.getProject();

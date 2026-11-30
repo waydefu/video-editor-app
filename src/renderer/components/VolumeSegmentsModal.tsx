@@ -2,6 +2,7 @@ import { useState } from "react";
 import { MAX_MIX_VOLUME_PERCENT, type SourceAsset, type VolumeSegment } from "../../shared/domain";
 import { formatDuration } from "../format";
 import { TimeRangeFields } from "./MinuteSecondFields";
+import { userErrorMessage } from "../user-error";
 
 interface Props {
   asset: SourceAsset;
@@ -36,7 +37,7 @@ export function VolumeSegmentsModal({ asset, defaultVolumePercent, onClose, onAs
       setSegments(updated.volumeSegments ?? []);
       setNotice("音量區段已保存並會套用至串連／Intro 輸出。");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setSaving(false);
     }

@@ -11,6 +11,7 @@ import type {
 import { DEFAULT_AUDIO_PROTECTION_OPTIONS } from "../../shared/domain";
 import { formatBytes, formatDuration } from "../format";
 import { AudioProtectionSettings } from "./AudioProtectionSettings";
+import { userErrorMessage } from "../user-error";
 
 interface Props {
   project: ProjectManifest;
@@ -53,7 +54,7 @@ export function ShortsStudio({ project, onClose }: Props) {
       const next = await window.sourceApp.prepareConcatOutput(`SceneryWalker_Shorts_${limit}s.mp4`);
       if (revision === outputRequest.current) setOutput(next);
     } catch (reason) {
-      if (revision === outputRequest.current) setError(reason instanceof Error ? reason.message : String(reason));
+      if (revision === outputRequest.current) setError(userErrorMessage(reason));
     } finally {
       if (revision === outputRequest.current) setPreparing(false);
     }
@@ -75,14 +76,14 @@ export function ShortsStudio({ project, onClose }: Props) {
           ...(preferences.renderDefaults.audioProtection ?? {}),
         });
       })
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
+      .catch((reason: unknown) => setError(userErrorMessage(reason)));
   }, []);
 
   const updateAudioProtection = (next: AudioProtectionOptions) => {
     setAudioProtection(next);
     void window.sourceApp
       .updateUserPreferences({ renderDefaults: { audioProtection: next } })
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
+      .catch((reason: unknown) => setError(userErrorMessage(reason)));
   };
 
   useEffect(() => {
@@ -116,7 +117,7 @@ export function ShortsStudio({ project, onClose }: Props) {
         }
       })
       .catch((reason: unknown) => {
-        if (active) setError(reason instanceof Error ? reason.message : String(reason));
+        if (active) setError(userErrorMessage(reason));
       })
       .finally(() => {
         if (active) setCheckingEstimate(false);
@@ -199,7 +200,7 @@ export function ShortsStudio({ project, onClose }: Props) {
     } catch (reason) {
       if (!isCurrent()) return;
       void prepareOutput();
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setBusy(false);
     }

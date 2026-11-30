@@ -24,6 +24,7 @@ import { ConcatRenderModal } from "./ConcatRenderModal";
 import { TimeRangeFields } from "./MinuteSecondFields";
 import { SafeDefaultButton } from "./SafeDefaultButton";
 import { buildInsertionAudioPlan } from "../../shared/insertion-audio-plan";
+import { userErrorMessage } from "../user-error";
 
 function formatPlayerTime(milliseconds: number): string {
   const value = Math.max(0, Math.round(milliseconds));
@@ -183,7 +184,7 @@ export function PreviewModal({
       })
       .catch((reason: unknown) => {
         if (!active || (reason instanceof Error && reason.name === "AbortError")) return;
-        setPreviewError(reason instanceof Error ? reason.message : String(reason));
+        setPreviewError(userErrorMessage(reason));
       });
     return () => {
       active = false;
@@ -248,7 +249,7 @@ export function PreviewModal({
           : "正片排除區段已保存；來源與代理檔均未修改。",
       );
     } catch (reason) {
-      setEditorError(reason instanceof Error ? reason.message : String(reason));
+      setEditorError(userErrorMessage(reason));
     }
   };
 
@@ -295,7 +296,7 @@ export function PreviewModal({
       setNotice("局部放大與畫質優化已保存，會套用到正片、片頭與 4K 片段輸出；來源影片未修改。");
       return result;
     } catch (reason) {
-      setEditorError(reason instanceof Error ? reason.message : String(reason));
+      setEditorError(userErrorMessage(reason));
       return undefined;
     }
   };
@@ -341,7 +342,7 @@ export function PreviewModal({
           `已保存並把此時段加入片頭第 ${Math.min(introInsertRank, latestProject.introSegments.length)} 順位；既有片段 IN／OUT 與片頭目標時間保持不變，來源影片未修改。`,
         );
     } catch (reason) {
-      setEditorError(reason instanceof Error ? reason.message : String(reason));
+      setEditorError(userErrorMessage(reason));
     }
   };
 
@@ -370,7 +371,7 @@ export function PreviewModal({
           : "已停用這支影片的無聲自動配樂；即使偵測為無聲也保持原音。",
       );
     } catch (reason) {
-      setEditorError(reason instanceof Error ? reason.message : String(reason));
+      setEditorError(userErrorMessage(reason));
     } finally {
       setDubBusy(false);
     }

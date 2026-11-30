@@ -13,6 +13,7 @@ import { formatDuration } from "../format";
 import { MinuteSecondFields } from "./MinuteSecondFields";
 import { ClipRangeControl } from "./ClipRangeControl";
 import { InsertionAudioControls } from "./InsertionAudioControls";
+import { userErrorMessage } from "../user-error";
 
 interface Props {
   project: ProjectManifest;
@@ -76,7 +77,7 @@ function InsertionMediaPreview({
         (await window.sourceApp.ensurePreview(asset.id, asset.kind === "VIDEO" ? "VIDEO_PROXY" : "IMAGE_PREVIEW")).url,
       );
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setLoading(false);
     }
@@ -247,7 +248,7 @@ export function MediaInsertionModal({ project, video, onProjectUpdated, onClose 
         if (active) onProjectUpdated(updated);
       })
       .catch((reason: unknown) => {
-        if (active) setError(reason instanceof Error ? reason.message : String(reason));
+        if (active) setError(userErrorMessage(reason));
       })
       .finally(() => {
         if (active) setMetadataLoadingId(undefined);
@@ -292,7 +293,7 @@ export function MediaInsertionModal({ project, video, onProjectUpdated, onClose 
       );
       if (result.errors.length) setError(result.errors.join("\n"));
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setImportingFolder(false);
     }
@@ -314,7 +315,7 @@ export function MediaInsertionModal({ project, video, onProjectUpdated, onClose 
       setSelectedAssetId("");
       setNotice(`${selectedAsset.kind === "VIDEO" ? "影片" : "照片"}已安插；來源檔未修改，且不會在正片中重複播放。`);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setBusyId(undefined);
     }
@@ -333,7 +334,7 @@ export function MediaInsertionModal({ project, video, onProjectUpdated, onClose 
       onProjectUpdated(updated);
       setNotice("安插時間與片段範圍已更新；字幕時間軸已標記需要複核。");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setBusyId(undefined);
     }
@@ -348,7 +349,7 @@ export function MediaInsertionModal({ project, video, onProjectUpdated, onClose 
       onProjectUpdated(updated);
       setNotice("已取消安插，素材已恢復到原本正片順位；來源檔未刪除。");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setBusyId(undefined);
     }
@@ -361,7 +362,7 @@ export function MediaInsertionModal({ project, video, onProjectUpdated, onClose 
       onProjectUpdated(await window.sourceApp.moveMediaInsertion(insertion.id, toIndex));
       setNotice("同一安插點的接續順序已保存。");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setBusyId(undefined);
     }

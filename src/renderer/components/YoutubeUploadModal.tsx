@@ -18,6 +18,7 @@ import {
   validateYoutubeTitle,
 } from "../../shared/publish-rules";
 import { formatBytes, formatDuration } from "../format";
+import { userErrorMessage } from "../user-error";
 
 interface Props {
   renderResult: {
@@ -129,7 +130,7 @@ export function YoutubeUploadModal({
         if (active) setSettings(value);
       })
       .catch((reason: unknown) => {
-        if (active) setError(reason instanceof Error ? reason.message : String(reason));
+        if (active) setError(userErrorMessage(reason));
       });
     void window.sourceApp
       .getUserPreferences()
@@ -168,7 +169,7 @@ export function YoutubeUploadModal({
     setPrivacyStatus(value);
     void window.sourceApp
       .updateUserPreferences({ youtubeUploadDefaults: { privacyStatus: value } })
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
+      .catch((reason: unknown) => setError(userErrorMessage(reason)));
   };
   const channelMatches = useMemo(
     () =>
@@ -195,7 +196,7 @@ export function YoutubeUploadModal({
       validator();
       return undefined;
     } catch (reason) {
-      return reason instanceof Error ? reason.message : String(reason);
+      return userErrorMessage(reason);
     }
   };
   const titleError = validate(() => validateYoutubeTitle(title));
@@ -229,7 +230,7 @@ export function YoutubeUploadModal({
         }),
       );
     } catch (reason) {
-      const message = reason instanceof Error ? reason.message : String(reason);
+      const message = userErrorMessage(reason);
       setError(message.includes("取消") ? "已取消 YouTube 上傳；本機輸出影片仍完整保留。" : message);
     } finally {
       uploadInFlightRef.current = false;
@@ -342,7 +343,7 @@ export function YoutubeUploadModal({
                         await window.sourceApp.retryYoutubeThumbnail(result.videoId, thumbnailToken);
                         setResult({ ...result, thumbnailStatus: "UPLOADED", thumbnailError: undefined });
                       } catch (reason) {
-                        setError(reason instanceof Error ? reason.message : String(reason));
+                        setError(userErrorMessage(reason));
                       } finally {
                         retryingThumbnailRef.current = false;
                         setRetryingThumbnail(false);

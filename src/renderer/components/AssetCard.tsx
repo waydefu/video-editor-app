@@ -12,6 +12,7 @@ import { ClipRangeControl } from "./ClipRangeControl";
 import { retainedDurationMs } from "../../shared/editing-rules";
 import { filenameDisplayPriority } from "../filename-display";
 import { normalizeAudioTrackGates } from "../../shared/insertion-audio-plan";
+import { userErrorMessage } from "../user-error";
 
 export type AssetCardInsertion = MediaInsertion & { insertedFileName: string; insertedKind: "VIDEO" | "IMAGE" };
 
@@ -192,7 +193,7 @@ function AssetCardImpl({
       })
       .catch((reason: unknown) => {
         if (!active || (reason instanceof Error && reason.name === "AbortError")) return;
-        setError(reason instanceof Error ? reason.message : String(reason));
+        setError(userErrorMessage(reason));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -224,7 +225,7 @@ function AssetCardImpl({
       const preview = await window.sourceApp.ensurePreview(asset.id, "VIDEO_PROXY");
       setInlinePreview(preview);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setInlineLoading(false);
     }
@@ -248,7 +249,7 @@ function AssetCardImpl({
       ].filter(Boolean);
       setRangeNotice(adjustments.length ? `IN／OUT 已更新，並安全裁切或移除 ${adjustments.join("及")}。` : undefined);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     }
   };
 
@@ -269,7 +270,7 @@ function AssetCardImpl({
       onProjectUpdated(result.project);
       setRangeNotice(`照片顯示時間已設為 ${result.asset.imageDurationMs! / 1000} 秒；來源檔未修改。`);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setImageDurationBusy(false);
     }
@@ -285,7 +286,7 @@ function AssetCardImpl({
         enabled ? "已啟用沙丘前案相機快門音效；輸出時於照片出現點播放。" : "已關閉這張照片的相機快門音效。",
       );
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setPhotoSoundBusy(false);
     }
@@ -303,7 +304,7 @@ function AssetCardImpl({
           : "已關閉這支影片的無聲配音；轉出時該片段保持無聲。",
       );
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setDubBusy(false);
     }
@@ -318,7 +319,7 @@ function AssetCardImpl({
       const label = key === "original" ? "原音" : key === "voice" ? "配音" : key === "bgm" ? "BGM" : "SFX";
       setRangeNotice(`${label}已${enabled ? "開啟" : "關閉"}；片段長度與字幕時間不變。`);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     }
   };
   const codec = [asset.mediaInfo?.videoCodec, asset.mediaInfo?.audioCodec].filter(Boolean).join(" / ");

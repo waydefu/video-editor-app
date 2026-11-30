@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { RemoteControlStatus } from "../../shared/domain";
 import { formatBytes, formatRenderClock } from "../format";
 import { SafeDefaultButton } from "./SafeDefaultButton";
+import { userErrorMessage } from "../user-error";
 
 export function RemoteControlModal({ onClose }: { onClose(): void }) {
   const [status, setStatus] = useState<RemoteControlStatus>();
@@ -29,7 +30,7 @@ export function RemoteControlModal({ onClose }: { onClose(): void }) {
             : await window.sourceApp.rotateRemotePairing?.();
       if (next) setStatus(next);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason));
     } finally {
       setBusy(false);
     }
