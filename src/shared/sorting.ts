@@ -26,14 +26,18 @@ function byAddedOrder(a: SourceAsset, b: SourceAsset): number {
 }
 
 export function sortAssets(assets: SourceAsset[], mode: SortMode, timelineOrder: string[] = []): SourceAsset[] {
+  // Rank lookup built once per sort; first occurrence wins, matching indexOf.
+  const rank = new Map<string, number>();
+  if (mode === "MANUAL_ORDER") {
+    timelineOrder.forEach((id, index) => {
+      if (!rank.has(id)) rank.set(id, index);
+    });
+  }
   return [...assets].sort((a, b) => {
     if (mode === "MANUAL_ORDER") {
-      const left = timelineOrder.indexOf(a.id);
-      const right = timelineOrder.indexOf(b.id);
-      return (
-        (left < 0 ? Number.MAX_SAFE_INTEGER : left) - (right < 0 ? Number.MAX_SAFE_INTEGER : right) ||
-        byAddedOrder(a, b)
-      );
+      const left = rank.get(a.id) ?? Number.MAX_SAFE_INTEGER;
+      const right = rank.get(b.id) ?? Number.MAX_SAFE_INTEGER;
+      return left - right || byAddedOrder(a, b);
     }
     if (mode === "FILE_NAME") {
       return byName(a, b) || byAddedOrder(a, b);
