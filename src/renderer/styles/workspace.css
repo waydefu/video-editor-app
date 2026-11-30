@@ -28,15 +28,6 @@
   .playlist-layout {
     grid-template-columns: 240px minmax(0, 1fr);
   }
-  .asset-card.is-list {
-    grid-template-columns: 220px minmax(0, 1fr);
-  }
-  .asset-card.is-list .asset-body {
-    grid-template-columns: 1fr;
-  }
-  .asset-card.is-list .asset-facts {
-    margin-top: 12px;
-  }
   .concat-layout {
     grid-template-columns: minmax(0, 1fr) 260px;
   }

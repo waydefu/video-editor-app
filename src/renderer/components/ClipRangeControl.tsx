@@ -38,7 +38,7 @@ export function ClipRangeControl({
       <div className="clip-range-heading">
         <span>
           <b>IN</b>
-          {formatDuration(range.inMs)}
+          {range.inMs === 0 ? "0:00" : formatDuration(range.inMs)}
         </span>
         <strong>{formatDuration(range.outMs - range.inMs)}</strong>
         <span>

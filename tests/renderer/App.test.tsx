@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_AUDIO_PROTECTION_OPTIONS,
@@ -15,6 +15,9 @@ import {
 import { App } from "../../src/renderer/App";
 import { UI_ZOOM_STORAGE_KEY } from "../../src/renderer/ui-preferences";
 import { chooseMoreItem, chooseSettingsItem, openMoreMenu, openSettingsMenu } from "./shell-menus";
+
+// Full-app flows chain several async IPC steps; the 1s default is too tight on the Windows CI runners.
+configure({ asyncUtilTimeout: 5000 });
 
 const video: SourceAsset = {
   id: "a".repeat(64),
@@ -969,7 +972,7 @@ describe("App source workflow", () => {
 
   it("changes the overall UI zoom from Settings, supports Ctrl shortcuts, and restores it", async () => {
     render(<App />);
-    await screen.findByRole("heading", { level: 1, name: project.name });
+    await screen.findByRole("heading", { level: 1, name: "素材庫" });
     expect(document.documentElement).toHaveStyle({ zoom: "1" });
 
     await chooseSettingsItem(/^顯示/);
@@ -986,7 +989,7 @@ describe("App source workflow", () => {
 
     cleanup();
     render(<App />);
-    await screen.findByRole("heading", { level: 1, name: project.name });
+    await screen.findByRole("heading", { level: 1, name: "素材庫" });
     expect(document.documentElement).toHaveStyle({ zoom: "1.1" });
   });
 
@@ -1002,10 +1005,11 @@ describe("App source workflow", () => {
     const api = mockApi();
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<App />);
-    const card = await screen.findByRole("article", { name: `影片 ${video.fileName}，順序 1` });
-    expect(within(card).getByRole("checkbox", { name: "原音 ✓" })).toBeChecked();
-    expect(within(card).getByRole("checkbox", { name: "配音 ✓" })).toBeChecked();
-    const bgm = within(card).getByRole("checkbox", { name: "BGM ✓" });
+    fireEvent.click(await screen.findByRole("article", { name: `影片 ${video.fileName}，順序 1` }));
+    const inspector = await screen.findByRole("complementary", { name: "片段設定" });
+    expect(within(inspector).getByRole("checkbox", { name: "原音" })).toBeChecked();
+    expect(within(inspector).getByRole("checkbox", { name: "配音" })).toBeChecked();
+    const bgm = within(inspector).getByRole("checkbox", { name: "BGM" });
     fireEvent.click(bgm);
     await waitFor(() =>
       expect(api.setMainAudioGates).toHaveBeenCalledWith(video.id, {
@@ -1078,19 +1082,19 @@ describe("App source workflow", () => {
     Object.defineProperty(window, "sourceApp", { configurable: true, value: mockApi(configuredProject) });
     render(<App />);
     const card = await screen.findByRole("article", { name: `影片 ${configured.fileName}，順序 1` });
-    expect(within(card).getByRole("button", { name: /刪除／排除部分片段，已儲存設定/ })).toHaveClass(
-      "is-configured",
-      "clip-tool-button",
-    );
-    expect(within(card).getByRole("button", { name: /音量區段，已儲存設定/ })).toHaveClass(
-      "is-configured",
-      "volume-tool-button",
-    );
-    expect(within(card).getByRole("button", { name: /於影片時段插入照片或影片，已儲存設定/ })).toHaveClass(
-      "is-configured",
-      "insertion-tool-button",
-    );
-    expect(card).toHaveTextContent(/素材合計 0:14，含插入 0:05；疊化後 0:13/);
+    fireEvent.click(card);
+    expect(card).toHaveClass("is-selected");
+    // The card only carries status icons; the configured tool buttons live in the inspector.
+    expect(within(card).queryByRole("button", { name: /音量區段/ })).not.toBeInTheDocument();
+    expect(within(card).getByLabelText(/已安插 1 個/)).toBeInTheDocument();
+    const inspector = await screen.findByRole("complementary", { name: "片段設定" });
+    for (const name of [
+      /刪除／排除部分片段，已儲存設定/,
+      /音量區段，已儲存設定/,
+      /於影片時段插入照片或影片，已儲存設定/,
+    ])
+      expect(within(inspector).getByRole("button", { name })).toHaveClass("is-configured");
+    expect(inspector).toHaveTextContent(/素材合計 0:14，含插入 0:05；疊化後 0:13/);
   });
 
   it("long-press drags grid cards, updates sequence numbers live, and persists manual order", async () => {
@@ -1153,7 +1157,7 @@ describe("App source workflow", () => {
     const duration = await screen.findByRole("combobox", { name: `${photo.fileName} 照片顯示時間` });
     expect(duration).toHaveValue("5000");
     expect(screen.getAllByText("5 秒").length).toBeGreaterThan(0);
-    await waitFor(() => expect(document.querySelector(".thumb-button img")).not.toBeNull());
+    await waitFor(() => expect(document.querySelector(".thumb-frame img")).not.toBeNull());
     fireEvent.change(duration, { target: { value: "7000" } });
     await waitFor(() => expect(api.setImageDuration).toHaveBeenCalledWith(photo.id, 7_000));
     await waitFor(() => expect(duration).toHaveValue("7000"));
@@ -1514,8 +1518,11 @@ describe("App source workflow", () => {
   it("shows read-only status, metadata and opens a playable overall preview", async () => {
     render(<App />);
     expect(await screen.findByText("來源唯讀保護已開啟")).toBeInTheDocument();
-    expect(await screen.findByText("clip01.mp4")).toBeInTheDocument();
-    expect(screen.getByText("1920 × 1080")).toBeInTheDocument();
+    const card = await screen.findByRole("article", { name: /clip01\.mp4/ });
+    expect(within(card).getByText("clip01.mp4")).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("complementary", { name: "片段設定" })).getByText("1920 × 1080"),
+    ).toBeInTheDocument();
     await act(async () => fireEvent.click(screen.getByRole("button", { name: /總體預覽/ })));
     expect(await screen.findByRole("dialog", { name: "總體預覽" })).toBeInTheDocument();
     expect(await screen.findByLabelText("等比例播放 clip01.mp4")).not.toHaveAttribute("controls");
@@ -1877,6 +1884,8 @@ describe("App source workflow", () => {
     fireEvent.blur(within(dialog).getByLabelText("第 1 種字幕文字大小"));
     expect(within(dialog).queryByRole("button", { name: /加入第二種語言/ })).not.toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: /選擇儲存位置/ }));
+    // The chosen location replaces the automatic one; wait for it before the estimate settles.
+    await screen.findByRole("button", { name: /選擇儲存位置，目前已另外指定/ });
     const renderButton = within(dialog).getByRole("button", { name: "OK，開始輸出" });
     await waitFor(() => expect(renderButton).toBeEnabled());
     fireEvent.click(renderButton);
@@ -2068,6 +2077,8 @@ describe("App source workflow", () => {
     render(<App />);
     await chooseMoreItem(/輸出串連預覽/);
     fireEvent.click(screen.getByRole("button", { name: /選擇儲存位置/ }));
+    // The chosen location replaces the automatic one; wait for it before the estimate settles.
+    await screen.findByRole("button", { name: /選擇儲存位置，目前已另外指定/ });
     await waitFor(() => expect(screen.getByRole("button", { name: "OK，開始輸出" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "OK，開始輸出" }));
     fireEvent.click(await screen.findByRole("button", { name: "上傳 YouTube 預覽" }));
@@ -2101,6 +2112,8 @@ describe("App source workflow", () => {
     await chooseMoreItem(/輸出串連預覽/);
     await waitFor(() => expect(screen.getByRole("checkbox", { name: /YouTube 全自動上傳/ })).not.toBeChecked());
     fireEvent.click(screen.getByRole("button", { name: /選擇儲存位置/ }));
+    // The chosen location replaces the automatic one; wait for it before the estimate settles.
+    await screen.findByRole("button", { name: /選擇儲存位置，目前已另外指定/ });
     await waitFor(() => expect(screen.getByRole("button", { name: "OK，開始輸出" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "OK，開始輸出" }));
     expect(await screen.findByText(/60 秒後開啟 YouTube 上傳確認/)).toBeInTheDocument();
@@ -2123,6 +2136,8 @@ describe("App source workflow", () => {
     fireEvent.click(automatic);
     expect(automatic).not.toBeChecked();
     fireEvent.click(screen.getByRole("button", { name: /選擇儲存位置/ }));
+    // The chosen location replaces the automatic one; wait for it before the estimate settles.
+    await screen.findByRole("button", { name: /選擇儲存位置，目前已另外指定/ });
     await waitFor(() => expect(screen.getByRole("button", { name: "OK，開始輸出" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "OK，開始輸出" }));
     expect(await screen.findByText("串連預覽已完成")).toBeInTheDocument();
@@ -2155,6 +2170,8 @@ describe("App source workflow", () => {
     const combine = screen.getByRole("checkbox", { name: /自動串連已確認片頭加正片/ });
     expect(combine).toBeChecked();
     fireEvent.click(screen.getByRole("button", { name: /選擇儲存位置/ }));
+    // The chosen location replaces the automatic one; wait for it before the estimate settles.
+    await screen.findByRole("button", { name: /選擇儲存位置，目前已另外指定/ });
     await waitFor(() => expect(screen.getByRole("button", { name: "OK，開始輸出" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "OK，開始輸出" }));
     await waitFor(() =>
@@ -2243,6 +2260,8 @@ describe("App source workflow", () => {
     render(<App />);
     await chooseMoreItem(/輸出串連預覽/);
     fireEvent.click(screen.getByRole("button", { name: /選擇儲存位置/ }));
+    // The chosen location replaces the automatic one; wait for it before the estimate settles.
+    await screen.findByRole("button", { name: /選擇儲存位置，目前已另外指定/ });
     await waitFor(() => expect(screen.getByRole("button", { name: "OK，開始輸出" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "OK，開始輸出" }));
     fireEvent.click(await screen.findByRole("button", { name: "前往 BiliBili 投稿" }));
@@ -2271,6 +2290,8 @@ describe("App source workflow", () => {
     render(<App />);
     await chooseMoreItem(/輸出串連預覽/);
     fireEvent.click(screen.getByRole("button", { name: /選擇儲存位置/ }));
+    // The chosen location replaces the automatic one; wait for it before the estimate settles.
+    await screen.findByRole("button", { name: /選擇儲存位置，目前已另外指定/ });
     await waitFor(() => expect(screen.getByRole("button", { name: "OK，開始輸出" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "OK，開始輸出" }));
     expect(await screen.findByText("已停止輸出並完成較短的可播放 MP4")).toBeInTheDocument();
@@ -2290,8 +2311,8 @@ describe("App source workflow", () => {
     fireEvent.pointerUp(inHandle);
     await waitFor(() => expect(api.setPreviewRange).toHaveBeenCalledWith(video.id, { inMs: 2000, outMs: 12_000 }));
 
-    fireEvent.click(screen.getByRole("button", { name: "▶ 網格播放" }));
-    await waitFor(() => expect(document.querySelector("video.inline-video")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: `播放 ${video.fileName}` }));
+    await waitFor(() => expect(document.querySelector("video.sw-viewer__media")).toBeInTheDocument());
     expect(api.ensurePreview).toHaveBeenCalledWith(video.id, "VIDEO_PROXY");
   });
 
@@ -2357,8 +2378,8 @@ describe("App source workflow", () => {
     vi.mocked(api.ensureMetadata).mockResolvedValue(portrait);
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "▶ 網格播放" }));
-    fireEvent.click(await screen.findByRole("button", { name: "放大" }));
+    fireEvent.click(await screen.findByRole("button", { name: `播放 ${portrait.fileName}` }));
+    fireEvent.click(await screen.findByRole("button", { name: "放大檢視" }));
     const dialog = await screen.findByRole("dialog", { name: `預覽 ${portrait.fileName}` });
     const player = await within(dialog).findByLabelText(`放大播放 ${portrait.fileName}`);
     expect(player).not.toHaveAttribute("controls");
@@ -2861,7 +2882,7 @@ describe("App source workflow", () => {
     const api = mockApi();
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: `從縮圖以外部播放器直接播放 ${video.fileName}` }));
+    fireEvent.click(await screen.findByRole("button", { name: `以外部播放器直接播放 ${video.fileName}` }));
     await waitFor(() => expect(api.openExternalMedia).toHaveBeenCalledWith(video.id, "ORIGINAL"));
     expect(screen.queryByRole("dialog", { name: /以外部播放器開啟/ })).not.toBeInTheDocument();
     expect(await screen.findByText(/唯讀意圖原檔；實際來源保護仍取決於外部播放器/)).toBeInTheDocument();
@@ -2872,10 +2893,10 @@ describe("App source workflow", () => {
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<App />);
 
-    fireEvent.click(await screen.findByRole("button", { name: `從縮圖以外部播放器直接播放 ${video.fileName}` }));
+    fireEvent.click(await screen.findByRole("button", { name: `以外部播放器直接播放 ${video.fileName}` }));
     await waitFor(() => expect(api.openExternalMedia).toHaveBeenCalledWith(video.id, "ORIGINAL"));
     expect(screen.queryByRole("dialog", { name: `預覽 ${video.fileName}` })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "▶ 網格播放" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: `播放 ${video.fileName}` })).toBeEnabled();
     expect(screen.getByRole("button", { name: /音量區段/ })).toBeEnabled();
     expect(screen.getByRole("button", { name: /於影片時段插入照片或影片/ })).toBeEnabled();
   });
@@ -2885,7 +2906,7 @@ describe("App source workflow", () => {
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<App />);
 
-    fireEvent.contextMenu(await screen.findByRole("button", { name: `從縮圖以外部播放器直接播放 ${video.fileName}` }));
+    fireEvent.contextMenu(await screen.findByRole("button", { name: `以外部播放器直接播放 ${video.fileName}` }));
     const dialog = await screen.findByRole("dialog", { name: /以外部播放器開啟 clip01.mp4/ });
     expect(within(dialog).getByRole("radio", { name: /App cache proxy/ })).toBeChecked();
     fireEvent.click(within(dialog).getByRole("radio", { name: /唯讀意圖開啟原檔/ }));
@@ -2994,8 +3015,8 @@ describe("App source workflow", () => {
     const api = mockApi(twoVideoProject);
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<App />);
-    const upButtons = await screen.findAllByRole("button", { name: /上移/ });
-    fireEvent.click(upButtons[1]);
+    fireEvent.click(await screen.findByRole("article", { name: `影片 ${secondVideo.fileName}，順序 2` }));
+    fireEvent.click(await screen.findByRole("button", { name: `上移 ${secondVideo.fileName}` }));
     await waitFor(() => expect(api.moveTimelineAsset).toHaveBeenCalledWith(secondVideo.id, 0));
     await chooseMoreItem(/配樂 \(1\)/);
     let dialog = await screen.findByRole("region", { name: "配樂與混音" });
@@ -4226,7 +4247,7 @@ describe("App source workflow", () => {
     });
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<App />);
-    await screen.findByText("素材清單");
+    await screen.findByText("素材庫");
     const callback = vi.mocked(api.onAppCloseRequested).mock.calls[0][0];
     act(() => callback());
     const dialog = screen.getByRole("dialog", { name: "再次確認關閉軟體" });
@@ -4249,7 +4270,7 @@ describe("App source workflow", () => {
     });
     Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
     render(<App />);
-    await screen.findByText("素材清單");
+    await screen.findByText("素材庫");
     act(() =>
       publishJobs?.([
         {

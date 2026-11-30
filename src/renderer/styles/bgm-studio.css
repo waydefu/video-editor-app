@@ -206,10 +206,10 @@
   width: 100%;
   margin-top: 14px;
   padding: 10px;
-  border: 1px solid rgba(255, 139, 124, 0.24);
+  border: 1px solid rgba(245, 165, 36, 0.35);
   border-radius: 9px;
-  color: #ffb4a9;
-  background: rgba(255, 139, 124, 0.07);
+  color: var(--warning);
+  background: var(--warning-bg);
   cursor: pointer;
 }
 .bgm-modal,
