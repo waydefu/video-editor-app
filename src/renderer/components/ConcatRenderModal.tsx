@@ -70,12 +70,12 @@ interface ConcatRenderModalProps {
 }
 
 import {
-  GIB,
   RESOLUTIONS,
   RESOLUTION_LABELS,
   SUBTITLE_LANGUAGES,
   SUBTITLE_POSITIONS,
   TRANSITIONS,
+  GIB,
   DEFAULT_SUBTITLE_STYLE_PROFILE,
 } from "./concat-render/constants";
 import type { RenderTempApi, V083StorageApi } from "./concat-render/api-types";
@@ -85,29 +85,27 @@ import {
   defaultTempReserveBytes,
   largestDiskContributors,
   progressLabel,
-  suggestedFileName,
 } from "./concat-render/render-format";
+import { defaultMainStartCard, resolveRenderDefaults } from "./concat-render/render-defaults";
 import {
-  buildEstimateRequest,
   buildRenderItems,
+  buildRenderRequest,
   estimateItemsDurationMs,
   estimateTotalDurationMs,
-  errorMessage,
-  remoteModeWarnings,
-  remoteWarningPrompt,
-  renderFailureMessage,
   resourceProfileFor,
-  resourceWarningPrompt,
-  selectedModeEstimate,
-  toClipSelections,
 } from "./concat-render/render-plan";
-import {
-  isRegisteredTempPath as isRegisteredTempPathIn,
-  projectedFreeAfter as projectedFreeAfterIn,
-  selectWizardMoves,
-  summarizePreflightTemps,
-  totalMoveBytes,
-} from "./concat-render/storage-derivations";
+import type { RenderRequestSettings } from "./concat-render/render-plan";
+import { summarizePreflightTemps } from "./concat-render/storage-derivations";
+import { useBackgroundRenderAdoption } from "./concat-render/use-background-render-adoption";
+import { useMountedRef } from "./concat-render/use-mounted-ref";
+import { useOutputTarget } from "./concat-render/use-output-target";
+import { usePlatformHandoff } from "./concat-render/use-platform-handoff";
+import { useRemoteRenderPreparation } from "./concat-render/use-remote-preparation";
+import { useRenderEstimate } from "./concat-render/use-render-estimate";
+import { useRenderProgress } from "./concat-render/use-render-progress";
+import { useRenderStart } from "./concat-render/use-render-start";
+import { useResumeRecovery } from "./concat-render/use-resume-recovery";
+import { useTempLocations } from "./concat-render/use-temp-locations";
 
 export function ConcatRenderModal({
   project,
@@ -139,50 +137,15 @@ export function ConcatRenderModal({
     action: "SHUTDOWN",
   });
   const [youtubeHandoffMode, setYoutubeHandoffMode] = useState<YoutubeHandoffMode>("CHROME_DRAG_DROP");
-  const [output, setOutput] = useState<OutputSelection>();
-  const outputRevision = useRef(0);
-  const [renderEstimate, setRenderEstimate] = useState<ConcatRenderEstimate>();
-  const [estimateBusy, setEstimateBusy] = useState(false);
-  const [estimateError, setEstimateError] = useState<string>();
-  const [renderTempRefreshKey, setRenderTempRefreshKey] = useState(0);
-  const [tempLocations, setTempLocations] = useState<RenderTempLocationConfig[]>([]);
-  const [tempLocationStatuses, setTempLocationStatuses] = useState<RenderTempLocationStatus[]>([]);
-  const [tempLocationSelection, setTempLocationSelection] = useState<"AUTO" | "PRIMARY" | "FALLBACK">("AUTO");
-  const [resumeOffer, setResumeOffer] = useState<RenderResumeOffer>();
-  const [resumeCompatibility, setResumeCompatibility] = useState<ResumeCompatibilityReport>();
-  const [resumeStorageAnalysis, setResumeStorageAnalysis] = useState<ResumeStorageAnalysis>();
-  const [temporaryInventory, setTemporaryInventory] = useState<TemporaryArtifactInventory>();
-  const [selectedArtifactIds, setSelectedArtifactIds] = useState<string[]>([]);
-  const [storageActionBusy, setStorageActionBusy] = useState(false);
-  const [storageWizardOpen, setStorageWizardOpen] = useState(false);
-  const [storageWizardArtifactIds, setStorageWizardArtifactIds] = useState<string[]>([]);
-  const [storageWizardAutoResume, setStorageWizardAutoResume] = useState(true);
-  const [resumeAnalysisBusy, setResumeAnalysisBusy] = useState(false);
-  const [remapFromRoot, setRemapFromRoot] = useState("");
-  const [remapBusy, setRemapBusy] = useState(false);
-  const [progress, setProgress] = useState<ConcatRenderProgress>();
-  const timingSnapshotReceivedAtRef = useRef(performance.now());
-  const [timingTick, setTimingTick] = useState(() => performance.now());
   const [result, setResult] = useState<ConcatRenderResult>();
   const [rendering, setRendering] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [error, setError] = useState<string>();
-  const [remotePreparedAt, setRemotePreparedAt] = useState<string>();
-  const [remotePreparedFingerprint, setRemotePreparedFingerprint] = useState<string>();
-  // monitoring = this window did not start the render; it adopted a render
-  // that is already running in the background (user closed and reopened).
-  const [monitoring, setMonitoring] = useState(false);
   const [backgroundNotice, setBackgroundNotice] = useState<string>();
-  const monitoringJobIdRef = useRef<string | null>(null);
-  const mountedRef = useRef(true);
-  // Synchronous re-entry guard: startRender awaits IPC before setRendering(true) takes effect.
-  const startRenderInFlightRef = useRef(false);
+  const mountedRef = useMountedRef();
   const [showYoutubeUpload, setShowYoutubeUpload] = useState(false);
   const [showYoutubeSettings, setShowYoutubeSettings] = useState(false);
   const [youtubeSettingsRevision, setYoutubeSettingsRevision] = useState(0);
-  const [outputOpenError, setOutputOpenError] = useState<string>();
-  const [platformHandoffBusy, setPlatformHandoffBusy] = useState<"YOUTUBE" | "BILIBILI" | "TIKTOK">();
-  const [platformHandoffNotice, setPlatformHandoffNotice] = useState<string>();
   const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
   const isIntro = purpose === "INTRO";
   const isClip = purpose === "CLIP";
@@ -204,23 +167,13 @@ export function ConcatRenderModal({
   });
   const [includeBgm, setIncludeBgm] = useState(() => isMain);
   const [bgmScopes, setBgmScopes] = useState<BgmScopeSelection>(() => ({ intro: true, main: true }));
-
-  const timingAdvanceMs =
-    progress?.timingStatus === "RUNNING" ? Math.max(0, timingTick - timingSnapshotReceivedAtRef.current) : 0;
-  const displayedAttemptElapsedMs =
-    progress?.attemptElapsedMs === undefined ? undefined : progress.attemptElapsedMs + timingAdvanceMs;
-  const displayedCumulativeElapsedMs =
-    progress?.cumulativeElapsedMs === undefined ? undefined : progress.cumulativeElapsedMs + timingAdvanceMs;
   const [audioProtection, setAudioProtection] = useState<AudioProtectionOptions>(() => ({
     ...DEFAULT_AUDIO_PROTECTION_OPTIONS,
   }));
   const [audioProcessing, setAudioProcessing] = useState<AudioProcessingOptions>(() => ({
     ...DEFAULT_AUDIO_PROCESSING_OPTIONS,
   }));
-  const [mainStartCard, setMainStartCard] = useState<MainStartCardOptions>(() => ({
-    ...DEFAULT_MAIN_START_CARD_OPTIONS,
-    line1: projectName?.trim() || DEFAULT_MAIN_START_CARD_OPTIONS.line1,
-  }));
+  const [mainStartCard, setMainStartCard] = useState<MainStartCardOptions>(() => defaultMainStartCard(projectName));
   const [mainStartCardConfirmed, setMainStartCardConfirmed] = useState(false);
   const [mainStartCue, setMainStartCue] = useState<MainStartCueSettings>(
     () => project?.mainStartCue ?? { ...DEFAULT_MAIN_START_CUE_SETTINGS },
@@ -228,6 +181,33 @@ export function ConcatRenderModal({
   const [showMainStartCard, setShowMainStartCard] = useState(false);
   const [uploadCountdownSeconds, setUploadCountdownSeconds] = useState<number>();
   const preferencesTouchedRef = useRef(false);
+
+  const {
+    progress,
+    setProgress,
+    receiveProgress,
+    adoptRunningJob,
+    displayedAttemptElapsedMs,
+    displayedCumulativeElapsedMs,
+  } = useRenderProgress(rendering);
+  const {
+    renderTempRefreshKey,
+    tempLocations,
+    setTempLocations,
+    tempLocationStatuses,
+    setTempLocationStatuses,
+    tempLocationSelection,
+    setTempLocationSelection,
+    saveTempLocations,
+    changeTempReserve,
+    addTempLocation,
+    chooseTempLocation,
+    moveTempLocation,
+    changeTempSelection,
+    setAutoFallback,
+  } = useTempLocations({ setError });
+  const { output, prepareAutomaticOutput, chooseOutput } = useOutputTarget({ purpose, setError });
+
   const effectiveIntroClips = useMemo(
     () => introSegmentsForOutput(introClips ?? [], introSegmentMaxDurationMs),
     [introClips, introSegmentMaxDurationMs],
@@ -256,6 +236,60 @@ export function ConcatRenderModal({
         : undefined,
     [project, purpose, isClip, transitionSeconds, prependIntro, mainStartCard, mainStartCue, includeBgm],
   );
+  const estimatedDurationMs = useMemo(
+    () => estimateItemsDurationMs(renderItems, transitionSeconds),
+    [renderItems, transitionSeconds],
+  );
+  const totalEstimatedDurationMs = useMemo(
+    () =>
+      estimateTotalDurationMs({
+        itemsDurationMs: estimatedDurationMs,
+        isMain,
+        prependIntro,
+        mainStartCard: {
+          durationSeconds: mainStartCard.durationSeconds,
+          transitionStyle: mainStartCard.transitionStyle,
+        },
+        transitionSeconds,
+      }),
+    [
+      estimatedDurationMs,
+      isMain,
+      mainStartCard.durationSeconds,
+      mainStartCard.transitionStyle,
+      prependIntro,
+      transitionSeconds,
+    ],
+  );
+  const requestSettings: RenderRequestSettings = {
+    outputToken: output?.token,
+    renderItems,
+    transitionSeconds,
+    resolution,
+    videoCodec,
+    includeWatermark,
+    audioProtection,
+    audioProcessing,
+    purpose,
+    isMain,
+    isClip,
+    isYoutubeEligible,
+    prependIntro,
+    subtitleBurnIn,
+    includeBgm,
+    bgmScopes,
+    totalEstimatedDurationMs,
+    lowMemorySegmented,
+    highSpeedMode,
+    resourceProfile,
+    maximumRenderRamGiB,
+    maximumRenderTempGiB,
+    tempLocations,
+    tempLocationSelection,
+    mainStartCard,
+  };
+  const currentRenderRequest = (resourceWarningAcknowledged = false) =>
+    buildRenderRequest(requestSettings, resourceWarningAcknowledged);
   const remotePreparationFingerprint = JSON.stringify({
     outputToken: output?.token,
     transitionSeconds,
@@ -279,31 +313,124 @@ export function ConcatRenderModal({
     renderItems,
   });
 
-  useEffect(() => {
-    if (!remotePreparedFingerprint || remotePreparedFingerprint === remotePreparationFingerprint) return;
-    setRemotePreparedFingerprint(undefined);
-    setRemotePreparedAt(undefined);
-    void window.sourceApp.clearRemotePreparedRender?.();
-  }, [remotePreparationFingerprint, remotePreparedFingerprint]);
+  const { renderEstimate, setRenderEstimate, estimateBusy, estimateError, setEstimateError } = useRenderEstimate(
+    {
+      isMain,
+      highSpeedMode,
+      lowMemorySegmented,
+      maximumRenderRamGiB,
+      maximumRenderTempGiB,
+      tempLocations,
+      tempLocationSelection,
+      output,
+      prependIntro,
+      renderItems,
+      resolution,
+      resourceProfile,
+      totalEstimatedDurationMs,
+      transitionSeconds,
+      videoCodec,
+      renderTempRefreshKey,
+    },
+    setHardwareCapabilities,
+  );
+  const { remotePreparedAt, prepareRemoteRender } = useRemoteRenderPreparation({
+    remotePreparationFingerprint,
+    output,
+    renderEstimate,
+    isMain,
+    prependIntro,
+    mainStartCardConfirmed,
+    resourceProfile,
+    currentRenderRequest,
+    setShowMainStartCard,
+    setError,
+  });
+  const {
+    resumeOffer,
+    setResumeOffer,
+    resumeCompatibility,
+    resumeStorageAnalysis,
+    temporaryInventory,
+    selectedArtifactIds,
+    setSelectedArtifactIds,
+    storageActionBusy,
+    storageWizardOpen,
+    setStorageWizardOpen,
+    storageWizardArtifactIds,
+    setStorageWizardArtifactIds,
+    storageWizardAutoResume,
+    setStorageWizardAutoResume,
+    resumeAnalysisBusy,
+    remapFromRoot,
+    setRemapFromRoot,
+    remapBusy,
+    resumeRender,
+    analyzeResume,
+    executeSelectedCleanup,
+    executeSuggestedStoragePlan,
+    scanManualMoveAndContinue,
+    submitStorageWizard,
+    remapMissingResumeSegments,
+    discardResume,
+    discardReusableMaster,
+    storageWizardMoves,
+    storageWizardTotalBytes,
+    storageWizardPrimary,
+    storageWizardFallback,
+    clipboardWriteAvailable,
+    projectedFreeAfter,
+    isRegisteredTempPath,
+    copyStoragePath,
+    revealStoragePath,
+    chooseRecoveryDestination,
+    chooseMovedArtifactFolder,
+  } = useResumeRecovery({
+    mountedRef,
+    setError,
+    setBackgroundNotice,
+    setHistoryRefreshKey,
+    setRendering,
+    setCancelling,
+    setResult,
+    setProgress,
+    tempLocations,
+    setTempLocations,
+    tempLocationStatuses,
+    setTempLocationStatuses,
+  });
+  const { startRender, cancelRender } = useRenderStart({
+    mountedRef,
+    output,
+    settings: requestSettings,
+    currentRenderRequest,
+    mainStartCardConfirmed,
+    autoUploadEnabled,
+    setShowMainStartCard,
+    setError,
+    setRenderEstimate,
+    setEstimateError,
+    setRendering,
+    setCancelling,
+    setResult,
+    setProgress,
+    setResumeOffer,
+    setHistoryRefreshKey,
+    setUploadCountdownSeconds,
+    setAutoUploadStatus,
+    prepareAutomaticOutput,
+  });
+  const {
+    outputOpenError,
+    setOutputOpenError,
+    platformHandoffBusy,
+    platformHandoffNotice,
+    openPlatformHandoff,
+    openYoutubeChromeHandoff,
+  } = usePlatformHandoff(result);
 
-  const prepareAutomaticOutput = async (preserveExistingError = false) => {
-    const revision = ++outputRevision.current;
-    if (!preserveExistingError) setError(undefined);
-    try {
-      const prepared = await window.sourceApp.prepareConcatOutput(suggestedFileName(purpose));
-      if (revision === outputRevision.current) setOutput(prepared);
-    } catch (reason) {
-      if (revision === outputRevision.current && !preserveExistingError)
-        setError(reason instanceof Error ? reason.message : String(reason));
-    }
-  };
-
   useEffect(() => {
-    const offConcatProgress = window.sourceApp.onConcatProgress((next) => {
-      timingSnapshotReceivedAtRef.current = performance.now();
-      setProgress(next);
-      setTimingTick(timingSnapshotReceivedAtRef.current);
-    });
+    const offConcatProgress = window.sourceApp.onConcatProgress(receiveProgress);
     void prepareAutomaticOutput();
     void window.sourceApp
       .getConcatRenderResumeOffer?.()
@@ -321,141 +448,55 @@ export function ConcatRenderModal({
       .getUserPreferences()
       .then((preferences) => {
         if (preferencesTouchedRef.current) return;
-        setTransitionSeconds(preferences.renderDefaults.transitionSeconds);
-        setResolution(isClip ? "4K" : (initialResolution ?? preferences.renderDefaults.resolution));
-        // Older renderer harnesses may omit this field. H.264 hardware output
-        // is the safe speed/compatibility default; the probe decides NVENC vs QSV.
-        setVideoCodec(preferences.renderDefaults.videoCodec ?? "H264_QSV");
-        setLowMemorySegmented(preferences.renderDefaults.lowMemorySegmented !== false);
-        setHighSpeedMode(preferences.renderDefaults.highSpeedMode === true);
-        setMaximumRenderRamGiB(preferences.renderDefaults.maximumRenderRamGiB ?? 8);
-        setMaximumRenderTempGiB(preferences.renderDefaults.maximumRenderTempGiB ?? 100);
-        setTempLocations(preferences.renderDefaults.tempLocations ?? []);
-        setTempLocationSelection(preferences.renderDefaults.tempLocationSelection ?? "AUTO");
-        setIncludeWatermark(preferences.renderDefaults.includeWatermark !== false);
-        setPostSuccessPower(
-          preferences.renderDefaults.postSuccessPower ?? {
-            enabled: false,
-            trigger: "RENDER_SUCCESS",
-            action: "SHUTDOWN",
-          },
-        );
-        setAudioProtection({
-          ...DEFAULT_AUDIO_PROTECTION_OPTIONS,
-          ...(preferences.renderDefaults.audioProtection ?? {}),
+        const defaults = resolveRenderDefaults(preferences, {
+          isClip,
+          isIntro,
+          isMain,
+          isYoutubeEligible,
+          initialResolution,
+          hasIntroClips: Boolean(introClips?.length),
+          projectName,
+          assets,
         });
-        const rememberedAudio = {
-          ...DEFAULT_AUDIO_PROCESSING_OPTIONS,
-          ...(preferences.renderDefaults.audioProcessing ?? {}),
-        };
-        const canPreserve = Boolean(
-          isClip &&
-          assets.length === 1 &&
-          (assets[0].mediaInfo?.audioChannels ?? 0) > 2 &&
-          assets[0].mediaInfo?.audioChannelLayout,
-        );
-        setAudioProcessing(
-          rememberedAudio.mode === "PRESERVE_MULTICHANNEL" && !canPreserve
-            ? { ...rememberedAudio, mode: "ORIGINAL_STEREO" }
-            : rememberedAudio,
-        );
-        setBgmScopes({ intro: true, main: true, ...(preferences.renderDefaults.mainBgmScopes ?? {}) });
-        setYoutubeHandoffMode(preferences.renderDefaults.youtubeHandoffMode ?? "CHROME_DRAG_DROP");
-        if (isYoutubeEligible)
-          setSubtitleBurnIn({
-            ...preferences.subtitleBurnInDefaults,
-            styleProfile: preferences.subtitlePreviewStyle,
-          });
-        if (isIntro) setIncludeBgm(preferences.renderDefaults.introPreviewIncludeBgm);
-        if (isMain) setIncludeBgm(preferences.renderDefaults.mainPreviewIncludeBgm);
-        if (isMain) {
-          const shouldPrepend = Boolean(introClips?.length) && preferences.renderDefaults.prependIntro;
-          setPrependIntro(shouldPrepend);
-          setMainStartCard(
-            preferences.renderDefaults.mainStartCard ?? {
-              ...DEFAULT_MAIN_START_CARD_OPTIONS,
-              line1: projectName?.trim() || DEFAULT_MAIN_START_CARD_OPTIONS.line1,
-            },
-          );
+        setTransitionSeconds(defaults.transitionSeconds);
+        setResolution(defaults.resolution);
+        setVideoCodec(defaults.videoCodec);
+        setLowMemorySegmented(defaults.lowMemorySegmented);
+        setHighSpeedMode(defaults.highSpeedMode);
+        setMaximumRenderRamGiB(defaults.maximumRenderRamGiB);
+        setMaximumRenderTempGiB(defaults.maximumRenderTempGiB);
+        setTempLocations(defaults.tempLocations);
+        setTempLocationSelection(defaults.tempLocationSelection);
+        setIncludeWatermark(defaults.includeWatermark);
+        setPostSuccessPower(defaults.postSuccessPower);
+        setAudioProtection(defaults.audioProtection);
+        setAudioProcessing(defaults.audioProcessing);
+        setBgmScopes(defaults.bgmScopes);
+        setYoutubeHandoffMode(defaults.youtubeHandoffMode);
+        if (defaults.subtitleBurnIn) setSubtitleBurnIn(defaults.subtitleBurnIn);
+        if (defaults.includeBgm !== undefined) setIncludeBgm(defaults.includeBgm);
+        if (defaults.main) {
+          setPrependIntro(defaults.main.prependIntro);
+          setMainStartCard(defaults.main.mainStartCard);
           setMainStartCardConfirmed(false);
-          if (shouldPrepend) setShowMainStartCard(true);
-          setAutoUploadEnabled(preferences.renderDefaults.autoUpload);
-          const fullAuto = preferences.renderDefaults.youtubeFullAutoUpload !== false;
-          setYoutubeFullAutoUploadEnabled(fullAuto);
-          if (fullAuto) setYoutubeHandoffMode("OFFICIAL_API");
-          setAutoUploadStatus(preferences.renderDefaults.autoUpload ? "ARMED" : "DISABLED");
+          if (defaults.main.prependIntro) setShowMainStartCard(true);
+          setAutoUploadEnabled(defaults.main.autoUploadEnabled);
+          setYoutubeFullAutoUploadEnabled(defaults.main.youtubeFullAutoUploadEnabled);
+          setAutoUploadStatus(defaults.main.autoUploadStatus);
         }
       })
       .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
     return () => offConcatProgress();
   }, [initialResolution, introClips?.length, isClip, isIntro, isMain, isYoutubeEligible, projectName]);
 
-  useEffect(() => {
-    // StrictMode runs mount, cleanup, mount; re-arm the flag so it is not left false.
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!rendering || progress?.timingStatus !== "RUNNING") return;
-    const timer = window.setInterval(() => setTimingTick(performance.now()), 1_000);
-    return () => window.clearInterval(timer);
-  }, [progress?.timingStatus, rendering]);
-
-  // Adopt a render that is already running in the background (the user closed
-  // this window with × and reopened it). Progress keeps flowing through the
-  // regular concat:progress subscription; completion is observed here.
-  useEffect(() => {
-    const jobsApi = window.sourceApp.getBackgroundJobs;
-    if (jobsApi) {
-      void jobsApi()
-        .then((jobs: BackgroundJobSnapshot[]) => {
-          if (!mountedRef.current) return;
-          const running = jobs.find((job) => job.kind === "CONCAT_RENDER" && job.status === "RUNNING");
-          if (running) {
-            monitoringJobIdRef.current = running.id;
-            timingSnapshotReceivedAtRef.current = performance.now();
-            setMonitoring(true);
-            setRendering(true);
-            setTimingTick(timingSnapshotReceivedAtRef.current);
-            setProgress({
-              phase: "RENDERING",
-              percent: running.percent ?? 0,
-              outTimeMs: 0,
-              expectedDurationMs: 0,
-              attemptElapsedMs: running.attemptElapsedMs,
-              cumulativeElapsedMs: running.cumulativeElapsedMs,
-              timingCapturedAt: new Date().toISOString(),
-              timingStatus: running.attemptElapsedMs === undefined ? undefined : "RUNNING",
-            });
-          }
-        })
-        .catch(() => {
-          if (mountedRef.current) setBackgroundNotice("無法取得背景轉檔狀態。");
-        });
-    }
-    const onJobs = window.sourceApp.onBackgroundJobs;
-    if (!onJobs) return;
-    return onJobs((jobs: BackgroundJobSnapshot[]) => {
-      const trackedId = monitoringJobIdRef.current;
-      if (!trackedId || !mountedRef.current) return;
-      const tracked = jobs.find((job) => job.id === trackedId);
-      if (!tracked || tracked.status === "RUNNING") return;
-      monitoringJobIdRef.current = null;
-      setMonitoring(false);
-      setRendering(false);
-      if (tracked.status === "COMPLETED") {
-        setBackgroundNotice("背景轉檔完成，成品已加入下方的輸出檔案庫。");
-        setHistoryRefreshKey((value) => value + 1);
-      } else if (tracked.status === "FAILED") {
-        setError(tracked.error ?? "背景轉檔失敗，請重試。");
-      } else {
-        setBackgroundNotice("背景轉檔已取消。");
-      }
-    });
-  }, []);
+  const { monitoring } = useBackgroundRenderAdoption({
+    mountedRef,
+    setRendering,
+    setError,
+    setBackgroundNotice,
+    setHistoryRefreshKey,
+    adoptRunningJob,
+  });
 
   const rememberRenderDefaults = (
     update: Parameters<typeof window.sourceApp.updateUserPreferences>[0]["renderDefaults"],
@@ -562,767 +603,6 @@ export function ConcatRenderModal({
     );
     return () => window.clearTimeout(timer);
   }, [autoUploadStatus, uploadCountdownSeconds, youtubeFullAutoUploadEnabled, youtubeHandoffMode]);
-
-  const estimatedDurationMs = useMemo(
-    () => estimateItemsDurationMs(renderItems, transitionSeconds),
-    [renderItems, transitionSeconds],
-  );
-
-  const totalEstimatedDurationMs = useMemo(
-    () =>
-      estimateTotalDurationMs({
-        itemsDurationMs: estimatedDurationMs,
-        isMain,
-        prependIntro,
-        mainStartCard: {
-          durationSeconds: mainStartCard.durationSeconds,
-          transitionStyle: mainStartCard.transitionStyle,
-        },
-        transitionSeconds,
-      }),
-    [
-      estimatedDurationMs,
-      isMain,
-      mainStartCard.durationSeconds,
-      mainStartCard.transitionStyle,
-      prependIntro,
-      transitionSeconds,
-    ],
-  );
-
-  useEffect(() => {
-    if (!output || totalEstimatedDurationMs === undefined || !window.sourceApp.estimateConcatRender) {
-      setEstimateBusy(false);
-      setRenderEstimate(undefined);
-      setEstimateError(undefined);
-      return;
-    }
-    let active = true;
-    setEstimateBusy(true);
-    void window.sourceApp
-      .estimateConcatRender(
-        buildEstimateRequest({
-          outputToken: output.token,
-          expectedDurationMs: totalEstimatedDurationMs,
-          resolution,
-          videoCodec,
-          lowMemorySegmented,
-          highSpeedMode,
-          resourceProfile,
-          maximumRenderRamGiB,
-          maximumRenderTempGiB,
-          tempLocations,
-          tempLocationSelection,
-          renderItems,
-          transitionSeconds,
-          generatesStartCard: isMain && prependIntro,
-        }),
-      )
-      .then((estimate) => {
-        if (active) {
-          setRenderEstimate(estimate);
-          if (estimate.hardwareCapabilities) setHardwareCapabilities(estimate.hardwareCapabilities);
-          setEstimateError(estimate.canRender ? undefined : estimate.warning);
-        }
-      })
-      .catch((reason: unknown) => {
-        if (active) {
-          setRenderEstimate(undefined);
-          setEstimateError(reason instanceof Error ? reason.message : String(reason));
-        }
-      })
-      .finally(() => {
-        if (active) setEstimateBusy(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [
-    isMain,
-    highSpeedMode,
-    lowMemorySegmented,
-    maximumRenderRamGiB,
-    maximumRenderTempGiB,
-    tempLocations,
-    tempLocationSelection,
-    output?.token,
-    prependIntro,
-    renderItems,
-    resolution,
-    totalEstimatedDurationMs,
-    transitionSeconds,
-    videoCodec,
-    renderTempRefreshKey,
-  ]);
-
-  useEffect(() => {
-    const api = window.sourceApp as RenderTempApi;
-    let active = true;
-    if (typeof api.listRenderTempLocations === "function") {
-      void api
-        .listRenderTempLocations()
-        .then((statuses) => {
-          if (active) setTempLocationStatuses(statuses);
-        })
-        .catch((reason: unknown) => {
-          if (active) setError(reason instanceof Error ? reason.message : String(reason));
-        });
-    }
-    return () => {
-      active = false;
-    };
-  }, [renderTempRefreshKey]);
-
-  const saveTempLocations = async (next: RenderTempLocationConfig[]) => {
-    const api = window.sourceApp as RenderTempApi;
-    try {
-      const saved = await api.setRenderTempLocations(next);
-      setTempLocations(saved);
-      setRenderTempRefreshKey((value) => value + 1);
-      setError(undefined);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-    }
-  };
-
-  const changeTempReserve = (id: string, value: string) => {
-    const reserveGiB = Number(value);
-    if (!Number.isFinite(reserveGiB) || reserveGiB < 0 || reserveGiB > 1024) return;
-    const next = tempLocations.map((item) =>
-      item.id === id ? { ...item, reserveBytes: Math.round(reserveGiB * GIB) } : item,
-    );
-    setTempLocations(next);
-    void saveTempLocations(next);
-  };
-
-  const addTempLocation = async () => {
-    const api = window.sourceApp as RenderTempApi;
-    try {
-      const selected = await api.chooseRenderTempLocation();
-      if (!selected) return;
-      const next: RenderTempLocationConfig[] = [
-        ...tempLocations,
-        {
-          id: `temp-${Date.now()}`,
-          path: selected.path,
-          role: tempLocations.some((item) => item.role === "PRIMARY") ? "FALLBACK" : "PRIMARY",
-          enabled: true,
-          allowFallback: true,
-        },
-      ];
-      await saveTempLocations(next);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-    }
-  };
-
-  const chooseTempLocation = async (id: string) => {
-    const api = window.sourceApp as RenderTempApi;
-    try {
-      const selected = await api.chooseRenderTempLocation();
-      if (!selected) return;
-      await saveTempLocations(tempLocations.map((item) => (item.id === id ? { ...item, path: selected.path } : item)));
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-    }
-  };
-
-  const moveTempLocation = (index: number, delta: -1 | 1) => {
-    const next = [...tempLocations];
-    const target = index + delta;
-    if (target < 0 || target >= next.length) return;
-    [next[index], next[target]] = [next[target]!, next[index]!];
-    void saveTempLocations(
-      next.map((item, position) => ({
-        ...item,
-        role: position === 0 ? "PRIMARY" : "FALLBACK",
-      })),
-    );
-  };
-
-  const changeTempSelection = (selection: "AUTO" | "PRIMARY" | "FALLBACK") => {
-    setTempLocationSelection(selection);
-    void window.sourceApp
-      .updateUserPreferences({ renderDefaults: { tempLocationSelection: selection } })
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
-  };
-
-  const setAutoFallback = (enabled: boolean) => {
-    void saveTempLocations(
-      tempLocations.map((item) => (item.role === "FALLBACK" ? { ...item, allowFallback: enabled } : item)),
-    );
-  };
-
-  const chooseOutput = async () => {
-    setError(undefined);
-    try {
-      const selected = await window.sourceApp.chooseConcatOutput(suggestedFileName(purpose));
-      if (selected) {
-        outputRevision.current += 1;
-        setOutput(selected);
-      }
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-    }
-  };
-
-  const currentRenderRequest = (resourceWarningAcknowledged = false): ConcatRenderRequest => ({
-    outputToken: output?.token ?? "",
-    orderedAssetIds: renderItems.map((item) => item.assetId),
-    clipSelections: toClipSelections(renderItems),
-    transitionSeconds,
-    resolution,
-    videoCodec,
-    includeWatermark,
-    audioProtection,
-    audioProcessing,
-    purpose,
-    prependIntro: isMain && prependIntro,
-    subtitleBurnIn: isYoutubeEligible ? subtitleBurnIn : { enabled: false, tracks: [] },
-    includeBgm: isClip ? false : includeBgm,
-    ...(isMain ? { bgmScopes: { intro: prependIntro && bgmScopes.intro, main: bgmScopes.main } } : {}),
-    estimatedDurationMs: totalEstimatedDurationMs,
-    lowMemorySegmented,
-    highSpeedMode,
-    resourceProfile,
-    maximumRenderRamGiB,
-    maximumRenderTempGiB,
-    ...(tempLocations.length ? { tempLocations, tempLocationSelection } : {}),
-    resourceWarningAcknowledged,
-    ...(isMain && prependIntro ? { mainStartCard } : {}),
-  });
-
-  const prepareRemoteRender = async () => {
-    if (!output || !window.sourceApp.prepareRemoteRender) return;
-    if (!renderEstimate) {
-      setError("請先等待 Windows 端完成轉檔資源預估與輸出預檢。");
-      return;
-    }
-    if (isMain && prependIntro && !mainStartCardConfirmed) {
-      setError("請先確認正片開始提示頁，再開放 iPhone 遠端啟動。");
-      setShowMainStartCard(true);
-      return;
-    }
-    const warnings = remoteModeWarnings(renderEstimate, resourceProfile);
-    if (warnings?.length && !window.confirm(remoteWarningPrompt(warnings))) return;
-    try {
-      const prepared = await window.sourceApp.prepareRemoteRender(currentRenderRequest(true));
-      setRemotePreparedAt(prepared.preparedAt);
-      setRemotePreparedFingerprint(remotePreparationFingerprint);
-      setError(undefined);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-    }
-  };
-
-  const startRender = async () => {
-    if (startRenderInFlightRef.current) return;
-    startRenderInFlightRef.current = true;
-    try {
-      await startRenderUnguarded();
-    } finally {
-      startRenderInFlightRef.current = false;
-    }
-  };
-
-  const startRenderUnguarded = async () => {
-    if (!output) return;
-    if (isMain && prependIntro && !mainStartCardConfirmed) {
-      setError("請先確認 3–7 秒的正片開始提示頁設定，才會開始串接輸出。");
-      setShowMainStartCard(true);
-      return;
-    }
-    if (window.sourceApp.setTimelineTransitionSeconds) {
-      try {
-        await window.sourceApp.setTimelineTransitionSeconds(transitionSeconds);
-      } catch (reason) {
-        setError(reason instanceof Error ? reason.message : String(reason));
-        return;
-      }
-    }
-    let resourceWarningAcknowledged = false;
-    if (window.sourceApp.estimateConcatRender && totalEstimatedDurationMs !== undefined) {
-      try {
-        const latestEstimate = await window.sourceApp.estimateConcatRender(
-          buildEstimateRequest({
-            outputToken: output.token,
-            expectedDurationMs: totalEstimatedDurationMs,
-            resolution,
-            videoCodec,
-            lowMemorySegmented,
-            highSpeedMode,
-            resourceProfile,
-            maximumRenderRamGiB,
-            maximumRenderTempGiB,
-            tempLocations,
-            tempLocationSelection,
-            renderItems,
-            transitionSeconds,
-            generatesStartCard: isMain && prependIntro,
-          }),
-        );
-        setRenderEstimate(latestEstimate);
-        setEstimateError(latestEstimate.canRender ? undefined : latestEstimate.warning);
-        if (!latestEstimate.canRender) {
-          setError(latestEstimate.warning ?? "磁碟空間不足，本次不會開始轉檔。");
-          return;
-        }
-        const selectedMode = selectedModeEstimate(latestEstimate, resourceProfile);
-        if (selectedMode.warnings.length) {
-          resourceWarningAcknowledged = window.confirm(resourceWarningPrompt(selectedMode.warnings));
-          if (!resourceWarningAcknowledged) return;
-        }
-      } catch (reason) {
-        const message = reason instanceof Error ? reason.message : String(reason);
-        setEstimateError(message);
-        setError(message);
-        return;
-      }
-    }
-    setRendering(true);
-    setCancelling(false);
-    setResult(undefined);
-    setError(undefined);
-    setProgress({
-      phase: "PREPARING",
-      percent: 0,
-      outTimeMs: 0,
-      expectedDurationMs: 0,
-    });
-    try {
-      const completed = await window.sourceApp.startConcatRender(currentRenderRequest(resourceWarningAcknowledged));
-      if (!mountedRef.current) return;
-      setResult(completed);
-      setResumeOffer(undefined);
-      setHistoryRefreshKey((value) => value + 1);
-      if (isYoutubeEligible && autoUploadEnabled && !completed.cancelled && !completed.historyWarning) {
-        setUploadCountdownSeconds(60);
-        setAutoUploadStatus("COUNTING");
-      } else {
-        setUploadCountdownSeconds(undefined);
-        setAutoUploadStatus("DISABLED");
-      }
-      setProgress((current) => ({
-        ...current,
-        phase: "FINALIZING",
-        percent: 100,
-        outTimeMs: completed.expectedDurationMs,
-        expectedDurationMs: completed.expectedDurationMs,
-      }));
-    } catch (reason) {
-      const failure = renderFailureMessage(reason);
-      if (!mountedRef.current) return;
-      setError(failure.message);
-      if (!failure.cancelled && window.sourceApp.getConcatRenderResumeOffer) {
-        try {
-          setResumeOffer(await window.sourceApp.getConcatRenderResumeOffer());
-        } catch {
-          // A failed resume lookup must not mask the render error or skip the cleanup below.
-        }
-      }
-      await prepareAutomaticOutput(true);
-    } finally {
-      if (mountedRef.current) {
-        setRendering(false);
-        setCancelling(false);
-      }
-    }
-  };
-
-  const resumeRender = async (
-    confirmBeforeResume = true,
-    checkpointIdOverride?: string,
-    compatibilityOverride?: ResumeCompatibilityReport,
-  ) => {
-    if (!resumeOffer || !window.sourceApp.resumeConcatRender) return;
-    const targetCheckpointId = checkpointIdOverride ?? resumeOffer.checkpointId;
-    const compatibility = compatibilityOverride ?? resumeCompatibility;
-    if (
-      window.sourceApp.analyzeConcatRenderResume &&
-      (compatibility?.checkpointId !== targetCheckpointId ||
-        !["FULL_RESUME", "VALIDATED_SEGMENT_REUSE", "REBUILD_AUDIO"].includes(compatibility.decision))
-    ) {
-      setError("請先按「分析舊轉檔」，確認可重用片段後再續轉。");
-      return;
-    }
-    const missingRecorded = resumeOffer.missingCompletedSegmentCount ?? 0;
-    const resumeSummary =
-      missingRecorded > 0
-        ? `紀錄中有 ${resumeOffer.recordedCompletedSegmentCount ?? resumeOffer.completedSegmentCount} 個完成片段，但其中 ${missingRecorded} 個實體檔案已遺失；續轉時會重新建立缺失片段。`
-        : `可沿用 ${resumeOffer.completedSegmentCount}/${resumeOffer.totalSegmentCount} 個目前存在的片段；正式使用前仍會逐檔驗證。`;
-    const recoveryNotice = resumeOffer.legacyRecoveryProtected
-      ? "舊 checkpoint 與片段會作為唯讀復原來源，先驗證再建立 v0.82 的獨立工作狀態。"
-      : resumeOffer.recoverySourcePreserved
-        ? "v0.79 原始復原資料會保留不變。"
-        : "";
-    if (
-      confirmBeforeResume &&
-      !window.confirm(
-        `${resumeSummary}\n${recoveryNotice ? `${recoveryNotice}\n` : ""}輸出：${resumeOffer.outputPath}\n\n是否繼續？`,
-      )
-    )
-      return;
-    setRendering(true);
-    setCancelling(false);
-    setResult(undefined);
-    setError(undefined);
-    setProgress({ phase: "PREPARING", percent: 0, outTimeMs: 0, expectedDurationMs: 0 });
-    try {
-      const completed = await window.sourceApp.resumeConcatRender(targetCheckpointId);
-      if (!mountedRef.current) return;
-      setResult(completed);
-      setResumeOffer(undefined);
-      setHistoryRefreshKey((value) => value + 1);
-    } catch (reason) {
-      if (!mountedRef.current) return;
-      setError(reason instanceof Error ? reason.message : String(reason));
-      setResumeOffer(await window.sourceApp.getConcatRenderResumeOffer?.());
-    } finally {
-      if (mountedRef.current) setRendering(false);
-    }
-  };
-
-  const analyzeResume = async () => {
-    if (!resumeOffer || !window.sourceApp.analyzeConcatRenderResume) return;
-    setResumeAnalysisBusy(true);
-    setError(undefined);
-    setResumeStorageAnalysis(undefined);
-    setTemporaryInventory(undefined);
-    setSelectedArtifactIds([]);
-    try {
-      const report = await window.sourceApp.analyzeConcatRenderResume(resumeOffer.checkpointId);
-      if (mountedRef.current) setResumeCompatibility(report);
-      const storageApi = window.sourceApp as V083StorageApi;
-      const storage = await storageApi.analyzeConcatRenderStorage?.(resumeOffer.checkpointId);
-      const inventory = storage?.inventory ?? (await storageApi.analyzeTemporaryArtifacts?.());
-      if (mountedRef.current) {
-        if (storage) {
-          setResumeStorageAnalysis(storage);
-          setTemporaryInventory(storage.inventory);
-        } else if (inventory) setTemporaryInventory(inventory);
-      }
-    } catch (reason) {
-      if (mountedRef.current) {
-        setResumeCompatibility(undefined);
-        setError(reason instanceof Error ? reason.message : String(reason));
-      }
-    } finally {
-      if (mountedRef.current) setResumeAnalysisBusy(false);
-    }
-  };
-
-  const executeSelectedCleanup = async (action: "DELETE" | "MOVE") => {
-    const api = window.sourceApp as V083StorageApi;
-    if (!temporaryInventory || selectedArtifactIds.length === 0 || !api.executeTemporaryArtifactActions) return;
-    const selected = temporaryInventory.items.filter((item) => selectedArtifactIds.includes(item.artifactId));
-    if (selected.some((item) => (action === "DELETE" ? !item.safeToDelete : !item.safeToMove))) return;
-    const destinationRoot =
-      action === "MOVE" ? (await (window.sourceApp as RenderTempApi).chooseRenderTempLocation())?.path : undefined;
-    if (action === "MOVE" && !destinationRoot) return;
-    const size = selected.reduce((total, item) => total + item.sizeBytes, 0);
-    const paths = selected
-      .map(
-        (item) => `${item.appVersion ?? "未知版本"} · ${item.path} · ${formatBytes(item.sizeBytes)} · ${item.reason}`,
-      )
-      .join("\n");
-    const prompt =
-      action === "DELETE"
-        ? `確認刪除以下 ${selected.length} 個已標記可安全刪除的暫存項目，共 ${formatBytes(size)}？\n\n${paths}`
-        : `確認將以下 ${selected.length} 個暫存項目複製並驗證後搬移至 ${destinationRoot}？共 ${formatBytes(size)}。\n\n${paths}`;
-    if (!window.confirm(prompt)) return;
-    setStorageActionBusy(true);
-    setError(undefined);
-    try {
-      const result = await api.executeTemporaryArtifactActions({
-        inventoryCapturedAt: temporaryInventory.capturedAt,
-        artifactIds: selectedArtifactIds,
-        action,
-        destinationRoot,
-      });
-      applyArtifactActionResult(result);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-    } finally {
-      setStorageActionBusy(false);
-    }
-  };
-
-  const applyArtifactActionResult = (result: TemporaryArtifactActionResult) => {
-    setTemporaryInventory(result.inventory);
-    setSelectedArtifactIds([]);
-    const analyzeStorage = (window.sourceApp as V083StorageApi).analyzeConcatRenderStorage;
-    if (resumeOffer && analyzeStorage) {
-      void analyzeStorage(resumeOffer.checkpointId)
-        .then(setResumeStorageAnalysis)
-        .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
-    }
-    setBackgroundNotice(
-      result.action === "DELETE"
-        ? `已安全清理 ${formatBytes(result.releasedBytes)}；TEMP 清單已重新驗證。`
-        : `已完成 ${result.completedArtifactIds.length} 個暫存項目的驗證搬移；TEMP 清單已重新驗證。`,
-    );
-  };
-
-  const executeSuggestedStoragePlan = async () => {
-    const storageApi = window.sourceApp as V083StorageApi;
-    const analysis = resumeStorageAnalysis;
-    if (!analysis || !resumeOffer || !storageApi.executeConcatRenderStoragePlan) return;
-    const artifactIds =
-      analysis.plan.action === "PROPOSE_MOVE"
-        ? analysis.plan.moveItems.map((item) => item.artifactId)
-        : analysis.plan.deleteArtifactIds;
-    if (artifactIds.length === 0) return;
-    setStorageWizardArtifactIds(artifactIds);
-    setStorageWizardAutoResume(true);
-    setStorageWizardOpen(true);
-  };
-
-  const scanManualMoveAndContinue = async (allowAutoResume = true) => {
-    const storageApi = window.sourceApp as V083StorageApi;
-    if (!resumeOffer || !storageApi.scanAndRemapConcatRenderArtifacts || !storageApi.analyzeConcatRenderStorage) return;
-    setStorageActionBusy(true);
-    setError(undefined);
-    try {
-      const remap = await storageApi.scanAndRemapConcatRenderArtifacts(resumeOffer.checkpointId);
-      if (remap.state === "FAILED") {
-        const detail = remap.invalidCandidates[0];
-        throw new Error(
-          detail
-            ? `VERIFYING_MOVED_ARTIFACTS：${detail.artifactId} · ${detail.path} · ${detail.reason}`
-            : `REMAPPING_CHECKPOINT：仍找不到 ${remap.missingArtifactIds.join("、")}`,
-        );
-      }
-      const analysis = await storageApi.analyzeConcatRenderStorage(remap.checkpointId);
-      const refreshedOffer = await window.sourceApp.getConcatRenderResumeOffer?.();
-      const refreshedCompatibility = await window.sourceApp.analyzeConcatRenderResume?.(remap.checkpointId);
-      setResumeStorageAnalysis(analysis);
-      setTemporaryInventory(analysis.inventory);
-      if (refreshedOffer) setResumeOffer(refreshedOffer);
-      if (refreshedCompatibility) setResumeCompatibility(refreshedCompatibility);
-      setBackgroundNotice(`已掃描所有登錄 TEMP、驗證並重新 Mapping ${remap.remappedArtifactIds.length} 個 Artifact。`);
-      setStorageWizardOpen(false);
-      if (allowAutoResume && storageWizardAutoResume && analysis.canResumeWithoutCleanup)
-        await resumeRender(false, remap.checkpointId, refreshedCompatibility);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-    } finally {
-      setStorageActionBusy(false);
-    }
-  };
-
-  const submitStorageWizard = async () => {
-    const storageApi = window.sourceApp as V083StorageApi;
-    const analysis = resumeStorageAnalysis;
-    if (
-      !analysis ||
-      !resumeOffer ||
-      storageWizardArtifactIds.length === 0 ||
-      !storageApi.executeConcatRenderStoragePlan
-    )
-      return;
-    setStorageActionBusy(true);
-    setError(undefined);
-    try {
-      const result = await storageApi.executeConcatRenderStoragePlan({
-        checkpointId: analysis.checkpointId,
-        planId: analysis.plan.planId,
-        artifactIds: storageWizardArtifactIds,
-      });
-      setResumeStorageAnalysis(result.analysis);
-      setTemporaryInventory(result.analysis.inventory);
-      setSelectedArtifactIds([]);
-      setBackgroundNotice(
-        `空間整理已完成：搬移 ${formatBytes(result.copiedBytes)}，來源清除 ${formatBytes(result.deletedSourceBytes)}；已重新分析續轉空間。`,
-      );
-      setStorageWizardOpen(false);
-      const refreshedOffer = await window.sourceApp.getConcatRenderResumeOffer?.();
-      const refreshedCompatibility = await window.sourceApp.analyzeConcatRenderResume?.(result.checkpointId);
-      if (refreshedOffer) setResumeOffer(refreshedOffer);
-      if (refreshedCompatibility) setResumeCompatibility(refreshedCompatibility);
-      if (storageWizardAutoResume && result.analysis.canResumeWithoutCleanup) {
-        await resumeRender(false, result.checkpointId, refreshedCompatibility);
-      }
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-    } finally {
-      setStorageActionBusy(false);
-    }
-  };
-
-  const remapMissingResumeSegments = async () => {
-    if (!resumeOffer || !window.sourceApp.remapConcatRenderResume) return;
-    const fromRoot = remapFromRoot || resumeOffer.missingTempRoots?.[0];
-    if (!fromRoot) {
-      setError("找不到原始 TEMP 根目錄；請先重新連接原磁碟，再檢查續轉資料。");
-      return;
-    }
-    setRemapBusy(true);
-    setError(undefined);
-    try {
-      const selected = await (window.sourceApp as RenderTempApi).chooseRenderTempLocation();
-      if (!selected) return;
-      const remapped = await window.sourceApp.remapConcatRenderResume({
-        checkpointId: resumeOffer.checkpointId,
-        fromRoot,
-        toRoot: selected.path,
-      });
-      setResumeOffer(await window.sourceApp.getConcatRenderResumeOffer?.());
-      setRemapFromRoot("");
-      setBackgroundNotice(`已驗證並重新對應 ${remapped.remappedSegmentCount} 個完成片段；原始資料未搬移。`);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-    } finally {
-      setRemapBusy(false);
-    }
-  };
-
-  const discardResume = async () => {
-    if (!resumeOffer || !window.sourceApp.discardConcatRenderResume) return;
-    if (resumeOffer.legacyRecoveryProtected) {
-      setError("v0.79 原始續轉資料受保護，不能在此刪除。請先選擇接續上次轉檔，由 v0.80 驗證後建立獨立工作狀態。");
-      return;
-    }
-    if (!window.confirm("捨棄後會刪除可重建的轉檔中繼片段與診斷 checkpoint，不會刪除來源或既有成品。是否捨棄？"))
-      return;
-    try {
-      await window.sourceApp.discardConcatRenderResume(resumeOffer.checkpointId);
-      setResumeOffer(undefined);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-    }
-  };
-
-  const discardReusableMaster = async () => {
-    if (!window.sourceApp.discardConcatVideoMaster) return;
-    if (
-      !window.confirm(
-        "刪除此專案最近一份可重建的畫面 Master？來源與既有輸出不會刪除；下次只改音訊時將需要重新編碼畫面。",
-      )
-    )
-      return;
-    try {
-      await window.sourceApp.discardConcatVideoMaster();
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-    }
-  };
-
-  const cancelRender = async () => {
-    setCancelling(true);
-    try {
-      await window.sourceApp.cancelConcatRender();
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-      setCancelling(false);
-    }
-  };
-
-  const openPlatformHandoff = async (platform: "BILIBILI" | "TIKTOK") => {
-    if (!result) return;
-    setPlatformHandoffBusy(platform);
-    setOutputOpenError(undefined);
-    setPlatformHandoffNotice(undefined);
-    try {
-      setPlatformHandoffNotice((await window.sourceApp.openPlatformUpload(result.jobId, platform)).message);
-    } catch (reason) {
-      setOutputOpenError(reason instanceof Error ? reason.message : String(reason));
-    } finally {
-      setPlatformHandoffBusy(undefined);
-    }
-  };
-
-  const openYoutubeChromeHandoff = async () => {
-    if (!result || !window.sourceApp.prepareYoutubeChromeHandoff) return;
-    setPlatformHandoffBusy("YOUTUBE");
-    setOutputOpenError(undefined);
-    setPlatformHandoffNotice(undefined);
-    try {
-      setPlatformHandoffNotice((await window.sourceApp.prepareYoutubeChromeHandoff(result.jobId)).message);
-    } catch (reason) {
-      setOutputOpenError(reason instanceof Error ? reason.message : String(reason));
-    } finally {
-      setPlatformHandoffBusy(undefined);
-    }
-  };
-
-  const storageWizardMoves = selectWizardMoves(resumeStorageAnalysis, storageWizardArtifactIds);
-  const storageWizardTotalBytes = totalMoveBytes(storageWizardMoves);
-  const storageWizardPrimary = resumeStorageAnalysis?.volumes.find((volume) => volume.role === "PRIMARY");
-  const storageWizardFallback = resumeStorageAnalysis?.volumes.find((volume) => volume.role === "FALLBACK");
-  const clipboardWriteAvailable =
-    typeof (navigator as unknown as { clipboard?: { writeText?: unknown } }).clipboard?.writeText === "function";
-  const projectedFreeAfter = (locationId: string) =>
-    projectedFreeAfterIn(resumeStorageAnalysis, storageWizardMoves, locationId);
-  const isRegisteredTempPath = (targetPath: string) =>
-    isRegisteredTempPathIn(targetPath, [...tempLocations, ...tempLocationStatuses]);
-  const copyStoragePath = async (targetPath: string) => {
-    try {
-      await navigator.clipboard.writeText(targetPath);
-      setBackgroundNotice(`已複製路徑：${targetPath}`);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "無法存取剪貼簿。請手動選取並複製路徑。");
-    }
-  };
-  const revealStoragePath = async (targetPath: string) => {
-    const reveal = (window.sourceApp as V083StorageApi).revealRegisteredRenderTempPath;
-    if (!reveal || !isRegisteredTempPath(targetPath)) return;
-    try {
-      await reveal(targetPath);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-    }
-  };
-  const chooseRecoveryDestination = async (): Promise<boolean> => {
-    const api = window.sourceApp as RenderTempApi;
-    if (!resumeOffer || !api.chooseRenderTempLocation || !api.setRenderTempLocations || !api.analyzeConcatRenderStorage)
-      return false;
-    setStorageActionBusy(true);
-    setError(undefined);
-    try {
-      const selected = await api.chooseRenderTempLocation();
-      if (!selected) return false;
-      const primary = tempLocations.find((location) => location.role === "PRIMARY");
-      if (primary?.path.toLocaleLowerCase() === selected.path.toLocaleLowerCase()) {
-        setError("目的地不能是主要 TEMP；請選擇其他磁碟的資料夾。");
-        return false;
-      }
-      const fallback = tempLocations.find((location) => location.role === "FALLBACK");
-      const next = fallback
-        ? tempLocations.map((location) =>
-            location.id === fallback.id
-              ? { ...location, path: selected.path, enabled: true, allowFallback: true }
-              : location,
-          )
-        : [
-            ...tempLocations,
-            {
-              id: `recovery-${Date.now()}`,
-              path: selected.path,
-              role: "FALLBACK" as const,
-              enabled: true,
-              allowFallback: true,
-            },
-          ];
-      const saved = await api.setRenderTempLocations(next);
-      setTempLocations(saved);
-      setTempLocationStatuses(await api.listRenderTempLocations());
-      const analysis = await api.analyzeConcatRenderStorage(resumeOffer.checkpointId);
-      setResumeStorageAnalysis(analysis);
-      setTemporaryInventory(analysis.inventory);
-      setStorageWizardArtifactIds(analysis.plan.moveItems.map((item) => item.artifactId));
-      setBackgroundNotice(`已登錄次要 TEMP：${selected.path}；空間方案已重新分析。`);
-      return true;
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-      return false;
-    } finally {
-      setStorageActionBusy(false);
-    }
-  };
-
-  const chooseMovedArtifactFolder = async () => {
-    if (await chooseRecoveryDestination()) await scanManualMoveAndContinue(false);
-  };
 
   const { preflightTemps, preflightPrimary, preflightFallback, roughPrimaryTempBytes, roughFallbackTempBytes } =
     summarizePreflightTemps(renderEstimate, tempLocationStatuses);

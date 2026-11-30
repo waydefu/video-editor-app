@@ -1,13 +1,19 @@
 import type {
+  AudioProcessingOptions,
+  AudioProtectionOptions,
+  BgmScopeSelection,
   ConcatRenderEstimate,
   ConcatRenderEstimateRequest,
+  ConcatRenderRequest,
   IntroSuggestion,
   MainStartCardOptions,
+  PreviewRenderPurpose,
   PreviewResolution,
   RenderClipSelection,
   RenderVideoCodec,
   RenderTempLocationConfig,
   SourceAsset,
+  SubtitleBurnInOptions,
   TransitionDurationSec,
 } from "../../../shared/domain";
 
@@ -188,4 +194,65 @@ export function renderFailureMessage(reason: unknown): { message: string; cancel
 
 export function errorMessage(reason: unknown): string {
   return reason instanceof Error ? reason.message : String(reason);
+}
+
+export interface RenderRequestSettings {
+  outputToken: string | undefined;
+  renderItems: readonly RenderItem[];
+  transitionSeconds: TransitionDurationSec;
+  resolution: PreviewResolution;
+  videoCodec: RenderVideoCodec;
+  includeWatermark: boolean;
+  audioProtection: AudioProtectionOptions;
+  audioProcessing: AudioProcessingOptions;
+  purpose: PreviewRenderPurpose;
+  isMain: boolean;
+  isClip: boolean;
+  isYoutubeEligible: boolean;
+  prependIntro: boolean;
+  subtitleBurnIn: SubtitleBurnInOptions;
+  includeBgm: boolean;
+  bgmScopes: BgmScopeSelection;
+  totalEstimatedDurationMs: number | undefined;
+  lowMemorySegmented: boolean;
+  highSpeedMode: boolean;
+  resourceProfile: RenderResourceProfile;
+  maximumRenderRamGiB: number;
+  maximumRenderTempGiB: number | "AUTO";
+  tempLocations: RenderTempLocationConfig[];
+  tempLocationSelection: "AUTO" | "PRIMARY" | "FALLBACK";
+  mainStartCard: MainStartCardOptions;
+}
+
+/** The request sent to startConcatRender / prepareRemoteRender for the current modal settings. */
+export function buildRenderRequest(
+  settings: RenderRequestSettings,
+  resourceWarningAcknowledged = false,
+): ConcatRenderRequest {
+  const { isMain, isClip, isYoutubeEligible, prependIntro, bgmScopes, tempLocations } = settings;
+  return {
+    outputToken: settings.outputToken ?? "",
+    orderedAssetIds: settings.renderItems.map((item) => item.assetId),
+    clipSelections: toClipSelections(settings.renderItems),
+    transitionSeconds: settings.transitionSeconds,
+    resolution: settings.resolution,
+    videoCodec: settings.videoCodec,
+    includeWatermark: settings.includeWatermark,
+    audioProtection: settings.audioProtection,
+    audioProcessing: settings.audioProcessing,
+    purpose: settings.purpose,
+    prependIntro: isMain && prependIntro,
+    subtitleBurnIn: isYoutubeEligible ? settings.subtitleBurnIn : { enabled: false, tracks: [] },
+    includeBgm: isClip ? false : settings.includeBgm,
+    ...(isMain ? { bgmScopes: { intro: prependIntro && bgmScopes.intro, main: bgmScopes.main } } : {}),
+    estimatedDurationMs: settings.totalEstimatedDurationMs,
+    lowMemorySegmented: settings.lowMemorySegmented,
+    highSpeedMode: settings.highSpeedMode,
+    resourceProfile: settings.resourceProfile,
+    maximumRenderRamGiB: settings.maximumRenderRamGiB,
+    maximumRenderTempGiB: settings.maximumRenderTempGiB,
+    ...(tempLocations.length ? { tempLocations, tempLocationSelection: settings.tempLocationSelection } : {}),
+    resourceWarningAcknowledged,
+    ...(isMain && prependIntro ? { mainStartCard: settings.mainStartCard } : {}),
+  };
 }
