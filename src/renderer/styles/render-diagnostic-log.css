@@ -1,0 +1,54 @@
+/* Render diagnostic log (read-only, shown expanded on app start) */
+.render-diagnostic-log {
+  margin: 0.75rem 0;
+  border: 1px solid var(--border, #334155);
+  border-radius: 10px;
+  background: var(--surface, rgba(15, 23, 42, 0.6));
+}
+.render-diagnostic-log > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem 0.75rem;
+  padding: 0.6rem 0.85rem;
+  cursor: pointer;
+  font-weight: 600;
+}
+.render-diagnostic-log > summary small {
+  font-weight: 400;
+  opacity: 0.75;
+}
+.render-diagnostic-log-body {
+  padding: 0 0.85rem 0.85rem;
+}
+.render-diagnostic-log-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+.render-diagnostic-log-toolbar code {
+  overflow-wrap: anywhere;
+  font-size: 0.85em;
+}
+.render-diagnostic-log-events {
+  max-height: 320px;
+  overflow: auto;
+  margin: 0;
+  padding-left: 1.5rem;
+  font-size: 0.85em;
+}
+.render-diagnostic-log-events li {
+  display: grid;
+  gap: 0.15rem;
+  padding: 0.25rem 0;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.15);
+}
+.render-diagnostic-log-events time {
+  opacity: 0.7;
+}
+.render-diagnostic-log-events small {
+  overflow-wrap: anywhere;
+  opacity: 0.8;
+}

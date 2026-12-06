@@ -127,6 +127,7 @@ import { RenderBenchmarkService } from "./services/render-benchmark";
 import { resourceProfileFromLegacy } from "../shared/render-resource";
 import { AudioPreviewService } from "./services/audio-preview";
 import { RenderCommandState } from "./services/render-command-state";
+import { readLatestRenderDiagnosticLog } from "./services/render-diagnostic-log";
 import { validateRenderTemporaryFolder } from "./services/render-disk-space";
 import { evaluateRenderTempPreflight, probeRenderTempLocations } from "./services/render-temp-scheduler";
 import { describeRenderTempLocation } from "./services/render-temp-scheduler";
@@ -1390,6 +1391,7 @@ export function registerIpc(
       return { ...request, toRoot: target.path, remappedSegmentCount };
     }),
   );
+  ipcMain.handle("concat:latest-diagnostic-log", () => readLatestRenderDiagnosticLog(store.getRenderStateRoot()));
   ipcMain.handle("concat:discard-video-master", () =>
     withRenderAdmission(() => concatRenderer.discardReusableVideoMaster()),
   );

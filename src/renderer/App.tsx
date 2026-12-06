@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useModalFocus } from "./modal-focus";
 import { ConfirmProvider } from "./ui/ConfirmProvider";
 import { ModalHost } from "./app/ModalHost";
+import { RenderDiagnosticLogPanel } from "./components/RenderDiagnosticLogPanel";
 import { ProjectHero } from "./app/ProjectHero";
 import { AppFooter, PendingPlacementSection, RecentRemovalsSection, SubtitleReviewBanner } from "./app/SourcesSections";
 import { SourcesToolbar } from "./app/SourcesToolbar";
@@ -182,6 +183,7 @@ function AppShell() {
         <div className={`app-content${project.sources.length > 0 ? " app-content--workspace" : ""}`}>
           <ImportProgressBanner busy={imports.busy} progress={imports.progress} />
           <BackgroundJobsBanner jobs={backgroundJobs} renderInProgress={renderInProgress} />
+          <RenderDiagnosticLogPanel />
           <NoticeArea
             notice={notice}
             error={error}

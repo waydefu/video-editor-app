@@ -212,6 +212,7 @@ const api: AppApi & {
     ipcRenderer.invoke("concat:remap-resume", request),
   discardConcatVideoMaster: () => ipcRenderer.invoke("concat:discard-video-master"),
   cancelConcatRender: () => ipcRenderer.invoke("concat:cancel"),
+  getLatestConcatDiagnosticLog: () => ipcRenderer.invoke("concat:latest-diagnostic-log"),
   revealConcatOutput: (jobId: string) => ipcRenderer.invoke("concat:reveal", jobId),
   playConcatOutput: (jobId: string) => ipcRenderer.invoke("concat:play", jobId),
   copyPreviewOutputPath: (jobId: string) => ipcRenderer.invoke("output-history:copy-path", jobId),

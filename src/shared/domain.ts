@@ -1495,6 +1495,21 @@ export interface RenderDiskPathUsage {
   bytes: number;
 }
 
+export interface RenderDiagnosticLogEvent {
+  at: string;
+  event: string;
+  checkpointId?: string;
+  detail: string;
+}
+
+export interface RenderDiagnosticLogSnapshot {
+  fileName: string;
+  filePath: string;
+  updatedAt: string;
+  totalEvents: number;
+  events: RenderDiagnosticLogEvent[];
+}
+
 export interface RenderDiskRuntimeSnapshot {
   capturedAt: string;
   tempPath: string;
@@ -2481,6 +2496,7 @@ export interface AppApi {
   onRemoteControlStatus?(callback: (status: RemoteControlStatus) => void): () => void;
   clearRemoteControlStatusListeners?(): void;
   getConcatRenderResumeOffer?(): Promise<RenderResumeOffer | undefined>;
+  getLatestConcatDiagnosticLog?(): Promise<RenderDiagnosticLogSnapshot | undefined>;
   analyzeConcatRenderResume?(checkpointId: string): Promise<ResumeCompatibilityReport>;
   analyzeConcatRenderStorage?(checkpointId: string): Promise<ResumeStorageAnalysis>;
   executeConcatRenderStoragePlan?(request: ExecuteResumeStoragePlanRequest): Promise<ResumeStorageExecutionResult>;
