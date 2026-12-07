@@ -69,6 +69,7 @@ import { normalizeWatermarkSettings, watermarkAppliesToPurpose, watermarkRendere
 import { sanitizeAudioProtectionOptions, sanitizeBgmScopeSelection } from "./user-preferences";
 import { ClipSilenceDetector, type SilenceDetector } from "./silence-detection";
 import { usesBlurredCanvas } from "../../shared/output-canvas";
+import { uncoveredIntervals } from "../../shared/audio-coverage";
 import { RenderCheckpointStore, type RenderCheckpointRecord } from "./render-checkpoint";
 import { registerChild } from "./child-registry";
 import { StageProgressTracker } from "./stage-progress";
@@ -198,6 +199,8 @@ const TRANSITIONS = new Set<TransitionDurationSec>([0.3, 0.5, 0.7]);
 const RESOLUTION_NAMES = new Set<PreviewResolution>(OUTPUT_RESOLUTIONS);
 const MAIN_START_TRANSITIONS = new Set(["DISSOLVE", "FADE_BLACK", "HARD_CUT"] as const);
 export const LOW_MEMORY_MAX_FILTER_INPUTS = 6;
+/** Silent-clip gaps shorter than this are left silent instead of starting the music for a blip. */
+export const AUTO_DUB_MINIMUM_GAP_MS = 1_000;
 /** Checkpoint label for reduction-stage audio; validated against the probed codec on resume. */
 export const INTERMEDIATE_AUDIO_FORMAT = "FLAC 48 kHz stereo";
 
@@ -3111,8 +3114,17 @@ export class ConcatRenderService {
     // track is audible. Photos and the generated start card are ignored.
     const dubSourceTrack = currentProject.bgmTracks[0];
     const autoDubTracks: BgmRenderInput[] = [];
+    const audibleBgmCoverage = [
+      ...bgmTracks.map((track) => ({ startMs: track.timelineInMs, endMs: track.timelineOutMs })),
+      ...insertionAudioPlan.items
+        .filter((item) => item.bgmEnabled)
+        .map((item) => ({ startMs: item.timelineStartMs, endMs: item.timelineEndMs })),
+    ];
+    // Auto-dub only ever fills Main clips (Intro items are insertion instances),
+    // so it follows the Main BGM scope switch like the BGM page tracks do.
     if (
       request.includeBgm !== false &&
+      bgmScopesApplied.main &&
       (purpose === "CONCAT" || purpose === "INTRO") &&
       dubSourceTrack?.resolutionStatus !== "NEEDS_LOCAL_FILE" &&
       dubSourceTrack?.sourcePath
@@ -3144,17 +3156,27 @@ export class ConcatRenderService {
           1,
           dubSourceTrack.sourceOutMs - dubSourceTrack.sourceInMs || dubSourceTrack.durationMs,
         );
-        autoDubTracks.push({
-          ...dubSourceTrack,
-          id: randomUUID(),
-          timelineInMs: startMs,
-          timelineOutMs: startMs + spanMs,
-          sourceInMs: dubSourceTrack.sourceInMs,
-          sourceOutMs: dubSourceTrack.sourceOutMs,
-          loop: spanMs > sourceSpanMs,
-          sourceSpanMs,
-          loopCrossfadeMs: 120,
-        });
+        // Never stack a second copy of the music under audible BGM: only the
+        // parts of the silent clip that no page track or enabled insertion BGM
+        // covers are dubbed.
+        for (const gap of uncoveredIntervals(
+          { startMs, endMs: startMs + spanMs },
+          audibleBgmCoverage,
+          AUTO_DUB_MINIMUM_GAP_MS,
+        )) {
+          const gapMs = gap.endMs - gap.startMs;
+          autoDubTracks.push({
+            ...dubSourceTrack,
+            id: randomUUID(),
+            timelineInMs: gap.startMs,
+            timelineOutMs: gap.endMs,
+            sourceInMs: dubSourceTrack.sourceInMs,
+            sourceOutMs: dubSourceTrack.sourceOutMs,
+            loop: gapMs > sourceSpanMs,
+            sourceSpanMs,
+            loopCrossfadeMs: 120,
+          });
+        }
       });
     }
     const insertionBgmTracks: BgmRenderInput[] =

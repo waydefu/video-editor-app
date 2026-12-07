@@ -1961,9 +1961,11 @@ describe("concat preview integration", () => {
         mixedOutput,
       );
       const stats = await volumeStats(mixedOutput, 0.2, 0.8);
+      // The page track already covers the silent clip except a sub-second tail,
+      // so auto-dub no longer stacks a second, offset copy of the same music.
       expect(result).toMatchObject({
-        bgmAppliedCount: 2,
-        autoDubClipCount: 1,
+        bgmAppliedCount: 1,
+        autoDubClipCount: 0,
         mixPolicy: "VOICE_DUCK_EQ_COMPRESS_LIMIT",
         audioProtectionApplied: true,
         audioPeakCeilingDb: -1,
@@ -2079,6 +2081,18 @@ describe("concat preview integration", () => {
         audioRemuxedWithoutVideoEncode: true,
       });
       expect((await new MediaProbe().probe(virtualOutput)).audioChannelLayout).toMatch(/5\.1/);
+      const scopeOffResult = await new ConcatRenderService(store, sources).render(
+        {
+          outputToken: "dub-main-scope-off",
+          ...currentMainRequest(),
+          transitionSeconds: 0.3,
+          resolution: "360P",
+          bgmScopes: { intro: true, main: false },
+        },
+        path.join(root, "dubbed-main-scope-off.mp4"),
+      );
+      // Switching Main BGM off also stops silent-clip auto-dub.
+      expect(scopeOffResult).toMatchObject({ autoDubClipCount: 0, bgmAppliedCount: 0 });
       await store.setDubWithBgm(clips[1].id, false);
       const mutedOutput = path.join(root, "dubbed-optout.mp4");
       const mutedResult = await new ConcatRenderService(store, sources).render(
