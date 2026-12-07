@@ -25,6 +25,10 @@
     "test:renderer": "vitest run --project renderer",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
+    "analyze:unused": "knip --no-exit-code",
+    "analyze:deps": "depcruise src --config .dependency-cruiser.cjs --output-type err",
+    "analyze:dup": "jscpd --config .jscpd.json",
+    "analyze": "npm run analyze:unused && npm run analyze:deps && npm run analyze:dup",
     "typecheck": "tsc -p tsconfig.renderer.json --noEmit && tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.tests.json --noEmit"
   },
   "dependencies": {
@@ -36,6 +40,7 @@
   },
   "devDependencies": {
     "@electron/packager": "20.3.0",
+    "@swc/core": "1.16.30",
     "@testing-library/jest-dom": "8.0.0",
     "@testing-library/react": "16.3.3",
     "@testing-library/user-event": "14.6.13",
@@ -45,8 +50,11 @@
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.0",
     "@vitest/coverage-v8": "5.1.2",
+    "dependency-cruiser": "18.9.0",
     "electron": "45.5.0",
+    "jscpd": "5.4.3",
     "jsdom": "31.0.1",
+    "knip": "6.53.0",
     "prettier": "^3.10.1",
     "typescript": "7.0.2",
     "vite": "8.4.0",
