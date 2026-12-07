@@ -12,7 +12,6 @@ import type {
   AiStoryContext,
   AiSubtitleGenerationOptions,
   AudioPreviewRequest,
-  AudioTrackGates,
   BackgroundJobKind,
   BackgroundJobSnapshot,
   BackgroundJobStatus,
@@ -24,17 +23,8 @@ import type {
   ExternalPlayerId,
   ExternalPlayerSettingsUpdate,
   GeminiReviewSettingsUpdate,
-  IntroSuggestion,
-  InsertionAudioScope,
-  InsertionAudioSettings,
-  MainExclusionRange,
-  MainStartCueSettings,
   MaterialSubtitleAnalysisRequest,
   MusicSuggestionRequest,
-  PlacementRequest,
-  PreviewVariant,
-  ProjectColorSettings,
-  SortMode,
   ProjectManifest,
   SubtitleCue,
   SubtitleAiCheckAction,
@@ -48,7 +38,6 @@ import type {
   SubtitleVisualAnalysisProgress,
   SubtitleVisualPreflight,
   ThumbnailRenderRequest,
-  TransitionDurationSec,
   TranslationSettingsUpdate,
   UserPreferencesUpdate,
   RenderTempLocationConfig,
@@ -57,17 +46,14 @@ import type {
   ExecuteResumeStoragePlanRequest,
   ExecuteTemporaryArtifactActionsRequest,
   VoiceInputRequest,
-  VolumeSegment,
-  WatermarkSettings,
   YoutubeSettingsUpdate,
   YoutubeUploadRequest,
-  ZoomSegment,
 } from "../shared/domain";
 import { ConcatRenderService } from "./services/concat-render";
 import { IntroAnalyzer } from "./services/intro-analyzer";
 import { PreviewCache } from "./services/preview-cache";
 import { ProjectStore, type ProjectContext } from "./services/project-store";
-import { emptyCancelledResult, MEDIA_DIALOG_FILTERS, SourceService } from "./services/source-service";
+import { SourceService } from "./services/source-service";
 import { ExternalPlayerService } from "./services/external-player";
 import { PlayerSettingsStore } from "./services/player-settings";
 import { BgmService } from "./services/bgm-service";
@@ -140,15 +126,9 @@ import {
 } from "./services/post-success-power";
 import { activityBlockReason } from "./services/activity-gate";
 import { createTypedIpcMain, sendIpcEvent } from "./ipc/typed";
+import { ProjectAdmission } from "./ipc/project-admission";
+import { registerProjectIpc } from "./ipc/project";
 
-const SORT_MODES = new Set<SortMode>([
-  "MANUAL_ORDER",
-  "SMART_SEQUENCE",
-  "FILE_NAME",
-  "CAPTURE_OR_FILE_TIME",
-  "ADDED_ORDER",
-]);
-const PREVIEW_VARIANTS = new Set<PreviewVariant>(["THUMBNAIL", "IMAGE_PREVIEW", "VIDEO_PROXY"]);
 const RENDER_RESOLUTIONS = new Set(["360P", "480P", "720P", "1080P", "1440P", "4K"]);
 const RENDER_CODECS = new Set(["H264_NVENC", "H265_NVENC", "H265_QSV", "H264_QSV", "H265", "H264"]);
 
@@ -201,7 +181,6 @@ export function registerIpc(
         ),
       ),
   });
-  let importController: AbortController | undefined;
   let concatController: AbortController | undefined;
   const renderAdmission = new RenderAdmission();
   let introController: AbortController | undefined;
@@ -308,7 +287,6 @@ export function registerIpc(
   let youtubeAuthController: AbortController | undefined;
   let youtubeUploadController: AbortController | undefined;
   let youtubeConfigBusy = false;
-  const previewControllers = new Map<string, AbortController>();
   const outputTokens = new Map<
     string,
     { outputPath: string; createdAt: number; allowOverwrite: boolean; context: ProjectContext }
@@ -583,31 +561,8 @@ export function registerIpc(
     publishBackgroundJobs();
     return id;
   };
-  let activeSubtitleOperations = 0;
-  let projectSwitchInProgress = false;
-  let activeProjectScopedJobs = 0;
-  // Import, BGM and metadata jobs commit into the project they started in. Admission is refused while a switch runs,
-  // and a switch is refused while any of these jobs is admitted. The context is captured before dialogs; the store
-  // re-checks it inside its write queue, so a job that outlives its project drops its result.
-  const runProjectScopedJob = async <T>(context: ProjectContext, operation: () => Promise<T>): Promise<T> => {
-    if (projectSwitchInProgress) throw new Error("專案正在切換，請稍後再試。");
-    if (!store.isCurrentProjectContext(context)) throw new Error("專案已切換，請重新開始這項作業。");
-    activeProjectScopedJobs += 1;
-    try {
-      return await operation();
-    } finally {
-      activeProjectScopedJobs -= 1;
-    }
-  };
-  const withProjectOperation = async <T>(operation: () => Promise<T>): Promise<T> => {
-    if (projectSwitchInProgress) throw new Error("專案正在切換，請在載入完成後重試字幕操作。");
-    activeSubtitleOperations += 1;
-    try {
-      return await operation();
-    } finally {
-      activeSubtitleOperations -= 1;
-    }
-  };
+  const admission = new ProjectAdmission(store);
+  const { runProjectScopedJob, withProjectOperation } = admission;
   let schedulingPower = false;
   const notifyPowerSuccess = (...args: Parameters<PostSuccessPowerScheduler["notifySuccess"]>) => {
     schedulingPower = true;
@@ -620,7 +575,7 @@ export function registerIpc(
   const withRenderAdmission = <T>(operation: () => Promise<T>, startsRender = false): Promise<T> =>
     renderAdmission.run(async () => {
       if (activity.isSealed) throw new Error("正在安全切換版本，暫時不能開始轉檔。");
-      if (projectSwitchInProgress) throw new Error("專案正在切換，請完成後再轉檔。");
+      if (admission.switching) throw new Error("專案正在切換，請完成後再轉檔。");
       // A new render cancels any countdown before its preflight; the power check ignores render admission.
       if (startsRender && postSuccessPower.isScheduled)
         postSuccessPower.cancel("偵測到新的轉檔工作；已取消先前排定的電源動作。");
@@ -628,11 +583,10 @@ export function registerIpc(
     });
   const assertNoRunningProjectJobs = () => {
     if (renderAdmission.busy) throw new Error("轉檔或資源作業正在進行，請完成後再切換專案。");
-    if (projectSwitchInProgress) throw new Error("已有專案開啟或另存作業正在執行，請在完成後重試。");
-    if (activeProjectScopedJobs > 0)
-      throw new Error("目前專案的編輯、匯入或其他作業正在進行，請完成或取消後再切換專案。");
+    if (admission.switching) throw new Error("已有專案開啟或另存作業正在執行，請在完成後重試。");
+    if (admission.activeJobs > 0) throw new Error("目前專案的編輯、匯入或其他作業正在進行，請完成或取消後再切換專案。");
     if (
-      activeSubtitleOperations > 0 ||
+      admission.activeSubtitleOperations > 0 ||
       subtitleVisualController ||
       subtitleAiCheckController ||
       subtitleAiCheckRunPromise ||
@@ -672,49 +626,6 @@ export function registerIpc(
       finishedAt: new Date().toISOString(),
     });
     publishBackgroundJobs();
-  };
-
-  const runImport = async (event: Electron.IpcMainInvokeEvent, mode: "FILES" | "FOLDER" | "INTRO_FILES") => {
-    const context = store.getProjectContext(); // Before the dialog: the dialog may stay open across a project switch.
-    const window = BrowserWindow.fromWebContents(event.sender) ?? undefined;
-    const isFolder = mode === "FOLDER";
-    const preferenceKey = mode === "INTRO_FILES" ? "INTRO_MEDIA" : mode === "FILES" ? "SOURCE_MEDIA" : "SOURCE_FOLDER";
-    const options: Electron.OpenDialogOptions = {
-      title: mode === "INTRO_FILES" ? "加入片頭影片或照片" : mode === "FILES" ? "選擇影片與照片" : "選擇來源資料夾",
-      defaultPath: userPreferences.getLastDirectory(preferenceKey, app.getPath("videos")),
-      properties: isFolder ? ["openDirectory"] : ["openFile", "multiSelections"],
-      filters: isFolder ? undefined : MEDIA_DIALOG_FILTERS,
-    };
-    const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
-    if (result.canceled || result.filePaths.length === 0) {
-      return emptyCancelledResult(store.getProject());
-    }
-    await userPreferences.rememberDirectory(preferenceKey, result.filePaths[0], isFolder);
-
-    return runProjectScopedJob(context, async () => {
-      // Each import owns its controller. Starting a new import replaces (and aborts) the previous owner.
-      importController?.abort();
-      const controller = new AbortController();
-      importController = controller;
-      try {
-        return await sources.importSelected(
-          result.filePaths,
-          controller.signal,
-          (progress) => {
-            if (!event.sender.isDestroyed()) sendIpcEvent(event.sender, "import:progress", { ...progress, ...context });
-          },
-          context,
-        );
-      } catch (error) {
-        if (error instanceof Error && error.name === "AbortError") {
-          return emptyCancelledResult(store.getProject());
-        }
-        throw error;
-      } finally {
-        // Only the owner clears the shared pointer; a newer import's controller must survive this finally.
-        if (importController === controller) importController = undefined;
-      }
-    });
   };
 
   ipcMain.handle("app:get-info", () => ({ version: app.getVersion(), productName: app.getName() }));
@@ -839,218 +750,15 @@ export function registerIpc(
     const result = await electronShell.openPath(folder);
     if (result) throw new Error(`無法開啟 TEMP 資料夾：${result}`);
   });
-  ipcMain.handle("project:get", () => store.getProject());
-  ipcMain.handle("project:history-state", () => store.getHistoryState());
-  ipcMain.handleProject("project:undo", () => store.undo());
-  ipcMain.handleProject("project:redo", () => store.redo());
-  ipcMain.handle("project:get-file-state", () => store.getProjectFileState());
-  ipcMain.handleProject("project:save", () => store.saveProject());
-  ipcMain.handle("project:save-as", async (event) => {
-    assertNoRunningProjectJobs();
-    const context = store.getProjectContext();
-    const window = BrowserWindow.fromWebContents(event.sender) ?? undefined;
-    const safeName =
-      store
-        .getProject()
-        .name.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_")
-        .trim() || "SceneryWalker_project";
-    const options: Electron.SaveDialogOptions = {
-      title: "另存 SceneryWalker 專案",
-      defaultPath: path.join(
-        userPreferences.getLastDirectory("PROJECT", app.getPath("documents")),
-        `${safeName}.swproj`,
-      ),
-      filters: [{ name: "SceneryWalker 專案", extensions: ["swproj"] }],
-      properties: ["showOverwriteConfirmation", "createDirectory"],
-    };
-    const result = window ? await dialog.showSaveDialog(window, options) : await dialog.showSaveDialog(options);
-    if (result.canceled || !result.filePath) return null;
-    const filePath =
-      path.extname(result.filePath).toLowerCase() === ".swproj" ? result.filePath : `${result.filePath}.swproj`;
-    assertNoRunningProjectJobs();
-    if (!store.isCurrentProjectContext(context)) throw new Error("專案已切換，請重新選擇另存位置。");
-    projectSwitchInProgress = true;
-    try {
-      await userPreferences.rememberDirectory("PROJECT", filePath);
-      const projectName = path.basename(filePath, path.extname(filePath)).trim();
-      return await store.saveProjectAs(filePath, projectName);
-    } finally {
-      projectSwitchInProgress = false;
-    }
+  const projectIpc = registerProjectIpc({
+    ipcMain,
+    store,
+    sources,
+    previews,
+    userPreferences,
+    admission,
+    assertNoRunningProjectJobs,
   });
-  ipcMain.handle("project:new", async () => {
-    assertNoRunningProjectJobs();
-    projectSwitchInProgress = true;
-    try {
-      return await store.newProject();
-    } finally {
-      projectSwitchInProgress = false;
-    }
-  });
-  ipcMain.handle("project:open", async (event) => {
-    assertNoRunningProjectJobs();
-    const context = store.getProjectContext();
-    const window = BrowserWindow.fromWebContents(event.sender) ?? undefined;
-    const options: Electron.OpenDialogOptions = {
-      title: "開啟 SceneryWalker 專案",
-      defaultPath: userPreferences.getLastDirectory("PROJECT", app.getPath("documents")),
-      properties: ["openFile"],
-      filters: [
-        { name: "SceneryWalker 專案", extensions: ["swproj"] },
-        { name: "舊版 JSON manifest", extensions: ["json"] },
-      ],
-    };
-    const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
-    if (result.canceled || !result.filePaths[0]) return null;
-    assertNoRunningProjectJobs(); // Dialogs may remain open while new work starts.
-    if (!store.isCurrentProjectContext(context)) throw new Error("專案已切換，請重新選擇開啟的專案。");
-    projectSwitchInProgress = true;
-    try {
-      await userPreferences.rememberDirectory("PROJECT", result.filePaths[0]);
-      return await store.openProject(result.filePaths[0]);
-    } finally {
-      projectSwitchInProgress = false;
-    }
-  });
-  ipcMain.handle("source:choose-files", (event) => runImport(event, "FILES"));
-  ipcMain.handle("source:choose-folder", (event) => runImport(event, "FOLDER"));
-  ipcMain.handle("intro:choose-files", (event) => runImport(event, "INTRO_FILES"));
-  ipcMain.handle("source:cancel-import", () => importController?.abort());
-  ipcMain.handleProject("main:remove-asset", (_event, assetId: string) => store.removeMainAsset(assetId));
-  ipcMain.handleProject("main:restore-asset", (_event, assetId: string) => store.restoreMainAsset(assetId));
-  ipcMain.handleProject("intro:set-segments", (_event, segments: IntroSuggestion[]) =>
-    store.setIntroSegments(segments),
-  );
-  ipcMain.handleProject("intro:set-target-duration", (_event, durationMs: number) =>
-    store.setIntroTargetDuration(durationMs),
-  );
-  ipcMain.handleProject("intro:set-segment-max-duration", (_event, durationMs: number) =>
-    store.setIntroSegmentMaxDuration(durationMs),
-  );
-  ipcMain.handleProject("project:set-color-settings", (_event, settings: ProjectColorSettings) =>
-    store.setProjectColorSettings(settings),
-  );
-  ipcMain.handleProject("project:set-watermark-settings", (_event, settings: WatermarkSettings) =>
-    store.setWatermarkSettings(settings),
-  );
-  ipcMain.handleProject("intro:remove-segment", (_event, segmentId: string) => store.removeIntroSegment(segmentId));
-  ipcMain.handleProject("intro:restore-segment", (_event, segmentId: string) => store.restoreIntroSegment(segmentId));
-  ipcMain.handleProject("source:set-preview-range", (_event, assetId: string, inMs: number, outMs: number) =>
-    store.setPreviewRange(assetId, inMs, outMs),
-  );
-  ipcMain.handleProject("source:set-image-duration", (_event, assetId: string, durationMs: number) =>
-    store.setImageDuration(assetId, durationMs),
-  );
-  ipcMain.handleProject("source:set-photo-sound", (_event, assetId: string, enabled: boolean) =>
-    store.setPhotoSoundEnabled(assetId, enabled),
-  );
-  ipcMain.handleProject("source:set-dub-with-bgm", (_event, assetId: string, enabled: boolean) =>
-    store.setDubWithBgm(assetId, enabled),
-  );
-  ipcMain.handleProject("main:set-audio-gates", (_event, assetId: string, gates: AudioTrackGates) =>
-    store.setMainAudioGates(assetId, gates),
-  );
-  ipcMain.handleProject("main:set-start-cue", (_event, settings: MainStartCueSettings) =>
-    store.setMainStartCue(settings),
-  );
-  ipcMain.handleProject(
-    "main:add-media-insertion",
-    (
-      _event,
-      anchorVideoAssetId: string,
-      insertedAssetId: string,
-      atMs: number,
-      sourceRange?: { inMs: number; outMs: number },
-    ) => store.addMediaInsertion(anchorVideoAssetId, insertedAssetId, atMs, sourceRange),
-  );
-  ipcMain.handleProject(
-    "main:update-media-insertion",
-    (_event, insertionId: string, atMs: number, sourceRange: { inMs: number; outMs: number }) =>
-      store.updateMediaInsertion(insertionId, atMs, sourceRange),
-  );
-  ipcMain.handleProject(
-    "insertion-audio:set",
-    (_event, scope: InsertionAudioScope, instanceId: string, settings: InsertionAudioSettings) =>
-      store.setInsertionAudio(scope, instanceId, settings),
-  );
-  ipcMain.handleProject("main:remove-media-insertion", (_event, insertionId: string) =>
-    store.removeMediaInsertion(insertionId),
-  );
-  ipcMain.handleProject("main:move-media-insertion", (_event, insertionId: string, toIndex: number) =>
-    store.moveMediaInsertion(insertionId, toIndex),
-  );
-  ipcMain.handleProject("source:set-volume-segments", (_event, assetId: string, segments: VolumeSegment[]) =>
-    store.setVolumeSegments(assetId, segments),
-  );
-  ipcMain.handleProject("main:set-exclusion-ranges", (_event, assetId: string, ranges: MainExclusionRange[]) =>
-    store.setMainExclusionRanges(assetId, ranges),
-  );
-  ipcMain.handleProject("main:set-zoom-segments", (_event, assetId: string, segments: ZoomSegment[]) =>
-    store.setZoomSegments(assetId, segments),
-  );
-  ipcMain.handleProject("project:place-asset", (_event, assetId: string, placement: PlacementRequest) =>
-    store.placeAsset(assetId, placement),
-  );
-  ipcMain.handleProject("project:move-asset", (_event, assetId: string, toIndex: number) =>
-    store.moveTimelineAsset(assetId, toIndex),
-  );
-  ipcMain.handleProject("project:set-timeline-transition", (_event, seconds: TransitionDurationSec) =>
-    store.setTimelineTransitionSeconds(seconds),
-  );
-  ipcMain.handleProject("subtitle:force-re-review", (_event, scopes: SubtitleTimelineScope[]) =>
-    store.forceSubtitleReReview(scopes),
-  );
-  ipcMain.handle("source:metadata", (_event, assetId: string) => {
-    const context = store.getProjectContext();
-    return runProjectScopedJob(context, () => sources.ensureMetadata(assetId, undefined, context));
-  });
-  ipcMain.handleProject("project:set-sort", (_event, sortMode: SortMode) => {
-    if (!SORT_MODES.has(sortMode)) throw new Error("排序模式無效。");
-    return store.setSortMode(sortMode);
-  });
-  ipcMain.handleProject("preview:ensure", async (_event, assetId: string, variant: PreviewVariant) => {
-    if (!PREVIEW_VARIANTS.has(variant)) throw new Error("預覽類型無效。");
-    const key = `${assetId}:${variant}`;
-    previewControllers.get(key)?.abort();
-    const controller = new AbortController();
-    previewControllers.set(key, controller);
-    try {
-      return await previews.ensure(assetId, variant, controller.signal);
-    } finally {
-      if (previewControllers.get(key) === controller) previewControllers.delete(key);
-    }
-  });
-  ipcMain.handle("preview:cancel", (_event, assetId: string, variant: PreviewVariant) => {
-    previewControllers.get(`${assetId}:${variant}`)?.abort();
-  });
-  ipcMain.handleProject("preview:ensure-clip", async (_event, assetId: string, inMs: number, outMs: number) => {
-    const key = `${assetId}:VIDEO_CLIP_PROXY:${Math.round(inMs)}:${Math.round(outMs)}`;
-    previewControllers.get(key)?.abort();
-    const controller = new AbortController();
-    previewControllers.set(key, controller);
-    try {
-      return await previews.ensureClip(assetId, inMs, outMs, controller.signal);
-    } finally {
-      if (previewControllers.get(key) === controller) previewControllers.delete(key);
-    }
-  });
-  ipcMain.handle("preview:cancel-clip", (_event, assetId: string, inMs: number, outMs: number) => {
-    previewControllers.get(`${assetId}:VIDEO_CLIP_PROXY:${Math.round(inMs)}:${Math.round(outMs)}`)?.abort();
-  });
-  ipcMain.handleProject(
-    "preview:ensure-intro-thumbnail",
-    async (_event, assetId: string, inMs: number, outMs: number) => {
-      const key = `${assetId}:INTRO_THUMBNAIL:${Math.round(inMs)}:${Math.round(outMs)}`;
-      previewControllers.get(key)?.abort();
-      const controller = new AbortController();
-      previewControllers.set(key, controller);
-      try {
-        return await previews.ensureIntroThumbnail(assetId, inMs, outMs, controller.signal);
-      } finally {
-        if (previewControllers.get(key) === controller) previewControllers.delete(key);
-      }
-    },
-  );
   ipcMain.handleProject("audio-preview:create", async (_event, request: AudioPreviewRequest) => {
     audioPreviewController?.abort();
     const controller = new AbortController();
@@ -1063,7 +771,7 @@ export function registerIpc(
   });
   ipcMain.handle("audio-preview:cancel", () => audioPreviewController?.abort());
   ipcMain.handle("concat:choose-output", async (event, suggestedName: string) => {
-    if (projectSwitchInProgress) throw new Error("專案正在切換，請稍後再試。");
+    if (admission.switching) throw new Error("專案正在切換，請稍後再試。");
     const context = store.getProjectContext();
     for (const [token, item] of outputTokens) {
       if (Date.now() - item.createdAt > 30 * 60 * 1000) outputTokens.delete(token);
@@ -1082,13 +790,13 @@ export function registerIpc(
       path.extname(result.filePath).toLowerCase() === ".mp4" ? result.filePath : `${result.filePath}.mp4`;
     await userPreferences.rememberDirectory("PREVIEW_OUTPUT", outputPath);
     const token = randomUUID();
-    if (projectSwitchInProgress || !store.isCurrentProjectContext(context))
+    if (admission.switching || !store.isCurrentProjectContext(context))
       throw new Error("選擇輸出位置期間已切換專案，請重新選擇。");
     outputTokens.set(token, { outputPath, createdAt: Date.now(), allowOverwrite: true, context });
     return { token, displayPath: outputPath };
   });
   ipcMain.handle("concat:prepare-output", async (_event, suggestedName: string) => {
-    if (projectSwitchInProgress) throw new Error("專案正在切換，請稍後再試。");
+    if (admission.switching) throw new Error("專案正在切換，請稍後再試。");
     const context = store.getProjectContext();
     for (const [token, item] of outputTokens)
       if (Date.now() - item.createdAt > 30 * 60 * 1000) outputTokens.delete(token);
@@ -1099,7 +807,7 @@ export function registerIpc(
     await mkdir(directory, { recursive: true });
     const outputPath = await nextAvailableOutputPath(directory, safePreviewFileName(suggestedName));
     const token = randomUUID();
-    if (projectSwitchInProgress || !store.isCurrentProjectContext(context))
+    if (admission.switching || !store.isCurrentProjectContext(context))
       throw new Error("選擇輸出位置期間已切換專案，請重新選擇。");
     outputTokens.set(token, { outputPath, createdAt: Date.now(), allowOverwrite: false, context });
     return { token, displayPath: outputPath, automatic: true };
@@ -1281,7 +989,7 @@ export function registerIpc(
     );
   ipcMain.handle("concat:start", (_event, request: ConcatRenderRequest) => executeConcatStart(request));
   ipcMain.handle("remote-control:prepare-render", async (_event, request: ConcatRenderRequest) => {
-    if (renderAdmission.busy || projectSwitchInProgress) throw new Error("目前不能準備遠端轉檔。");
+    if (renderAdmission.busy || admission.switching) throw new Error("目前不能準備遠端轉檔。");
     if (!request || typeof request.outputToken !== "string") throw new Error("遠端準備轉檔的要求格式無效。");
     const selectedOutput = outputTokens.get(request.outputToken);
     if (
@@ -1629,7 +1337,7 @@ export function registerIpc(
   ipcMain.handle("publish:cancel", () => aiPublishController?.abort());
   ipcMain.handle("publish:thumbnail:choose-output", async (event, format: "jpg" | "png" = "jpg") => {
     if (format !== "jpg" && format !== "png") throw new Error("縮圖格式只支援 JPG 或 PNG。");
-    if (projectSwitchInProgress) throw new Error("專案正在切換，請稍後再試。");
+    if (admission.switching) throw new Error("專案正在切換，請稍後再試。");
     const context = store.getProjectContext();
     for (const [token, item] of thumbnailTokens)
       if (Date.now() - item.createdAt > 30 * 60_000) thumbnailTokens.delete(token);
@@ -1655,7 +1363,7 @@ export function registerIpc(
       path.extname(result.filePath).toLowerCase() === `.${format}` ? result.filePath : `${result.filePath}.${format}`;
     const token = randomUUID();
     await userPreferences.rememberDirectory("PREVIEW_OUTPUT", outputPath);
-    if (projectSwitchInProgress || !store.isCurrentProjectContext(context))
+    if (admission.switching || !store.isCurrentProjectContext(context))
       throw new Error("專案已切換，請重新選擇縮圖輸出位置。");
     thumbnailTokens.set(token, { outputPath, createdAt: Date.now(), format, context });
     return { token, displayPath: outputPath, format };
@@ -3091,7 +2799,7 @@ export function registerIpc(
     return importSrtFile(result.filePaths[0]);
   });
   ipcMain.handle("subtitle:choose-output", async (event, suggestedName: string) => {
-    if (projectSwitchInProgress) throw new Error("專案正在切換，請稍後再試。");
+    if (admission.switching) throw new Error("專案正在切換，請稍後再試。");
     const context = store.getProjectContext();
     for (const [token, item] of subtitleOutputTokens)
       if (Date.now() - item.createdAt > 30 * 60 * 1000) subtitleOutputTokens.delete(token);
@@ -3116,7 +2824,7 @@ export function registerIpc(
       path.extname(result.filePath).toLowerCase() === ".srt" ? result.filePath : `${result.filePath}.srt`;
     await userPreferences.rememberDirectory("SUBTITLE_OUTPUT", outputPath);
     const token = randomUUID();
-    if (projectSwitchInProgress || !store.isCurrentProjectContext(context))
+    if (admission.switching || !store.isCurrentProjectContext(context))
       throw new Error("專案已切換，請重新選擇字幕輸出位置。");
     subtitleOutputTokens.set(token, { outputPath, createdAt: Date.now(), context });
     return { token, displayPath: outputPath };
@@ -3419,11 +3127,11 @@ export function registerIpc(
     activityBlockReason({
       renderInFlight: renderPowerGuard.isActive,
       renderPreflight: !(options.ignoreRenderAdmission && schedulingPower) && renderAdmission.busy,
-      projectSwitching: projectSwitchInProgress,
+      projectSwitching: admission.switching,
       backgroundWork: Boolean(
         activity.isBusy(options.ignoreRenderAdmission && schedulingPower) ||
-        activeProjectScopedJobs > 0 ||
-        importController ||
+        admission.activeJobs > 0 ||
+        projectIpc.hasActiveImport() ||
         introController ||
         voiceInputController ||
         musicSuggestionController ||
@@ -3431,7 +3139,7 @@ export function registerIpc(
         aiPublishController ||
         youtubeAuthController ||
         youtubeUploadController ||
-        activeSubtitleOperations > 0 ||
+        admission.activeSubtitleOperations > 0 ||
         subtitleVisualController ||
         subtitleAiCheckController ||
         subtitleAiCheckRunPromise ||
@@ -3439,7 +3147,7 @@ export function registerIpc(
         subtitleExportController ||
         subtitlePreviewController ||
         materialAnalysisController ||
-        previewControllers.size > 0,
+        projectIpc.activePreviewCount() > 0,
       ),
     });
   const sealForUpdate = (): (() => void) => {
