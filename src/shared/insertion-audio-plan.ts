@@ -328,9 +328,17 @@ export function buildInsertionAudioPlan(
     );
     const track = project.bgmTracks.find((candidate) => candidate.id === item.bgmTrackId)!;
     if (continuous && previous) {
+      const memberSettings = occurrences[occurrenceIndex].settings!;
       previous.timelineEndMs = Math.max(previous.timelineEndMs, item.timelineEndMs);
       previous.durationMs = previous.timelineEndMs - previous.timelineStartMs;
       previous.memberInstanceIds.push(item.instanceId);
+      // The music keeps playing, but each instance keeps its own volume, and
+      // the range fades out with the last instance's fade setting.
+      previous.memberVolumes!.push({
+        offsetMs: item.timelineStartMs - previous.timelineStartMs,
+        volumePercent: memberSettings.bgmVolumePercent,
+      });
+      previous.fadeOutMs = Math.min(memberSettings.fadeMs, Math.floor(item.durationMs / 2));
       item.continuousWithPrevious = true;
     } else {
       const settings = occurrences[occurrenceIndex].settings!;
@@ -346,6 +354,7 @@ export function buildInsertionAudioPlan(
         sourceInMs: track.sourceInMs,
         sourceSpanMs: Math.max(1, track.sourceOutMs - track.sourceInMs || track.durationMs),
         volumePercent: settings.bgmVolumePercent,
+        memberVolumes: [{ offsetMs: 0, volumePercent: settings.bgmVolumePercent }],
         fadeInMs: Math.min(settings.fadeMs, Math.floor(item.durationMs / 2)),
         fadeOutMs: Math.min(settings.fadeMs, Math.floor(item.durationMs / 2)),
         loopCrossfadeMs: settings.loopCrossfadeMs,

@@ -685,6 +685,12 @@ export interface InsertionBgmRange {
   sourceInMs: number;
   sourceSpanMs: number;
   volumePercent: number;
+  /**
+   * Per-member gain when a continuous range spans instances with different BGM
+   * volumes: offsets are relative to the range start, the first entry is 0.
+   * Absent or single-valued means `volumePercent` applies to the whole range.
+   */
+  memberVolumes?: Array<{ offsetMs: number; volumePercent: number }>;
   fadeInMs: number;
   fadeOutMs: number;
   loopCrossfadeMs: number;

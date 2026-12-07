@@ -172,6 +172,36 @@ describe("canonical insertion audio plan", () => {
     expect(plan.sfxEvents.map((item) => item.instanceId)).toEqual(["i-a", "i-b", "i-d"]);
   });
 
+  it("keeps each merged member's BGM volume and fades out with the last member", () => {
+    const project = fixture();
+    const volumes = { a: 28, b: 28, c: 60, d: 10 };
+    project.mediaInsertions = project.mediaInsertions.map((insertion) => ({
+      ...insertion,
+      insertionAudio: {
+        ...insertion.insertionAudio!,
+        bgmVolumePercent: volumes[insertion.insertedAssetId as keyof typeof volumes],
+        fadeMs: insertion.insertedAssetId === "d" ? 900 : 180,
+      },
+    }));
+    const plan = buildInsertionAudioPlan(project, {
+      purpose: "CONCAT",
+      transitionSeconds: NO_TRANSITION,
+      prependIntro: false,
+    });
+    expect(plan.bgmRanges).toHaveLength(1);
+    expect(plan.bgmRanges[0]).toMatchObject({
+      volumePercent: 28,
+      fadeInMs: 180,
+      fadeOutMs: 900,
+      memberVolumes: [
+        { offsetMs: 0, volumePercent: 28 },
+        { offsetMs: 3_000, volumePercent: 28 },
+        { offsetMs: 7_000, volumePercent: 60 },
+        { offsetMs: 13_000, volumePercent: 10 },
+      ],
+    });
+  });
+
   it("uses actual transition overlap and keeps source-video audio independent", () => {
     const plan = buildInsertionAudioPlan(fixture(), { purpose: "CONCAT", transitionSeconds: 0.3, prependIntro: false });
     expect(plan.bgmRanges[0].durationMs).toBe(15_100);

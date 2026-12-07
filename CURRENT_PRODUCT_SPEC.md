@@ -110,7 +110,7 @@
 - Virtual 5.1 標準 layout 為 FL、FR、FC、LFE、SL、SR，UI 必須揭露其為 Stereo 演算法模擬，不等同原生錄製 5.1。
 - 5.1 codec 至少 AAC、AC-3、E-AC-3；YouTube 預設 AAC 5.1／48 kHz／384 kbps。
 - 音訊空間處理與畫面 Render 分離；影片畫面完成後，以 video stream copy 只重做音軌與 mux。
-- 無音軌／聲學靜音影片套用第一首指定 BGM 後，也進入同一 Audio Processing。
+- 正片中無音軌／聲學靜音的影片片段（安插實例與片頭片段不自動補，改由逐實例配樂設定處理）套用配樂頁第一首 BGM 後，也進入同一 Audio Processing。只補其他配樂沒蓋到、且至少 1 秒的空檔，並遵守正片配樂開關。
 - A/B 試聽與 LUFS／Peak／Clipping 結果必須來自實際衍生檔分析；5.1 在雙聲道裝置只提供明確標示的 downmix compatibility monitoring。
 - 原生多聲道不可再 Stereo-to-5.1 Upmix。第一版僅在單支原生多聲道時間段可安全 stream-copy 時保持；複雜混合時間線需阻擋並說明限制。
 
