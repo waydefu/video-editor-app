@@ -40,8 +40,23 @@ npx vitest run --config vitest.bench.config.mts tests/bench/subtitle-list.harnes
 - 100 cue：每次互動約 40–50 ms（jsdom），可接受。
 - 1,000 cue：每次互動約 300 ms（jsdom）；真實 Electron 可能低於此值，但邊界，輸入文字時可能有感覺卡頓：**需實機確認**。
 - 5,000 cue：每次互動 3.6–3.8 秒、10 萬 DOM 節點，在任何實機上幾乎必然不可用。
-- 建議順序：(1) 先把每列的 `scoped` 計算提到迴圈外（O(n²) → O(n)，低風險、約省 60%）；(2) 列元件 `memo` 化；(3) 若產品需要支援千條以上的字幕再做虛擬化（需處理 `cueRowRefs` 捲動到目前列、時間軸點擊定位、Shift 複選等依賴 DOM 列存在的行為）。本次依任務限制未實作任何一項。
+- 建議順序：(1) 先把每列的 `scoped` 計算提到迴圈外（O(n²) → O(n)，低風險、約省 60%）；(2) 列元件 `memo` 化；(3) 若產品需要支援千條以上的字幕再做虛擬化（需處理 `cueRowRefs` 捲動到目前列、時間軸點擊定位、Shift 複選等依賴 DOM 列存在的行為）。其中 (1) 已於 Issue #69 的修正實作（見下方「修正後」）；(2)、(3) 尚未實作。
 - 一般影片字幕數量（數十到數百條）不受影響；實際使用者字幕量上限：未確認。
+
+## 修正後（Issue #69：提出二次方迴圈）
+
+變更：`CueListPanel.tsx` 以 `useMemo`（依 `visibleCues`）一次算出每個 scope 的非排除字幕數與每筆字幕在其 scope 內的位置（`Map`），列內不再執行 `visibleCues.filter`＋`findIndex`；每列的上移／下移可用性判斷結果不變。未加入虛擬化。
+
+**未做 `React.memo`**：列的 props（`selectCue`、`setStatus`、`moveCueAndSave` 等）來自 `useCueEditing`／`useCuePersistence` 等 hook，每次渲染都是新函式，沒有穩定的 props 可供 memo 比對。要讓 memo 生效得先把這些 handler 改成穩定參考（`useCallback` 或 latest-ref），牽涉閉包過期風險，不屬於「簡單且安全」的範圍，留待後續。
+
+重新量測（同一台 Linux 容器、同一份 harness，指令：`BENCH_COUNTS=1000,5000 npx vitest run --config vitest.bench.config.mts tests/bench/subtitle-list.harness.tsx --disableConsoleIntercept`，單次執行；jsdom，僅供參考）：
+
+| cue 數 | 初始渲染 ms | 編輯單一 cue p50 / p95 ms | 切換目前 cue p50 / p95 ms | 跳到 cue p50 / p95 ms |
+| ------ | ----------- | ------------------------- | ------------------------- | --------------------- |
+| 1,000  | 1,137       | 304.6 / 506.2             | 313.3 / 447.6             | 384.0 / 516.3         |
+| 5,000  | 7,454       | 1,446.2 / 2,204.4         | 1,515.2 / 1,997.4         | 1,593.7 / 1,886.0     |
+
+與修正前相比：5k 單次互動由約 3.6–3.8 秒降到約 1.4–1.6 秒（約 -60%），初始渲染 8,716 → 7,454 ms；1k 的差異（約 300 ms）在量測雜訊內，看不出改善（此規模的二次方成本本來就小）。剩下的成本是每次互動都重新協調全部列，需靠 (2) memo 化或 (3) 虛擬化處理；5k 仍然偏慢。
 
 ## 未量測
 
