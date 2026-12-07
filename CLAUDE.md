@@ -32,7 +32,7 @@ CI：`.github/workflows/ci.yml`（job `verify`，矩陣 ffmpeg `8.1.2` 與 `late
 
 ## 目錄地圖
 
-- `src/main/`：Electron 主程序。`main.ts` 啟動、`preload.ts` 橋接 API、`ipc.ts` 所有 IPC handler、`services/` 約 74 個檔案（轉檔、字幕、AI、偏好設定、專案儲存等）。
+- `src/main/`：Electron 主程序。`main.ts` 啟動、`preload.ts` 橋接 API、`ipc.ts` 只負責組裝（258 行），各領域 IPC handler 在 `ipc/`（通道型別契約在 `src/shared/ipc-contract.ts`）、`services/` 約 90 個檔案（轉檔、字幕、AI、偏好設定、專案儲存等）。
 - `src/renderer/`：React UI。`App.tsx`、`styles.css`（只是依序 `@import` `styles/` 下 22 個分區 CSS 的入口；改樣式請改對應分區檔，色彩變數在 `styles/tokens.css`）、`components/`（約 36 個元件）。
 - `src/shared/`：main 與 renderer 共用的型別（`domain.ts`）與純函式規則（排序、時間軸、字幕文字、輸出畫布等）。
 - `tests/`：vitest 測試（約 88 個項目）；`tests/renderer/` 是 React 元件測試、`tests/shared/` 是共用函式測試。
@@ -44,14 +44,14 @@ CI：`.github/workflows/ci.yml`（job `verify`，矩陣 ffmpeg `8.1.2` 與 `late
 
 | 檔案                                      | 行數              |
 | ----------------------------------------- | ----------------- |
-| `src/renderer/styles/subtitle-studio.css` | 1292              |
-| `src/renderer/styles/intro-studio.css`    | 1123              |
-| `src/main/services/concat-render.ts`      | 4146              |
-| `src/main/ipc.ts`                         | 3448              |
-| `src/shared/domain.ts`                    | 2556              |
+| `src/renderer/styles/subtitle-studio.css` | 1734              |
+| `src/renderer/styles/intro-studio.css`    | 1228              |
+| `src/main/services/concat-render.ts`      | 4754              |
+| `src/main/ipc/subtitle.ts`                | 1551              |
+| `src/shared/domain.ts`                    | 2639              |
 | `CURRENT_PRODUCT_SPEC.md`                 | 347 行（約 58KB） |
 
-（行數為 2026-11-23 以 `wc -l` 實測，之後會變動。）
+（行數為 2026-12-07 以 `wc -l` 實測，之後會變動。）
 
 ## docs/ 簡述
 
@@ -59,6 +59,7 @@ CI：`.github/workflows/ci.yml`（job `verify`，矩陣 ffmpeg `8.1.2` 與 `late
 - `adr/`：架構決策紀錄（`0001-…` 起編號，另有一份 `ADR-011-…`）。
 - `*_REPORT.md`（`V080_`～`V088_` 等）：各版本的復原／驗證報告。
 - `*WORKING_NOTES*.md`（`PERF_`、`RESOURCE_…_V077`、`V088_SUBTITLE_REVIEW_`）：特定版本的工作筆記，內容多半綁定舊版本；是否完全過時：未確認。
+- `quality/`：量測與品質基準（測試分類、靜態分析、ProjectStore、字幕清單／重疊、狀態轉移）。
 - `VERIFICATION.md`、`CHANGELOG.md`、`PHASE_0_ARCHITECTURE.md`、`*_AUDIT_*.md`：驗證紀錄、變更紀錄、架構邊界、稽核；`*.json` 為基準測試或分析資料。
 
 ## 規則
