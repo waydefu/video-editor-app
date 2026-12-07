@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type CSSProperties } from "react";
 import type {
   IntroSuggestion,
   MainStartCardOptions,
@@ -7,6 +7,7 @@ import type {
   SourceAsset,
 } from "../../shared/domain";
 import { formatDuration } from "../format";
+import { fitMainStartFontSize } from "../../shared/main-start-text-fit";
 import { Modal } from "../ui/Modal";
 import {
   MAIN_START_CUE_BASE_GAINS,
@@ -31,6 +32,19 @@ const TRANSITIONS: Array<{ value: MainStartCardTransition; label: string; detail
   { value: "FADE_BLACK", label: "淡至黑", detail: "較明確的章節分隔" },
   { value: "HARD_CUT", label: "直接切換", detail: "不重疊畫面與聲音" },
 ];
+
+/**
+ * Mirrors the FFmpeg drawtext layout: sizes are 1080p units scaled to the preview width
+ * (1920 units = 100cqw), lines are centred with ±gap/2 vertical offsets, never wrapped, and
+ * shrunk by the same fitting rule the renderer uses, so what you see is what is exported.
+ */
+function previewLineStyle(text: string, fontSize1080p: number, offset1080p: number): CSSProperties {
+  const size = fitMainStartFontSize({ text: text || "第一行文字", fontSize1080p });
+  return {
+    fontSize: `calc(${size} * 100cqw / 1920)`,
+    transform: `translateY(calc(${offset1080p} * 100cqw / 1920))`,
+  };
+}
 
 function clamp(value: string, minimum: number, maximum: number, fallback: number): number {
   const parsed = Number(value);
@@ -115,11 +129,11 @@ export function MainStartCardModal({
             <span>{selectedBackgroundName}</span>
           </div>
           <div className="main-start-card-preview-shade" style={{ opacity: draft.overlayOpacityPercent / 100 }} />
-          <div className="main-start-card-preview-copy" style={{ gap: `${Math.max(12, draft.lineGap1080p / 8)}px` }}>
-            <strong style={{ fontSize: `${Math.max(18, draft.line1FontSize1080p / 4.5)}px` }}>
+          <div className="main-start-card-preview-copy">
+            <strong style={previewLineStyle(draft.line1, draft.line1FontSize1080p, -draft.lineGap1080p / 2)}>
               {draft.line1 || "第一行文字"}
             </strong>
-            <span style={{ fontSize: `${Math.max(15, draft.line2FontSize1080p / 4.5)}px` }}>
+            <span style={previewLineStyle(draft.line2, draft.line2FontSize1080p, draft.lineGap1080p / 2)}>
               {draft.line2 || "第二行文字"}
             </span>
           </div>

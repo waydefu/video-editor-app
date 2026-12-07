@@ -51,6 +51,7 @@
   line-height: 1.45;
 }
 .main-start-card-preview {
+  container-type: inline-size;
   position: relative;
   width: min(680px, 100%);
   aspect-ratio: 16/9;
@@ -92,19 +93,18 @@
 .main-start-card-preview-copy {
   position: absolute;
   inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 8%;
+  display: grid;
+  place-items: center;
   text-align: center;
   text-shadow: 0 3px 8px #000;
   pointer-events: none;
 }
+/* Both lines share the frame centre; each is offset by its own transform (see previewLineStyle). */
 .main-start-card-preview-copy strong,
 .main-start-card-preview-copy span {
-  max-width: 100%;
-  overflow: hidden;
+  grid-area: 1 / 1;
+  /* Never wrap or clip: like FFmpeg drawtext, so an overlong line is visible here exactly as exported. */
+  white-space: nowrap;
   color: #fff;
   line-height: 1.15;
 }

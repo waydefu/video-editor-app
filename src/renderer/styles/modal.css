@@ -255,3 +255,125 @@
   flex-wrap: wrap;
   gap: 8px;
 }
+
+/* Shorts: per-clip framing editor and the reason the export button is blocked */
+.shorts-blocked-reason {
+  flex: 1 1 280px;
+  color: #ffb4a9;
+}
+.shorts-blocked-reason .btn {
+  margin-left: 4px;
+}
+.shorts-segment-list article > .shorts-framing {
+  grid-column: 1 / -1;
+}
+.shorts-framing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 16px 24px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+.shorts-framing-stage-wrap {
+  padding: 28px;
+  border-radius: 8px;
+  background: #0d161d;
+}
+.shorts-framing-stage {
+  position: relative;
+  touch-action: none;
+}
+.shorts-framing-canvas {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 4px;
+  background: #000;
+  outline: 1px solid rgba(255, 255, 255, 0.25);
+}
+.shorts-framing-backdrop,
+.shorts-framing-video {
+  position: absolute;
+  background-color: #1b2a35;
+  background-position: center;
+  background-size: cover;
+}
+.shorts-framing-backdrop {
+  inset: -12px;
+  filter: blur(14px) brightness(0.75);
+}
+.shorts-framing-video {
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12);
+}
+.shorts-framing-midline {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  left: 0;
+  border-top: 1px dashed rgba(198, 243, 107, 0.7);
+  pointer-events: none;
+}
+.shorts-framing-frame {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid var(--accent, #c6f36b);
+  cursor: move;
+  touch-action: none;
+}
+.shorts-framing-handle {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  box-sizing: border-box;
+  border: 2px solid #0d161d;
+  border-radius: 4px;
+  background: var(--accent, #c6f36b);
+  touch-action: none;
+}
+.shorts-framing-handle:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+.shorts-framing-handle--nw {
+  top: -9px;
+  left: -9px;
+  cursor: nwse-resize;
+}
+.shorts-framing-handle--ne {
+  top: -9px;
+  right: -9px;
+  cursor: nesw-resize;
+}
+.shorts-framing-handle--sw {
+  bottom: -9px;
+  left: -9px;
+  cursor: nesw-resize;
+}
+.shorts-framing-handle--se {
+  right: -9px;
+  bottom: -9px;
+  cursor: nwse-resize;
+}
+.shorts-framing-controls {
+  display: grid;
+  flex: 1 1 220px;
+  gap: 12px;
+  min-width: 0;
+}
+.shorts-framing-controls label {
+  display: grid;
+  gap: 6px;
+  font-size: 0.8125rem;
+}
+.shorts-framing-controls p {
+  margin: 0;
+  color: #92a2af;
+  font-size: 0.75rem;
+  line-height: 1.6;
+}
+.shorts-framing-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

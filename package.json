@@ -1,6 +1,6 @@
 {
   "name": "scenerywalker-source-organizer",
-  "version": "0.88.0",
+  "version": "0.89.0",
   "private": true,
   "engines": {
     "node": ">=22"

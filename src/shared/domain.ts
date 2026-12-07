@@ -1919,11 +1919,23 @@ export interface ConcatRenderEstimate {
   outputVolumeCanRender?: boolean;
 }
 
+/**
+ * Per-clip placement of the foreground video inside the 9:16 Shorts canvas.
+ * 100 % is the default fit (the video fills the canvas width); offsets are percentages of the canvas size.
+ */
+export interface ShortsFraming {
+  scalePercent: number;
+  offsetXPercent: number;
+  offsetYPercent: number;
+}
+
 export interface RenderClipSelection extends PreviewRange {
   assetId: string;
   mediaInsertionId?: string;
   /** Identifies the original Intro occurrence when a Shorts edit reorders or selects it. */
   introSegmentId?: string;
+  /** Shorts only: where the foreground video sits in the 9:16 canvas. Omitted = default fit. */
+  shortsFraming?: ShortsFraming;
 }
 
 export interface ConcatRenderProgress {

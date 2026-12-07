@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-SceneryWalker 素材整理（`package.json` name：`scenerywalker-source-organizer`）：Windows 優先的 Electron + React + TypeScript 影片素材整理／剪輯 App。目前版本 **0.88.0**（Node >= 22）。
+SceneryWalker 素材整理（`package.json` name：`scenerywalker-source-organizer`）：Windows 優先的 Electron + React + TypeScript 影片素材整理／剪輯 App。目前版本 **0.89.0**（Node >= 22）。
 
 ## 常用指令（取自 package.json scripts）
 

@@ -7,10 +7,14 @@ import type {
   OutputSelection,
   PreviewResolution,
   ProjectManifest,
+  RenderClipSelection,
+  ShortsFraming,
 } from "../../shared/domain";
 import { DEFAULT_AUDIO_PROTECTION_OPTIONS } from "../../shared/domain";
 import { formatBytes, formatDuration } from "../format";
 import { AudioProtectionSettings } from "./AudioProtectionSettings";
+import { ShortsFramingEditor } from "./ShortsFramingEditor";
+import { DEFAULT_SHORTS_FRAMING, isDefaultShortsFraming, normalizeShortsFraming } from "../../shared/shorts-framing";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { Modal } from "../ui/Modal";
 import { useConfirm } from "../ui/ConfirmProvider";
@@ -24,6 +28,14 @@ interface Props {
 
 /** formatDuration shows an em dash for 0; a range start of 0 should read 0:00. */
 const clock = (ms: number) => (ms > 0 ? formatDuration(ms) : "0:00");
+
+/** Display size of a source after rotation; 16:9 when the probe has no dimensions. */
+function sourceSize(asset: ProjectManifest["sources"][number] | undefined) {
+  const info = asset?.mediaInfo;
+  const width = info?.displayWidth ?? info?.width;
+  const height = info?.displayHeight ?? info?.height;
+  return width && height ? { width, height } : { width: 1920, height: 1080 };
+}
 
 export function ShortsStudio({ project, onClose }: Props) {
   const confirm = useConfirm();
@@ -45,11 +57,27 @@ export function ShortsStudio({ project, onClose }: Props) {
   const [output, setOutput] = useState<OutputSelection>();
   const [estimate, setEstimate] = useState<ConcatRenderEstimate>();
   const [result, setResult] = useState<{ jobId: string; outputPath: string; sizeBytes: number }>();
+  const [framings, setFramings] = useState<Record<string, ShortsFraming>>({});
+  const [editingId, setEditingId] = useState<string>();
+  const [thumbnails, setThumbnails] = useState<Record<string, string>>({});
   const assets = useMemo(() => new Map(project.sources.map((asset) => [asset.id, asset])), [project.sources]);
   const durationMs = Math.max(
     0,
     segments.reduce((sum, item) => sum + item.outMs - item.inMs, 0) - Math.max(0, segments.length - 1) * 300,
   );
+
+  /** Framing only changes how a clip is placed in the frame, not its length, so estimates ignore it. */
+  const clipSelections = (withFraming: boolean): RenderClipSelection[] =>
+    segments.map((item) => {
+      const shortsFraming = withFraming ? normalizeShortsFraming(framings[item.id]) : undefined;
+      return {
+        assetId: item.assetId,
+        inMs: item.inMs,
+        outMs: item.outMs,
+        introSegmentId: item.id,
+        ...(shortsFraming ? { shortsFraming } : {}),
+      };
+    });
 
   const prepareOutput = async () => {
     const revision = ++outputRequest.current;
@@ -109,12 +137,7 @@ export function ShortsStudio({ project, onClose }: Props) {
         videoCodec: "H265_QSV",
         lowMemorySegmented,
         orderedAssetIds: segments.map((item) => item.assetId),
-        clipSelections: segments.map((item) => ({
-          assetId: item.assetId,
-          inMs: item.inMs,
-          outMs: item.outMs,
-          introSegmentId: item.id,
-        })),
+        clipSelections: clipSelections(false),
         transitionSeconds: 0.3,
       })
       .then((value) => {
@@ -157,12 +180,7 @@ export function ShortsStudio({ project, onClose }: Props) {
           videoCodec: "H265_QSV",
           lowMemorySegmented,
           orderedAssetIds: segments.map((item) => item.assetId),
-          clipSelections: segments.map((item) => ({
-            assetId: item.assetId,
-            inMs: item.inMs,
-            outMs: item.outMs,
-            introSegmentId: item.id,
-          })),
+          clipSelections: clipSelections(false),
           transitionSeconds: 0.3,
         });
         if (!isCurrent()) return;
@@ -189,12 +207,7 @@ export function ShortsStudio({ project, onClose }: Props) {
       const completed = await window.sourceApp.startConcatRender({
         outputToken: output.token,
         orderedAssetIds: segments.map((item) => item.assetId),
-        clipSelections: segments.map((item) => ({
-          assetId: item.assetId,
-          inMs: item.inMs,
-          outMs: item.outMs,
-          introSegmentId: item.id,
-        })),
+        clipSelections: clipSelections(true),
         transitionSeconds: 0.3,
         resolution,
         videoCodec: "H265_QSV",
@@ -222,6 +235,37 @@ export function ShortsStudio({ project, onClose }: Props) {
     }
   };
 
+  const fitToLimit = () => {
+    const kept = [...segments];
+    const total = (items: IntroSuggestion[]) =>
+      items.reduce((sum, item) => sum + item.outMs - item.inMs, 0) - Math.max(0, items.length - 1) * 300;
+    while (kept.length > 1 && total(kept) > limit * 1000) kept.pop();
+    setSegments(kept);
+  };
+
+  /** Why the export button is unavailable; shown next to it so the reason is never off-screen. */
+  const blockedReason = busy
+    ? undefined
+    : !segments.length
+      ? "尚未選擇任何片段，請先到片頭頁確認片段。"
+      : durationMs > limit * 1000
+        ? `目前選定 ${formatDuration(durationMs)}，超過 ${limit} 秒上限 ${formatDuration(durationMs - limit * 1000)}。請排除片段，或改選 180 秒。`
+        : estimate?.canRender === false
+          ? (estimate.warning ?? "資源檢查未通過，無法輸出。")
+          : !output && !checking
+            ? "尚未取得輸出位置，請稍後再試。"
+            : undefined;
+
+  const toggleFraming = (segment: IntroSuggestion) => {
+    const next = editingId === segment.id ? undefined : segment.id;
+    setEditingId(next);
+    if (!next || thumbnails[segment.id] || !window.sourceApp.ensureIntroThumbnail) return;
+    void window.sourceApp
+      .ensureIntroThumbnail(segment.assetId, segment.inMs, segment.outMs)
+      .then((thumbnail) => setThumbnails((current) => ({ ...current, [segment.id]: thumbnail.url })))
+      .catch(() => undefined);
+  };
+
   const startLabel = busy
     ? "輸出中…"
     : checking
@@ -239,9 +283,23 @@ export function ShortsStudio({ project, onClose }: Props) {
       busy={busy}
       footer={
         <>
-          <p className="ui-modal__footer-note">
-            用途：Shorts。成品會列入共用輸出歷史；不會自動上傳，也不會改動來源檔。
-          </p>
+          {blockedReason ? (
+            <p className="ui-modal__footer-note shorts-blocked-reason" role="status">
+              無法輸出：{blockedReason}
+              {durationMs > limit * 1000 && segments.length > 1 && (
+                <>
+                  {" "}
+                  <button type="button" className="btn btn--secondary btn--sm" onClick={fitToLimit}>
+                    自動排除最後片段至上限內
+                  </button>
+                </>
+              )}
+            </p>
+          ) : (
+            <p className="ui-modal__footer-note">
+              用途：Shorts。成品會列入共用輸出歷史；不會自動上傳，也不會改動來源檔。
+            </p>
+          )}
           <button className="btn btn--secondary btn--md" type="button" onClick={onClose}>
             完成
           </button>
@@ -343,6 +401,15 @@ export function ShortsStudio({ project, onClose }: Props) {
                   <div className="shorts-segment-actions">
                     <button
                       type="button"
+                      className={`btn btn--secondary btn--sm${editingId === segment.id ? " is-selected" : ""}`}
+                      aria-expanded={editingId === segment.id}
+                      disabled={busy}
+                      onClick={() => toggleFraming(segment)}
+                    >
+                      {isDefaultShortsFraming(framings[segment.id]) ? "調整畫面" : "畫面已調整"}
+                    </button>
+                    <button
+                      type="button"
                       className="btn btn--quiet btn--icon btn--sm"
                       aria-label="上移"
                       title="上移"
@@ -365,11 +432,24 @@ export function ShortsStudio({ project, onClose }: Props) {
                       type="button"
                       className="btn btn--danger btn--sm"
                       disabled={busy}
-                      onClick={() => setSegments((current) => current.filter((item) => item.id !== segment.id))}
+                      onClick={() => {
+                        setSegments((current) => current.filter((item) => item.id !== segment.id));
+                        setEditingId((current) => (current === segment.id ? undefined : current));
+                      }}
                     >
                       排除
                     </button>
                   </div>
+                  {editingId === segment.id && (
+                    <ShortsFramingEditor
+                      fileName={asset?.fileName ?? segment.fileName}
+                      thumbnailUrl={thumbnails[segment.id]}
+                      source={sourceSize(asset)}
+                      value={framings[segment.id] ?? DEFAULT_SHORTS_FRAMING}
+                      disabled={busy}
+                      onChange={(next) => setFramings((current) => ({ ...current, [segment.id]: next }))}
+                    />
+                  )}
                 </article>
               );
             })}

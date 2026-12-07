@@ -34,6 +34,7 @@ import type {
   TemporaryArtifactInventory,
   TemporaryArtifactInventoryItem,
   SystemResourceSnapshot,
+  ShortsFraming,
 } from "../../shared/domain";
 import {
   DEFAULT_AUDIO_PROTECTION_OPTIONS,
@@ -41,6 +42,8 @@ import {
   DEFAULT_ZOOM_ENHANCEMENT_PRESET,
 } from "../../shared/domain";
 import { colorPreset } from "../../shared/color-presets";
+import { fitMainStartFontSize } from "../../shared/main-start-text-fit";
+import { normalizeShortsFraming } from "../../shared/shorts-framing";
 import {
   DEFAULT_INTRO_TARGET_DURATION_MS,
   DEFAULT_SOURCE_AUDIO_VOLUME_PERCENT,
@@ -142,6 +145,8 @@ export interface ConcatInput {
   volumeSegments?: VolumeSegment[];
   colorFilters?: string[];
   zoomSegments?: ZoomSegment[];
+  /** Shorts only: scale/offset of the foreground video over the blurred 9:16 canvas. */
+  shortsFraming?: ShortsFraming;
   mainStartCard?: MainStartCardOptions & {
     sourceDurationMs: number;
     line1TextFilePath: string;
@@ -559,12 +564,26 @@ export function buildConcatFilterGraph(
       filters.push(
         `[pbg${index}]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},boxblur=luma_radius=min(h\\,w)/30:luma_power=1[blur${index}]`,
       );
-      filters.push(
-        `[pfg${index}]scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2[front${index}]`,
-      );
-      filters.push(
-        `[blur${index}][front${index}]overlay=(W-w)/2:(H-h)/2${colorChain},setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[${baseVideoLabel}]`,
-      );
+      const framing = portrait ? input.shortsFraming : undefined;
+      if (framing) {
+        // Same "fit inside the canvas" size as the default, multiplied by the user's scale in one
+        // resampling step so enlarged frames stay sharp. Overlay crops whatever leaves the canvas.
+        const fit = `min(${width}/iw,${height}/ih)`; // inside single quotes, so a plain comma is safe
+        const factor = ffmpegNumber(framing.scalePercent / 100);
+        filters.push(
+          `[pfg${index}]scale=w='max(2,trunc(${fit}*iw*${factor}/2)*2)':h='max(2,trunc(${fit}*ih*${factor}/2)*2)'[front${index}]`,
+        );
+        filters.push(
+          `[blur${index}][front${index}]overlay=x='(W-w)/2+(${ffmpegNumber(framing.offsetXPercent / 100)})*W':y='(H-h)/2+(${ffmpegNumber(framing.offsetYPercent / 100)})*H'${colorChain},setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[${baseVideoLabel}]`,
+        );
+      } else {
+        filters.push(
+          `[pfg${index}]scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2[front${index}]`,
+        );
+        filters.push(
+          `[blur${index}][front${index}]overlay=(W-w)/2:(H-h)/2${colorChain},setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[${baseVideoLabel}]`,
+        );
+      }
     } else {
       filters.push(
         `[${sourceVideoLabel}]fps=30000/1001,scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:black${colorChain},setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[${baseVideoLabel}]`,
@@ -610,8 +629,20 @@ export function buildConcatFilterGraph(
     if (input.mainStartCard) {
       const card = input.mainStartCard;
       const scale = height / 1080;
-      const line1Size = Math.max(18, Math.round(card.line1FontSize1080p * scale));
-      const line2Size = Math.max(16, Math.round(card.line2FontSize1080p * scale));
+      // drawtext never wraps or shrinks, so reduce the size until each line fits inside the frame.
+      const frameWidth1080p = width / scale;
+      const line1Size = Math.max(
+        12,
+        Math.round(
+          fitMainStartFontSize({ text: card.line1, fontSize1080p: card.line1FontSize1080p, frameWidth1080p }) * scale,
+        ),
+      );
+      const line2Size = Math.max(
+        12,
+        Math.round(
+          fitMainStartFontSize({ text: card.line2, fontSize1080p: card.line2FontSize1080p, frameWidth1080p }) * scale,
+        ),
+      );
       const lineGap = Math.max(25, Math.round(card.lineGap1080p * scale));
       const shadow = Math.max(2, Math.round(4 * scale));
       const fontPath = escapeFfmpegFilterPath(card.fontFilePath);
@@ -2999,6 +3030,9 @@ export class ConcatRenderService {
         volumeSegments: asset.volumeSegments ?? [],
         zoomSegments: asset.zoomSegments ?? [],
         colorFilters: applyColor ? [...selectedColorPreset.ffmpegFilters] : [],
+        ...(purpose === "SHORTS" && request.shortsPortrait
+          ? { shortsFraming: normalizeShortsFraming(request.clipSelections?.[index]?.shortsFraming) }
+          : {}),
       };
     });
     if (mainStartCard && mainStartTextPaths) {

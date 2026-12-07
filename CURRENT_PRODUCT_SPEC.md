@@ -1,4 +1,4 @@
-# Current Product Spec — v0.88.0
+# Current Product Spec — v0.89.0
 
 ## v0.88 Continuous Subtitle Review Contract
 
