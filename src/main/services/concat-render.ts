@@ -70,6 +70,12 @@ import { sanitizeAudioProtectionOptions, sanitizeBgmScopeSelection } from "./use
 import { ClipSilenceDetector, type SilenceDetector } from "./silence-detection";
 import { usesBlurredCanvas } from "../../shared/output-canvas";
 import { uncoveredIntervals } from "../../shared/audio-coverage";
+import {
+  OUTPUT_FRAME_SECONDS,
+  planRenderSegments,
+  type RenderSegment,
+  type SegmentedRenderPlan,
+} from "../../shared/segmented-render-plan";
 import { RenderCheckpointStore, type RenderCheckpointRecord } from "./render-checkpoint";
 import { registerChild } from "./child-registry";
 import { StageProgressTracker } from "./stage-progress";
@@ -184,6 +190,12 @@ export interface ConcatFilterBuildOptions {
   hardwareDecodedInputIndexes?: ReadonlySet<number>;
   /** Canonical independent SFX events; indexes follow visual, legacy shutter and BGM inputs. */
   timedSfxInputs?: InsertionSfxEvent[];
+  /** Build only the picture or only the sound chain; the other output label is "". */
+  streams?: "VIDEO" | "AUDIO";
+  /** Anchor the output frame grid at each input's seek point, so a mid-clip seek lands on the same frames. */
+  fpsStartTimeZero?: boolean;
+  /** The first input starts this much after its timeline position; transitions move earlier by the same amount. */
+  firstInputLagSeconds?: number;
 }
 
 type HardwareDecodeBackend = "QSV" | "CUDA";
@@ -203,6 +215,8 @@ export const LOW_MEMORY_MAX_FILTER_INPUTS = 6;
 export const AUTO_DUB_MINIMUM_GAP_MS = 1_000;
 /** Checkpoint label for reduction-stage audio; validated against the probed codec on resume. */
 export const INTERMEDIATE_AUDIO_FORMAT = "FLAC 48 kHz stereo";
+/** Single-pass segments aim at about one minute of output each (1800 frames at 29.97 fps). */
+export const SINGLE_PASS_TARGET_SEGMENT_FRAMES = 1_800;
 
 export function groupLowMemoryInputs(
   inputs: ConcatInput[],
@@ -527,105 +541,113 @@ export function buildConcatFilterGraph(
 
   const { width, height } = outputDimensions(resolution, portrait);
   const filters: string[] = [];
+  const wantVideo = options.streams !== "AUDIO";
+  const wantAudio = options.streams !== "VIDEO";
+  const fps = options.fpsStartTimeZero ? "fps=30000/1001:start_time=0" : "fps=30000/1001";
   inputs.forEach((input, index) => {
-    const colorChain = !inputsAreNormalized && input.colorFilters?.length ? `,${input.colorFilters.join(",")}` : "";
-    const zooms = inputsAreNormalized || input.isImage || input.mainStartCard ? [] : localZoomSegments(input);
-    const baseVideoLabel = zooms.length || input.mainStartCard ? `vbase${index}` : `v${index}`;
-    const hardwareDecoded = options.hardwareDecodedInputIndexes?.has(index) === true;
-    let sourceVideoLabel = hardwareDecoded ? `vdownload${index}` : `${index}:v:0`;
-    if (hardwareDecoded) filters.push(`[${index}:v:0]hwdownload,format=nv12[${sourceVideoLabel}]`);
-    const orientationFilter =
-      !inputsAreNormalized && !input.isImage
-        ? orientationNormalizationFilter(input.orientationRotationDegrees)
-        : undefined;
-    if (orientationFilter) {
-      const orientedLabel = `voriented${index}`;
-      filters.push(`[${sourceVideoLabel}]${orientationFilter}[${orientedLabel}]`);
-      sourceVideoLabel = orientedLabel;
-    }
-    // QSV downloads NV12 (semi-planar chroma). Convert once to the canonical
-    // planar CPU format before split/scale/boxblur. This prevents a successful
-    // hardware decode from leaking a corrupt UV surface into only one blurred
-    // background branch while the centered foreground still looks valid.
-    if (hardwareDecoded) {
-      const canonicalLabel = `vplanar${index}`;
-      filters.push(`[${sourceVideoLabel}]format=yuv420p[${canonicalLabel}]`);
-      sourceVideoLabel = canonicalLabel;
-    }
-    if (inputsAreNormalized) {
-      // Leaf stages already produced exact output resolution/FPS/SAR/pixel format.
-      // Repeating scale/fps/pad on every reduction level wastes CPU and buffer memory.
-      filters.push(`[${sourceVideoLabel}]setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[${baseVideoLabel}]`);
-    } else if (
-      !inputsAreNormalized &&
-      usesBlurredCanvas(Boolean(input.isPortrait), portrait ? "PORTRAIT_9_16" : "LANDSCAPE_16_9")
-    ) {
-      filters.push(`[${sourceVideoLabel}]fps=30000/1001,split=2[pbg${index}][pfg${index}]`);
-      filters.push(
-        `[pbg${index}]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},boxblur=luma_radius=min(h\\,w)/30:luma_power=1[blur${index}]`,
-      );
-      filters.push(
-        `[pfg${index}]scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2[front${index}]`,
-      );
-      filters.push(
-        `[blur${index}][front${index}]overlay=(W-w)/2:(H-h)/2${colorChain},setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[${baseVideoLabel}]`,
-      );
-    } else {
-      filters.push(
-        `[${sourceVideoLabel}]fps=30000/1001,scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:black${colorChain},setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[${baseVideoLabel}]`,
-      );
-    }
-    if (zooms.length) {
-      const zoom = zoomExpression(zooms, (segment) => segment.zoomPercent / 100, 1);
-      const centerX = zoomExpression(zooms, (segment) => segment.centerXPercent / 100, 0.5);
-      const centerY = zoomExpression(zooms, (segment) => segment.centerYPercent / 100, 0.5);
-      let beforeZoomLabel = baseVideoLabel;
-      zooms.forEach((segment, segmentIndex) => {
-        const preset = segment.enhancementPreset ?? DEFAULT_ZOOM_ENHANCEMENT_PRESET;
-        if (preset === "OFF") return;
-        const nextLabel = `vdenoise${index}_${segmentIndex}`;
-        const timing = `between(t,${ffmpegNumber(segment.localStartSeconds)},${ffmpegNumber(segment.localEndSeconds)})`;
+    if (wantVideo) {
+      const colorChain = !inputsAreNormalized && input.colorFilters?.length ? `,${input.colorFilters.join(",")}` : "";
+      const zooms = inputsAreNormalized || input.isImage || input.mainStartCard ? [] : localZoomSegments(input);
+      const baseVideoLabel = zooms.length || input.mainStartCard ? `vbase${index}` : `v${index}`;
+      const hardwareDecoded = options.hardwareDecodedInputIndexes?.has(index) === true;
+      let sourceVideoLabel = hardwareDecoded ? `vdownload${index}` : `${index}:v:0`;
+      if (hardwareDecoded) filters.push(`[${index}:v:0]hwdownload,format=nv12[${sourceVideoLabel}]`);
+      const orientationFilter =
+        !inputsAreNormalized && !input.isImage
+          ? orientationNormalizationFilter(input.orientationRotationDegrees)
+          : undefined;
+      if (orientationFilter) {
+        const orientedLabel = `voriented${index}`;
+        filters.push(`[${sourceVideoLabel}]${orientationFilter}[${orientedLabel}]`);
+        sourceVideoLabel = orientedLabel;
+      }
+      // QSV downloads NV12 (semi-planar chroma). Convert once to the canonical
+      // planar CPU format before split/scale/boxblur. This prevents a successful
+      // hardware decode from leaking a corrupt UV surface into only one blurred
+      // background branch while the centered foreground still looks valid.
+      if (hardwareDecoded) {
+        const canonicalLabel = `vplanar${index}`;
+        filters.push(`[${sourceVideoLabel}]format=yuv420p[${canonicalLabel}]`);
+        sourceVideoLabel = canonicalLabel;
+      }
+      if (inputsAreNormalized) {
+        // Leaf stages already produced exact output resolution/FPS/SAR/pixel format.
+        // Repeating scale/fps/pad on every reduction level wastes CPU and buffer memory.
+        filters.push(`[${sourceVideoLabel}]setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[${baseVideoLabel}]`);
+      } else if (
+        !inputsAreNormalized &&
+        usesBlurredCanvas(Boolean(input.isPortrait), portrait ? "PORTRAIT_9_16" : "LANDSCAPE_16_9")
+      ) {
+        filters.push(`[${sourceVideoLabel}]${fps},split=2[pbg${index}][pfg${index}]`);
         filters.push(
-          `[${beforeZoomLabel}]${ZOOM_ENHANCEMENT_FILTERS[preset].denoise}:enable='${timing}'[${nextLabel}]`,
+          `[pbg${index}]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},boxblur=luma_radius=min(h\\,w)/30:luma_power=1[blur${index}]`,
         );
-        beforeZoomLabel = nextLabel;
-      });
-      const hasSharpen = zooms.some(
-        (segment) => (segment.enhancementPreset ?? DEFAULT_ZOOM_ENHANCEMENT_PRESET) !== "OFF",
-      );
-      const zoomOutputLabel = hasSharpen ? `vzoom${index}` : `v${index}`;
-      filters.push(
-        `[${beforeZoomLabel}]zoompan=z='${zoom}':x='(iw-iw/zoom)*${centerX}':y='(ih-ih/zoom)*${centerY}':d=1:s=${width}x${height}:fps=30000/1001,setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[${zoomOutputLabel}]`,
-      );
-      let afterZoomLabel = zoomOutputLabel;
-      const sharpened = zooms.filter(
-        (segment) => (segment.enhancementPreset ?? DEFAULT_ZOOM_ENHANCEMENT_PRESET) !== "OFF",
-      );
-      sharpened.forEach((segment, segmentIndex) => {
-        const preset = (segment.enhancementPreset ?? DEFAULT_ZOOM_ENHANCEMENT_PRESET) as Exclude<
-          ZoomEnhancementPreset,
-          "OFF"
-        >;
-        const nextLabel = segmentIndex === sharpened.length - 1 ? `v${index}` : `vsharpen${index}_${segmentIndex}`;
-        const timing = `between(t,${ffmpegNumber(segment.localStartSeconds)},${ffmpegNumber(segment.localEndSeconds)})`;
-        filters.push(`[${afterZoomLabel}]${ZOOM_ENHANCEMENT_FILTERS[preset].sharpen}:enable='${timing}'[${nextLabel}]`);
-        afterZoomLabel = nextLabel;
-      });
+        filters.push(
+          `[pfg${index}]scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2[front${index}]`,
+        );
+        filters.push(
+          `[blur${index}][front${index}]overlay=(W-w)/2:(H-h)/2${colorChain},setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[${baseVideoLabel}]`,
+        );
+      } else {
+        filters.push(
+          `[${sourceVideoLabel}]${fps},scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:black${colorChain},setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[${baseVideoLabel}]`,
+        );
+      }
+      if (zooms.length) {
+        const zoom = zoomExpression(zooms, (segment) => segment.zoomPercent / 100, 1);
+        const centerX = zoomExpression(zooms, (segment) => segment.centerXPercent / 100, 0.5);
+        const centerY = zoomExpression(zooms, (segment) => segment.centerYPercent / 100, 0.5);
+        let beforeZoomLabel = baseVideoLabel;
+        zooms.forEach((segment, segmentIndex) => {
+          const preset = segment.enhancementPreset ?? DEFAULT_ZOOM_ENHANCEMENT_PRESET;
+          if (preset === "OFF") return;
+          const nextLabel = `vdenoise${index}_${segmentIndex}`;
+          const timing = `between(t,${ffmpegNumber(segment.localStartSeconds)},${ffmpegNumber(segment.localEndSeconds)})`;
+          filters.push(
+            `[${beforeZoomLabel}]${ZOOM_ENHANCEMENT_FILTERS[preset].denoise}:enable='${timing}'[${nextLabel}]`,
+          );
+          beforeZoomLabel = nextLabel;
+        });
+        const hasSharpen = zooms.some(
+          (segment) => (segment.enhancementPreset ?? DEFAULT_ZOOM_ENHANCEMENT_PRESET) !== "OFF",
+        );
+        const zoomOutputLabel = hasSharpen ? `vzoom${index}` : `v${index}`;
+        filters.push(
+          `[${beforeZoomLabel}]zoompan=z='${zoom}':x='(iw-iw/zoom)*${centerX}':y='(ih-ih/zoom)*${centerY}':d=1:s=${width}x${height}:fps=30000/1001,setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[${zoomOutputLabel}]`,
+        );
+        let afterZoomLabel = zoomOutputLabel;
+        const sharpened = zooms.filter(
+          (segment) => (segment.enhancementPreset ?? DEFAULT_ZOOM_ENHANCEMENT_PRESET) !== "OFF",
+        );
+        sharpened.forEach((segment, segmentIndex) => {
+          const preset = (segment.enhancementPreset ?? DEFAULT_ZOOM_ENHANCEMENT_PRESET) as Exclude<
+            ZoomEnhancementPreset,
+            "OFF"
+          >;
+          const nextLabel = segmentIndex === sharpened.length - 1 ? `v${index}` : `vsharpen${index}_${segmentIndex}`;
+          const timing = `between(t,${ffmpegNumber(segment.localStartSeconds)},${ffmpegNumber(segment.localEndSeconds)})`;
+          filters.push(
+            `[${afterZoomLabel}]${ZOOM_ENHANCEMENT_FILTERS[preset].sharpen}:enable='${timing}'[${nextLabel}]`,
+          );
+          afterZoomLabel = nextLabel;
+        });
+      }
+      if (input.mainStartCard) {
+        const card = input.mainStartCard;
+        const scale = height / 1080;
+        const line1Size = Math.max(18, Math.round(card.line1FontSize1080p * scale));
+        const line2Size = Math.max(16, Math.round(card.line2FontSize1080p * scale));
+        const lineGap = Math.max(25, Math.round(card.lineGap1080p * scale));
+        const shadow = Math.max(2, Math.round(4 * scale));
+        const fontPath = escapeFfmpegFilterPath(card.fontFilePath);
+        const line1Path = escapeFfmpegFilterPath(card.line1TextFilePath);
+        const line2Path = escapeFfmpegFilterPath(card.line2TextFilePath);
+        filters.push(
+          `[${baseVideoLabel}]tpad=stop_mode=clone:stop_duration=7,trim=duration=${ffmpegNumber(input.durationMs / 1000)},drawbox=x=0:y=0:w=iw:h=ih:color=black@${ffmpegNumber(card.overlayOpacityPercent / 100)}:t=fill,drawtext=fontfile='${fontPath}':textfile='${line1Path}':expansion=none:fontcolor=white:fontsize=${line1Size}:x=(w-text_w)/2:y=(h-text_h)/2-${Math.round(lineGap / 2)}:shadowcolor=black@0.85:shadowx=${shadow}:shadowy=${shadow},drawtext=fontfile='${fontPath}':textfile='${line2Path}':expansion=none:fontcolor=white:fontsize=${line2Size}:x=(w-text_w)/2:y=(h-text_h)/2+${Math.round(lineGap / 2)}:shadowcolor=black@0.85:shadowx=${shadow}:shadowy=${shadow},setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v${index}]`,
+        );
+      }
     }
-    if (input.mainStartCard) {
-      const card = input.mainStartCard;
-      const scale = height / 1080;
-      const line1Size = Math.max(18, Math.round(card.line1FontSize1080p * scale));
-      const line2Size = Math.max(16, Math.round(card.line2FontSize1080p * scale));
-      const lineGap = Math.max(25, Math.round(card.lineGap1080p * scale));
-      const shadow = Math.max(2, Math.round(4 * scale));
-      const fontPath = escapeFfmpegFilterPath(card.fontFilePath);
-      const line1Path = escapeFfmpegFilterPath(card.line1TextFilePath);
-      const line2Path = escapeFfmpegFilterPath(card.line2TextFilePath);
-      filters.push(
-        `[${baseVideoLabel}]tpad=stop_mode=clone:stop_duration=7,trim=duration=${ffmpegNumber(input.durationMs / 1000)},drawbox=x=0:y=0:w=iw:h=ih:color=black@${ffmpegNumber(card.overlayOpacityPercent / 100)}:t=fill,drawtext=fontfile='${fontPath}':textfile='${line1Path}':expansion=none:fontcolor=white:fontsize=${line1Size}:x=(w-text_w)/2:y=(h-text_h)/2-${Math.round(lineGap / 2)}:shadowcolor=black@0.85:shadowx=${shadow}:shadowy=${shadow},drawtext=fontfile='${fontPath}':textfile='${line2Path}':expansion=none:fontcolor=white:fontsize=${line2Size}:x=(w-text_w)/2:y=(h-text_h)/2+${Math.round(lineGap / 2)}:shadowcolor=black@0.85:shadowx=${shadow}:shadowy=${shadow},setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v${index}]`,
-      );
-    }
+    if (!wantAudio) return;
     if (input.isImage && input.photoSoundEnabled && input.photoSoundInputIndex !== undefined) {
       filters.push(
         `[${input.photoSoundInputIndex}:a:0]aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,volume=0.7,apad,atrim=duration=${ffmpegNumber(input.durationMs / 1000)},asetpts=PTS-STARTPTS[a${index}]`,
@@ -686,7 +708,7 @@ export function buildConcatFilterGraph(
     }
   });
 
-  let accumulatedSeconds = inputs[0].durationMs / 1000;
+  let accumulatedSeconds = inputs[0].durationMs / 1000 - (options.firstInputLagSeconds ?? 0);
   let videoOutputLabel = "v0";
   let audioOutputLabel = "a0";
   for (let index = 1; index < inputs.length; index += 1) {
@@ -695,18 +717,20 @@ export function buildConcatFilterGraph(
     const cardTransition =
       inputs[index].mainStartCard?.transitionStyle ?? inputs[index - 1].mainStartCard?.transitionStyle;
     if (cardTransition === "HARD_CUT") {
-      filters.push(`[${videoOutputLabel}][v${index}]concat=n=2:v=1:a=0[${nextVideoLabel}]`);
-      filters.push(`[${audioOutputLabel}][a${index}]concat=n=2:v=0:a=1[${nextAudioLabel}]`);
+      if (wantVideo) filters.push(`[${videoOutputLabel}][v${index}]concat=n=2:v=1:a=0[${nextVideoLabel}]`);
+      if (wantAudio) filters.push(`[${audioOutputLabel}][a${index}]concat=n=2:v=0:a=1[${nextAudioLabel}]`);
       accumulatedSeconds += inputs[index].durationMs / 1000;
     } else {
       const offset = accumulatedSeconds - transitionSeconds;
       const transitionName = cardTransition === "FADE_BLACK" ? "fadeblack" : "fade";
-      filters.push(
-        `[${videoOutputLabel}][v${index}]xfade=transition=${transitionName}:duration=${ffmpegNumber(transitionSeconds)}:offset=${ffmpegNumber(offset)}[${nextVideoLabel}]`,
-      );
-      filters.push(
-        `[${audioOutputLabel}][a${index}]acrossfade=d=${ffmpegNumber(transitionSeconds)}:c1=tri:c2=tri[${nextAudioLabel}]`,
-      );
+      if (wantVideo)
+        filters.push(
+          `[${videoOutputLabel}][v${index}]xfade=transition=${transitionName}:duration=${ffmpegNumber(transitionSeconds)}:offset=${ffmpegNumber(offset)}[${nextVideoLabel}]`,
+        );
+      if (wantAudio)
+        filters.push(
+          `[${audioOutputLabel}][a${index}]acrossfade=d=${ffmpegNumber(transitionSeconds)}:c1=tri:c2=tri[${nextAudioLabel}]`,
+        );
       accumulatedSeconds += inputs[index].durationMs / 1000 - transitionSeconds;
     }
     videoOutputLabel = nextVideoLabel;
@@ -714,6 +738,15 @@ export function buildConcatFilterGraph(
   }
 
   const expectedDurationMs = Math.round(accumulatedSeconds * 1000);
+  if (!wantAudio)
+    return {
+      filterGraph: filters.join(";"),
+      videoOutputLabel,
+      audioOutputLabel: "",
+      expectedDurationMs,
+      width,
+      height,
+    };
   const originalAudioLabel = audioOutputLabel;
   const bgmLabels: string[] = [];
   bgmInputs.forEach((track, bgmIndex) => {
@@ -775,12 +808,110 @@ export function buildConcatFilterGraph(
 
   return {
     filterGraph: filters.join(";"),
-    videoOutputLabel,
+    videoOutputLabel: wantVideo ? videoOutputLabel : "",
     audioOutputLabel,
     expectedDurationMs,
     width,
     height,
   };
+}
+
+/** A clip may hold a segment cut only when its picture chain has no time-dependent filters. */
+function segmentCuttable(input: ConcatInput): boolean {
+  return !input.mainStartCard && (input.isImage === true || localZoomSegments(input).length === 0);
+}
+
+/** Hard cuts join clips by frame count, which the planner cannot predict, so they keep the tree render. */
+export function segmentedSinglePassEligible(inputs: ConcatInput[]): boolean {
+  return inputs.every((input) => input.mainStartCard?.transitionStyle !== "HARD_CUT");
+}
+
+export function planSegmentedRender(
+  inputs: ConcatInput[],
+  transitionSeconds: TransitionDurationSec,
+  maxClipsPerSegment: number,
+  targetSegmentFrames = SINGLE_PASS_TARGET_SEGMENT_FRAMES,
+): SegmentedRenderPlan {
+  return planRenderSegments(
+    inputs.map((input) => ({ durationMs: input.durationMs, cuttable: segmentCuttable(input) })),
+    transitionSeconds,
+    { maxClipsPerSegment, targetSegmentFrames },
+  );
+}
+
+/** The clips one segment decodes: the first is sought to the preroll start, the last stops shortly after the cut. */
+export function segmentRenderInputs(
+  inputs: ConcatInput[],
+  plan: SegmentedRenderPlan,
+  segment: RenderSegment,
+): ConcatInput[] {
+  const frameMs = OUTPUT_FRAME_SECONDS * 1000;
+  const members = inputs.slice(segment.firstClip, segment.lastClip + 1);
+  return members.map((input, index) => {
+    const seekMs = index === 0 ? segment.seekFrames * frameMs : 0;
+    let durationMs = input.durationMs - seekMs;
+    if (index === members.length - 1 && segment.endFrame !== undefined) {
+      const decodeStartFrame = plan.clipStartFrames[segment.lastClip] + (index === 0 ? segment.seekFrames : 0);
+      durationMs = Math.min(durationMs, (segment.endFrame - decodeStartFrame) * frameMs + 1_000);
+    }
+    return { ...input, startMs: (input.startMs ?? 0) + seekMs, durationMs, photoSoundEnabled: false };
+  });
+}
+
+/**
+ * Picture graph of one segment. `overlays` (subtitles, watermark) run on the
+ * global timeline: timestamps are rebuilt from the global frame index first.
+ */
+export function buildSegmentFilterGraph(
+  members: ConcatInput[],
+  segment: RenderSegment,
+  transitionSeconds: TransitionDurationSec,
+  resolution: PreviewResolution,
+  portrait: boolean,
+  overlays: string[] = [],
+): { filterGraph: string; videoOutputLabel: string } {
+  const plan = buildConcatFilterGraph(members, transitionSeconds, resolution, [], 100, portrait, undefined, {
+    streams: "VIDEO",
+    fpsStartTimeZero: true,
+    firstInputLagSeconds: segment.firstClipLagSeconds,
+  });
+  const end =
+    segment.endFrame === undefined ? "" : `:end_frame=${segment.prerollFrames + segment.endFrame - segment.startFrame}`;
+  const chain = [
+    `trim=start_frame=${segment.prerollFrames}${end}`,
+    "setpts=PTS-STARTPTS",
+    `setpts=(N+${segment.startFrame})*1001/30000/TB`,
+    ...overlays,
+    "setpts=PTS-STARTPTS",
+  ];
+  return {
+    filterGraph: `${plan.filterGraph};[${plan.videoOutputLabel}]${chain.join(",")}[vseg]`,
+    videoOutputLabel: "vseg",
+  };
+}
+
+/** Inputs of the timeline audio pass: video streams are skipped and silent/photo clips open no file. */
+export function buildAudioPassInputArguments(inputs: ConcatInput[], photoSoundPath: string | undefined): string[] {
+  return [
+    ...inputs.flatMap((input) =>
+      input.isImage || !input.hasAudio
+        ? ["-f", "lavfi", "-t", "0.1", "-i", "anullsrc=r=48000:cl=stereo"]
+        : [
+            "-ss",
+            ffmpegNumber((input.startMs ?? 0) / 1000),
+            "-t",
+            ffmpegNumber(Math.min(input.durationMs, input.mainStartCard?.sourceDurationMs ?? input.durationMs) / 1000),
+            "-vn",
+            "-i",
+            input.sourcePath,
+          ],
+    ),
+    ...inputs.filter((input) => input.photoSoundEnabled).flatMap(() => ["-i", photoSoundPath!]),
+  ];
+}
+
+export function concatListFileContent(paths: string[]): string {
+  return paths.map((item) => `file '${item.replaceAll("'", "'\\''")}'\n`).join("");
 }
 
 function parseProgressTime(line: string): number | undefined {
@@ -1144,7 +1275,7 @@ function withLocalPhotoSoundIndexes(inputs: ConcatInput[]): ConcatInput[] {
   }));
 }
 
-function buildInputArguments(
+export function buildInputArguments(
   inputs: ConcatInput[],
   photoSoundPath: string | undefined,
   bgmInputs: BgmRenderInput[],
