@@ -2413,3 +2413,123 @@ describe("concat preview integration", () => {
     45_000,
   );
 });
+
+describe("segmented render audio/video sync", () => {
+  async function beepOnsetsMs(filePath: string): Promise<number[]> {
+    const { stderr } = await runProcess("ffmpeg", [
+      "-hide_banner",
+      "-nostats",
+      "-i",
+      filePath,
+      "-map",
+      "0:a:0",
+      "-af",
+      "silencedetect=noise=-30dB:duration=0.05",
+      "-f",
+      "null",
+      "-",
+    ]);
+    // A beep is a silence_end followed by a silence_start; the trailing
+    // silence_end that silencedetect reports at end of stream is not a beep.
+    const events = [...stderr.matchAll(/silence_(start|end): ([0-9.]+)/g)].map((match) => ({
+      kind: match[1],
+      ms: Math.round(Number(match[2]) * 1000),
+    }));
+    return events
+      .filter((event, index) => event.kind === "end" && events[index + 1]?.kind === "start")
+      .map((event) => event.ms);
+  }
+
+  it.runIf(requiresFfmpeg7)(
+    "keeps reduction-stage audio aligned with the single-graph render (no per-level AAC delay)",
+    async () => {
+      const localRoot = path.join(root, "segmented-sync-case");
+      await mkdir(localRoot, { recursive: true });
+      const localStore = new ProjectStore(path.join(localRoot, "app-data"));
+      await localStore.initialize();
+      // Each clip is silent except a 100 ms beep 1.5 s into its body, well
+      // away from the 0.3 s crossfades, so every beep marks one clip start.
+      const clipPaths = await Promise.all(
+        Array.from({ length: 10 }, async (_, index) => {
+          const clipPath = path.join(localRoot, `sync-${String(index + 1).padStart(2, "0")}.mp4`);
+          await runProcess("ffmpeg", [
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x240:rate=30000/1001:duration=3",
+            "-f",
+            "lavfi",
+            "-i",
+            "aevalsrc='if(between(t,1.5,1.6),0.5*sin(2*PI*1000*t),0)':s=48000:d=3",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-shortest",
+            clipPath,
+          ]);
+          return clipPath;
+        }),
+      );
+      const localSources = new SourceService(localStore, new MediaProbe());
+      await localSources.importSelected(clipPaths);
+      await Promise.all(localStore.getProject().sources.map((asset) => localSources.ensureMetadata(asset.id)));
+      const clips = mainRenderSelections(localStore.getProject());
+      const render = (lowMemorySegmented: boolean, name: string) =>
+        new ConcatRenderService(localStore, localSources).render(
+          {
+            outputToken: name,
+            orderedAssetIds: clips.map((clip) => clip.assetId),
+            clipSelections: clips,
+            transitionSeconds: 0.3,
+            resolution: "360P",
+            videoCodec: "H264",
+            includeWatermark: false,
+            includeBgm: false,
+            lowMemorySegmented,
+            ...(lowMemorySegmented
+              ? {
+                  runtimePolicy: {
+                    mode: "LOW_MEMORY" as const,
+                    maxVisualInputsPerStage: 3,
+                    initialParallelJobs: 1,
+                    maximumParallelJobs: 1,
+                    filterComplexThreads: 1,
+                    encoderThreads: 1,
+                    systemSafetyReserveBytes: 4 * 1024 ** 3,
+                    renderRamBudgetBytes: 4 * 1024 ** 3,
+                    pauseNewStageBelowAvailableBytes: 1024 ** 3,
+                  },
+                }
+              : {}),
+          },
+          path.join(localRoot, `${name}.mp4`),
+        );
+      // 10 inputs with three per stage: 10 -> 4 -> 2 -> final, i.e. two reduction levels.
+      const segmented = await render(true, "segmented");
+      await render(false, "single-graph");
+      expect(segmented.lowMemorySegmented).toBe(true);
+      const [segmentedOnsets, singleOnsets] = await Promise.all([
+        beepOnsetsMs(path.join(localRoot, "segmented.mp4")),
+        beepOnsetsMs(path.join(localRoot, "single-graph.mp4")),
+      ]);
+      expect(segmentedOnsets).toHaveLength(clips.length);
+      expect(singleOnsets).toHaveLength(clips.length);
+      // An AAC stage generation would shift every later beep by ~21 ms.
+      segmentedOnsets.forEach((onset, index) => {
+        expect(Math.abs(onset - singleOnsets[index]), `beep ${index + 1}`).toBeLessThanOrEqual(5);
+      });
+    },
+    120_000,
+  );
+});

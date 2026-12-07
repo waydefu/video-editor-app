@@ -198,6 +198,8 @@ const TRANSITIONS = new Set<TransitionDurationSec>([0.3, 0.5, 0.7]);
 const RESOLUTION_NAMES = new Set<PreviewResolution>(OUTPUT_RESOLUTIONS);
 const MAIN_START_TRANSITIONS = new Set(["DISSOLVE", "FADE_BLACK", "HARD_CUT"] as const);
 export const LOW_MEMORY_MAX_FILTER_INPUTS = 6;
+/** Checkpoint label for reduction-stage audio; validated against the probed codec on resume. */
+export const INTERMEDIATE_AUDIO_FORMAT = "FLAC 48 kHz stereo";
 
 export function groupLowMemoryInputs(
   inputs: ConcatInput[],
@@ -2275,7 +2277,7 @@ export class ConcatRenderService {
             resolution,
             fps: "30000/1001",
             pixelFormat: "yuv420p",
-            audioFormat: "AAC 48 kHz stereo 192 kbps",
+            audioFormat: INTERMEDIATE_AUDIO_FORMAT,
           };
           checkpoint.segments.push(segment);
         } else {
@@ -2285,6 +2287,7 @@ export class ConcatRenderService {
           segment.tempLocationId = selectedLocation.locationId;
           segment.volume = selectedLocation.volume;
           segment.durationMs = stagePlan.expectedDurationMs;
+          segment.audioFormat = INTERMEDIATE_AUDIO_FORMAT;
         }
         await this.checkpoints.save(checkpoint);
         await rm(partialStagePath, { force: true });
@@ -2319,10 +2322,11 @@ export class ConcatRenderService {
                 "-1",
                 "-metadata:s:v:0",
                 "rotate=0",
+                // Lossless stage audio: AAC adds an uncompensated 1024-sample
+                // encoder delay in Matroska, so every reduction level used to
+                // shift the program audio ~21 ms later than the picture.
                 "-c:a",
-                "aac",
-                "-b:a",
-                "192k",
+                "flac",
                 "-ar",
                 "48000",
                 "-ac",

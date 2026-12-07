@@ -870,6 +870,7 @@ export class RenderCheckpointStore {
       }
       if (segment.audioFormat) {
         if (segment.audioFormat.includes("AAC") && info.audioCodec?.toLowerCase() !== "aac") return false;
+        if (segment.audioFormat.includes("FLAC") && info.audioCodec?.toLowerCase() !== "flac") return false;
         if (segment.audioFormat.includes("48 kHz") && info.audioSampleRate !== 48_000) return false;
         if (segment.audioFormat.includes("stereo") && info.audioChannels !== 2) return false;
       }
