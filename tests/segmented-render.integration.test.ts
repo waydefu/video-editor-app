@@ -90,6 +90,7 @@ describe("segmented single-pass render", () => {
     expect(plan.segments.length).toBeGreaterThan(2);
     const whole: RenderSegment = {
       startFrame: 0,
+      endFrame: plan.totalFrames,
       firstClip: 0,
       lastClip: inputs.length - 1,
       seekFrames: 0,
@@ -102,6 +103,7 @@ describe("segmented single-pass render", () => {
         plan.segments.map((segment) => frameHashes(segmentRenderInputs(inputs, plan, segment), segment)),
       )
     ).flat();
+    expect(reference).toHaveLength(plan.totalFrames);
     expect(segmented).toHaveLength(reference.length);
     const mismatched = reference.flatMap((hash, index) => (hash === segmented[index] ? [] : [index]));
     // Transition blends may differ by one rounding step (xfade progress comes from

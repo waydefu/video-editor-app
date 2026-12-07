@@ -24,8 +24,8 @@ export interface SegmentPlanClip {
 export interface RenderSegment {
   /** First global output frame of the segment. */
   startFrame: number;
-  /** Global output frame after the segment; undefined for the last segment, which runs to the end. */
-  endFrame?: number;
+  /** Global output frame after the segment. */
+  endFrame: number;
   firstClip: number;
   lastClip: number;
   /** Local frame of `firstClip` where decoding starts. */
@@ -43,6 +43,8 @@ export interface RenderSegment {
 export interface SegmentedRenderPlan {
   /** Global frame at which each clip's first frame (or its incoming transition) appears. */
   clipStartFrames: number[];
+  /** Frames that end inside the timeline, as the single-graph master encodes them. */
+  totalFrames: number;
   segments: RenderSegment[];
 }
 
@@ -51,22 +53,23 @@ export interface SegmentedRenderPlan {
  * the first output frame whose timestamp reaches the clip's offset.
  */
 export function clipStartFrames(durationsMs: number[], transitionSeconds: number): number[] {
-  return clipStartSeconds(durationsMs, transitionSeconds).map(firstFrameAtOrAfter);
+  return timelineSeconds(durationsMs, transitionSeconds).starts.map(firstFrameAtOrAfter);
 }
 
 function firstFrameAtOrAfter(seconds: number): number {
   return Math.max(0, Math.ceil(seconds / OUTPUT_FRAME_SECONDS - 1e-9));
 }
 
-/** Exact xfade offsets, accumulated in the same order as the filter graph builder. */
-function clipStartSeconds(durationsMs: number[], transitionSeconds: number): number[] {
+/** Exact xfade offsets and timeline length, accumulated in the same order as the filter graph builder. */
+function timelineSeconds(durationsMs: number[], transitionSeconds: number): { starts: number[]; total: number } {
   let accumulatedSeconds = durationsMs[0] / 1000;
-  return durationsMs.map((durationMs, index) => {
+  const starts = durationsMs.map((durationMs, index) => {
     if (index === 0) return 0;
     const startSeconds = accumulatedSeconds - transitionSeconds;
     accumulatedSeconds += durationMs / 1000 - transitionSeconds;
     return startSeconds;
   });
+  return { starts, total: accumulatedSeconds };
 }
 
 /**
@@ -79,16 +82,23 @@ export function planRenderSegments(
   transitionSeconds: number,
   limits: { maxClipsPerSegment: number; targetSegmentFrames: number },
 ): SegmentedRenderPlan {
-  const startSeconds = clipStartSeconds(
+  const timeline = timelineSeconds(
     clips.map((clip) => clip.durationMs),
     transitionSeconds,
   );
+  const startSeconds = timeline.starts;
   const starts = startSeconds.map(firstFrameAtOrAfter);
+  // The single-graph master is encoded with -shortest against exact-length
+  // audio, which keeps only frames that end inside the timeline. The picture
+  // must not outlast the audio either: a later -c:v copy -shortest pass would
+  // cut it on packet (decode-order) boundaries and drop frames.
+  const totalFrames = Math.floor(timeline.total / OUTPUT_FRAME_SECONDS + 1e-9);
   const transitionFrames = Math.ceil(transitionSeconds / OUTPUT_FRAME_SECONDS) + 1;
   const maxClips = Math.max(2, Math.floor(limits.maxClipsPerSegment));
   const segments: RenderSegment[] = [];
   let current: RenderSegment = {
     startFrame: 0,
+    endFrame: totalFrames,
     firstClip: 0,
     lastClip: 0,
     seekFrames: 0,
@@ -114,6 +124,7 @@ export function planRenderSegments(
     while ((cut - prerollFrames) % 3 !== 0) prerollFrames -= 1;
     current = {
       startFrame: cut,
+      endFrame: totalFrames,
       firstClip: clip,
       lastClip: clip,
       seekFrames: localCut - prerollFrames,
@@ -122,5 +133,5 @@ export function planRenderSegments(
     };
   }
   segments.push({ ...current, lastClip: clips.length - 1 });
-  return { clipStartFrames: starts, segments };
+  return { clipStartFrames: starts, totalFrames, segments };
 }

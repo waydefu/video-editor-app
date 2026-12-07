@@ -20,7 +20,7 @@ describe("segmented render plan", () => {
     const plan = planRenderSegments(clips, 0.5, { maxClipsPerSegment: 3, targetSegmentFrames: 10_000 });
     const transitionFrames = Math.ceil(0.5 / T) + 1;
     expect(plan.segments[0]).toMatchObject({ startFrame: 0, firstClip: 0, seekFrames: 0, prerollFrames: 0 });
-    expect(plan.segments.at(-1)!.endFrame).toBeUndefined();
+    expect(plan.segments.at(-1)!.endFrame).toBe(plan.totalFrames);
     expect(plan.segments.at(-1)!.lastClip).toBe(clips.length - 1);
     plan.segments.slice(1).forEach((segment, index) => {
       const previous = plan.segments[index];
@@ -50,7 +50,16 @@ describe("segmented render plan", () => {
   it("keeps one segment when nothing can be cut", () => {
     const clips = [3_000, 3_000, 3_000].map((durationMs) => ({ durationMs, cuttable: false }));
     expect(planRenderSegments(clips, 0.5, { maxClipsPerSegment: 2, targetSegmentFrames: 1 }).segments).toEqual([
-      { startFrame: 0, firstClip: 0, lastClip: 2, seekFrames: 0, prerollFrames: 0, firstClipLagSeconds: 0 },
+      {
+        startFrame: 0,
+        // 8.0 s timeline: 8 / T = 239.76 -> the 239 frames that end inside it
+        endFrame: 239,
+        firstClip: 0,
+        lastClip: 2,
+        seekFrames: 0,
+        prerollFrames: 0,
+        firstClipLagSeconds: 0,
+      },
     ]);
   });
 });

@@ -1371,6 +1371,12 @@ export interface ConcatRenderRequest {
   lowMemorySegmented?: boolean;
   /** Allows 3–4 adaptive workers and guarded QSV decode attempts when supported. */
   highSpeedMode?: boolean;
+  /**
+   * M4-B: render the picture master as parallel single-generation segments
+   * joined by stream copy, instead of the intermediate tree. Off by default
+   * until verified on hardware; `SCENERYWALKER_SEGMENTED_RENDER=1` also enables it.
+   */
+  segmentedSinglePass?: boolean;
   resourceProfile?: "LOW_DISK" | "BALANCED" | "HIGH_SPEED";
   maximumRenderRamGiB?: number;
   maximumRenderTempGiB?: number | "AUTO";
@@ -1994,6 +2000,8 @@ export interface ConcatRenderResult {
   highSpeedMode?: boolean;
   lowMemoryStageCount?: number;
   segmentedRender?: boolean;
+  /** Segments of the M4-B single-pass picture render; absent when the tree render was used. */
+  singlePassSegmentCount?: number;
   segmentInputLimit?: number;
   resumedSegmentCount?: number;
   attemptElapsedMs?: number;
