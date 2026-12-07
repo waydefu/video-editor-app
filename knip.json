@@ -1,0 +1,15 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "src/main/main.ts",
+    "src/main/preload.ts",
+    "src/renderer/main.tsx",
+    "scripts/*.{mjs,cjs}",
+    "tests/**/*.test.{ts,tsx}",
+    "vite.config.mts",
+    "vitest.config.mts"
+  ],
+  "project": ["src/**/*.{ts,tsx}", "scripts/**/*.{mjs,cjs}", "tests/**/*.{ts,tsx,mts}"],
+  "ignoreDependencies": ["@swc/core"],
+  "ignoreBinaries": ["ffmpeg"]
+}
