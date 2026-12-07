@@ -41,6 +41,7 @@ import type {
   SubtitleAiCheckJobSnapshot,
   SubtitleAiCheckProgress,
   SubtitleAiCheckRequest,
+  SubtitleAnalysisMode,
   SubtitleTimelineScope,
   SubtitleVisualAnalysisOptions,
   SubtitleVisualCueRegenerateRequest,
@@ -138,6 +139,7 @@ import {
   PostSuccessPowerScheduler,
 } from "./services/post-success-power";
 import { activityBlockReason } from "./services/activity-gate";
+import { createTypedIpcMain, sendIpcEvent } from "./ipc/typed";
 
 const SORT_MODES = new Set<SortMode>([
   "MANUAL_ORDER",
@@ -183,22 +185,22 @@ export function registerIpc(
   blockingWorkReason: (options?: { ignoreRenderAdmission?: boolean }) => string | undefined;
 } {
   const activity = new IpcActivityGate();
-  const ipcMain = {
-    handle: (channel: string, listener: Parameters<typeof electronIpcMain.handle>[1]) =>
+  const ipcMain = createTypedIpcMain({
+    handle: (channel, listener) =>
       electronIpcMain.handle(
         channel,
         ipcTrust.guardHandle((event, ...args) => activity.run(() => listener(event, ...args))),
       ),
     // Direct project edits must claim the same admission as longer-running import jobs:
     // a queued mutation during new/open might otherwise be applied to the replacement project.
-    handleProject: (channel: string, listener: Parameters<typeof electronIpcMain.handle>[1]) =>
+    handleProject: (channel, listener) =>
       electronIpcMain.handle(
         channel,
         ipcTrust.guardHandle((event, ...args) =>
           activity.run(() => runProjectScopedJob(store.getProjectContext(), async () => listener(event, ...args))),
         ),
       ),
-  };
+  });
   let importController: AbortController | undefined;
   let concatController: AbortController | undefined;
   const renderAdmission = new RenderAdmission();
@@ -548,16 +550,16 @@ export function registerIpc(
     }
     renderCommands.setProjectName(change.project.name);
     for (const window of BrowserWindow.getAllWindows())
-      if (!window.isDestroyed()) window.webContents.send("project:changed", change);
+      if (!window.isDestroyed()) sendIpcEvent(window.webContents, "project:changed", change);
   });
   remoteControl.setStatusListener((status) => {
     for (const window of BrowserWindow.getAllWindows())
-      if (!window.isDestroyed()) window.webContents.send("remote-control:status", status);
+      if (!window.isDestroyed()) sendIpcEvent(window.webContents, "remote-control:status", status);
   });
   const publishBackgroundJobs = () => {
     const jobs = [...backgroundJobs.values()].sort((left, right) => right.startedAt.localeCompare(left.startedAt));
     for (const window of BrowserWindow.getAllWindows())
-      if (!window.isDestroyed()) window.webContents.send("background:jobs", jobs);
+      if (!window.isDestroyed()) sendIpcEvent(window.webContents, "background:jobs", jobs);
   };
   const pruneBackgroundJobs = () => {
     const cutoff = Date.now() - 30 * 60 * 1000;
@@ -699,7 +701,7 @@ export function registerIpc(
           result.filePaths,
           controller.signal,
           (progress) => {
-            if (!event.sender.isDestroyed()) event.sender.send("import:progress", { ...progress, ...context });
+            if (!event.sender.isDestroyed()) sendIpcEvent(event.sender, "import:progress", { ...progress, ...context });
           },
           context,
         );
@@ -812,7 +814,8 @@ export function registerIpc(
       await userPreferences.setRenderTempLocations(locations);
       const primary = locations.find((item) => item.role === "PRIMARY");
       if (primary) await userPreferences.update({ renderDefaults: { renderTemporaryFolder: primary.path } });
-      return userPreferences.snapshot().renderDefaults.tempLocations;
+      // setRenderTempLocations has just stored the list; the renderer-facing API promises a non-undefined array.
+      return userPreferences.snapshot().renderDefaults.tempLocations as RenderTempLocationConfig[];
     }),
   );
   ipcMain.handle("render-temp:reveal", () => {
@@ -1133,7 +1136,7 @@ export function registerIpc(
   const publishConcatProgress = (progress: import("../shared/domain").ConcatRenderProgress) => {
     renderCommands.updateProgress(progress);
     for (const window of BrowserWindow.getAllWindows())
-      if (!window.isDestroyed()) window.webContents.send("concat:progress", progress);
+      if (!window.isDestroyed()) sendIpcEvent(window.webContents, "concat:progress", progress);
   };
 
   const withConcatController = async <T>(operation: (controller: AbortController) => Promise<T>) => {
@@ -1528,7 +1531,7 @@ export function registerIpc(
               percent: progress.total ? Math.round((progress.processed / progress.total) * 100) : 0,
               detail: progress.currentName ?? progress.phase,
             });
-            if (!event.sender.isDestroyed()) event.sender.send("intro:analysis-progress", progress);
+            if (!event.sender.isDestroyed()) sendIpcEvent(event.sender, "intro:analysis-progress", progress);
           },
           maxDurationMs,
           maxSegmentDurationMs,
@@ -1608,7 +1611,7 @@ export function registerIpc(
     try {
       const result = await aiPublishAssets.generate(options, controller.signal, (percent, detail) => {
         updateBackgroundJob(backgroundJobId, { percent, detail });
-        if (!event.sender.isDestroyed()) event.sender.send("publish:progress", { percent, detail });
+        if (!event.sender.isDestroyed()) sendIpcEvent(event.sender, "publish:progress", { percent, detail });
       });
       finishBackgroundJob(backgroundJobId, "COMPLETED", { detail: "AI 發布素材已保存" });
       return result;
@@ -1929,7 +1932,7 @@ export function registerIpc(
     event: Electron.IpcMainInvokeEvent,
     progress: SubtitleVisualAnalysisProgress,
   ) => {
-    if (!event.sender.isDestroyed()) event.sender.send("subtitle:visual-job:progress", progress);
+    if (!event.sender.isDestroyed()) sendIpcEvent(event.sender, "subtitle:visual-job:progress", progress);
   };
   const subtitlePreflight = async (
     options: SubtitleVisualAnalysisOptions,
@@ -2143,7 +2146,7 @@ export function registerIpc(
   );
 
   const publishSubtitleAiCheckProgress = (event: Electron.IpcMainInvokeEvent, progress: SubtitleAiCheckProgress) => {
-    if (!event.sender.isDestroyed()) event.sender.send("subtitle:ai-check:progress", progress);
+    if (!event.sender.isDestroyed()) sendIpcEvent(event.sender, "subtitle:ai-check:progress", progress);
   };
   const runSubtitleAiCheck = async (
     event: Electron.IpcMainInvokeEvent,
@@ -2769,7 +2772,7 @@ export function registerIpc(
         throw new Error("分析期間影片已變更；既有字幕保留，請重新分析新影片。");
       const merged = mergeSubtitleVisionDrafts(allDrafts, { durationMs, maxCharsPerLine: 60 });
       const currentProject = store.getProject();
-      const writeMode =
+      const writeMode: SubtitleAnalysisMode =
         mode === "PROJECT_AWARE" &&
         currentProject.id === project.id &&
         currentProject.timelineRevision === project.timelineRevision
@@ -2833,7 +2836,7 @@ export function registerIpc(
       if (subtitleVisualController === controller) subtitleVisualController = undefined;
     }
   };
-  const launchSubtitleVisualJob = (run: (controller: AbortController) => Promise<unknown>) => {
+  const launchSubtitleVisualJob = <T>(run: (controller: AbortController) => Promise<T>): Promise<T> => {
     if (subtitleVisualRunPromise || subtitleVisualController) throw new Error("AI 畫面字幕分析已在進行中。");
     const controller = new AbortController();
     subtitleVisualController = controller;
@@ -2984,7 +2987,7 @@ export function registerIpc(
           percent: progress.total ? Math.round((progress.processed / progress.total) * 100) : 0,
           detail: progress.currentName ?? progress.phase,
         });
-        if (!event.sender.isDestroyed()) event.sender.send("ai:analysis-progress", progress);
+        if (!event.sender.isDestroyed()) sendIpcEvent(event.sender, "ai:analysis-progress", progress);
       });
       finishBackgroundJob(backgroundJobId, "COMPLETED", { detail: "字幕草稿已保存到專案" });
       return result;
@@ -3014,7 +3017,7 @@ export function registerIpc(
           percent: progress.total ? Math.round((progress.processed / progress.total) * 100) : 0,
           detail: progress.currentName ?? progress.phase,
         });
-        if (!event.sender.isDestroyed()) event.sender.send("ai:analysis-progress", progress);
+        if (!event.sender.isDestroyed()) sendIpcEvent(event.sender, "ai:analysis-progress", progress);
       });
       finishBackgroundJob(backgroundJobId, "COMPLETED", { detail: `已產生 ${result.drafts.length} 筆待確認字幕` });
       return result;
@@ -3042,7 +3045,7 @@ export function registerIpc(
     try {
       const result = await subtitlePreviews.ensureIntro480p(includeBgm, controller.signal, (progress) => {
         updateBackgroundJob(backgroundJobId, { percent: progress.percent, detail: progress.phase });
-        if (!event.sender.isDestroyed()) event.sender.send("subtitle:preview-progress", progress);
+        if (!event.sender.isDestroyed()) sendIpcEvent(event.sender, "subtitle:preview-progress", progress);
       });
       await outputHistory.registerRender(
         {
@@ -3338,7 +3341,7 @@ export function registerIpc(
         { ...request, thumbnailPath },
         controller.signal,
         (progress) => {
-          if (!event.sender.isDestroyed()) event.sender.send("youtube:upload-progress", progress);
+          if (!event.sender.isDestroyed()) sendIpcEvent(event.sender, "youtube:upload-progress", progress);
         },
         output.validateSource,
       );

@@ -58,14 +58,18 @@ import { runSubtitleReviewQa } from "./services/subtitle-review-qa";
 import { ipcTrust } from "./services/ipc-trust";
 import { resolveRuntimeEnv } from "./services/runtime-env";
 import { isAllowedPermission } from "./services/permission-policy";
+import type { IpcPlainChannel, IpcSendChannel, IpcSendContract } from "../shared/ipc-contract";
+import { sendIpcEvent, type IpcHandler } from "./ipc/typed";
 
 // Every handler registered from this file goes through the same sender check as registerIpc's handlers.
 const ipcMain = {
-  handle: (channel: string, listener: Parameters<typeof electronIpcMain.handle>[1]) =>
+  handle: <C extends IpcPlainChannel>(channel: C, listener: IpcHandler<C>) =>
     electronIpcMain.handle(channel, ipcTrust.guardHandle(listener)),
-  on: (channel: string, listener: Parameters<typeof electronIpcMain.on>[1]) =>
-    electronIpcMain.on(channel, ipcTrust.guardOn(channel, listener)),
-  removeAllListeners: (channel: string) => electronIpcMain.removeAllListeners(channel),
+  on: <C extends IpcSendChannel>(
+    channel: C,
+    listener: (event: Electron.IpcMainEvent, ...args: IpcSendContract[C]) => unknown,
+  ) => electronIpcMain.on(channel, ipcTrust.guardOn(channel, listener as Parameters<typeof electronIpcMain.on>[1])),
+  removeAllListeners: (channel: IpcSendChannel) => electronIpcMain.removeAllListeners(channel),
 };
 
 // Dev/QA environment hooks are honoured only in unpackaged builds (plus the narrow packaged-smoke trio).
@@ -152,7 +156,7 @@ app.on("before-quit", (event) => {
     (process.platform === "win32" || renderPowerGuard.isActive || blockingWork() !== undefined)
   ) {
     event.preventDefault();
-    target.webContents.send("app:close-requested");
+    sendIpcEvent(target.webContents, "app:close-requested");
     return;
   }
   applicationQuitting = true;
@@ -194,7 +198,7 @@ function createWindow(): BrowserWindow {
   window.on("close", (event) => {
     if (automated || applicationQuitting || confirmedCloseWindowIds.delete(window.id)) return;
     event.preventDefault();
-    window.webContents.send("app:close-requested");
+    sendIpcEvent(window.webContents, "app:close-requested");
   });
   window.on("query-session-end", (event) => {
     if (renderPowerGuard.isActive || blockingWork() !== undefined) event.preventDefault();
@@ -646,14 +650,14 @@ void app.whenReady().then(async () => {
   powerMonitor.on("resume", () => postSuccessPower.onSystemResume());
   postSuccessPower.subscribe((status) => {
     for (const window of BrowserWindow.getAllWindows())
-      if (!window.isDestroyed()) window.webContents.send("power-action:status", status);
+      if (!window.isDestroyed()) sendIpcEvent(window.webContents, "power-action:status", status);
   });
   ipcMain.removeAllListeners("app:confirm-close");
   ipcMain.on("app:confirm-close", async (event) => {
     const target = BrowserWindow.fromWebContents(event.sender);
     if (!target || target.isDestroyed() || closePreparationInProgress) return;
     if (renderPowerGuard.isActive) {
-      target.webContents.send("app:close-requested");
+      sendIpcEvent(target.webContents, "app:close-requested");
       return;
     }
     // Close, armed update and power share one gate: a refused close keeps the armed update intact.
