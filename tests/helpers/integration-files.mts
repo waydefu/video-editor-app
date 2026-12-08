@@ -67,6 +67,7 @@ export const INTEGRATION_TEST_FILES: readonly string[] = [
   "tests/render-hardware.test.ts",
   "tests/render-temp-cross-volume.integration.test.ts",
   "tests/settings-transaction.test.ts",
+  "tests/source-identity.test.ts",
   "tests/source-service.test.ts",
   "tests/standalone-subtitle-store.test.ts",
   "tests/subtitle-ai-check.test.ts",

@@ -15,6 +15,9 @@ interface LocationIdentity {
   ino?: bigint;
 }
 
+/** Max in-flight realpath/stat pairs; small enough not to starve other I/O or hit EMFILE. */
+const IDENTITY_CONCURRENCY = 16;
+
 function comparableKey(value: string): string {
   return process.platform === "win32" ? value.toLocaleLowerCase("en-US") : value;
 }
@@ -65,13 +68,18 @@ export async function assertOutputPathNotProtected(
   protectedPaths: readonly ProtectedPathEntry[],
 ): Promise<void> {
   const output = await identify(outputPath);
-  for (const entry of protectedPaths) {
-    if (!entry.path) continue;
-    const protectedId = await identify(entry.path);
-    if (isSameLocation(output, protectedId)) {
-      throw new Error(
-        `輸出路徑與${entry.label}為同一檔案（或其別名、硬連結），已阻擋輸出以保護原始素材；來源檔未被修改。請選擇其他檔名或位置。`,
-      );
+  const candidates = protectedPaths.filter((entry) => entry.path);
+  // Identities are resolved with bounded concurrency, one batch at a time, then compared in the
+  // original order, so the first conflicting entry (and its error) is the same as a sequential scan.
+  for (let start = 0; start < candidates.length; start += IDENTITY_CONCURRENCY) {
+    const batch = candidates.slice(start, start + IDENTITY_CONCURRENCY);
+    const identities = await Promise.all(batch.map((entry) => identify(entry.path)));
+    for (const [index, entry] of batch.entries()) {
+      if (isSameLocation(output, identities[index])) {
+        throw new Error(
+          `輸出路徑與${entry.label}為同一檔案（或其別名、硬連結），已阻擋輸出以保護原始素材；來源檔未被修改。請選擇其他檔名或位置。`,
+        );
+      }
     }
   }
 }
