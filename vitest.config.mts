@@ -30,6 +30,9 @@ export default defineConfig({
           name: "integration",
           include: integrationInclude,
           exclude: [...configDefaults.exclude, ...rendererInclude],
+          // Real FFmpeg runs saturate the CPU. Run them after unit/renderer instead of alongside,
+          // so whole-App jsdom tests are not starved past their timeout on CI runners.
+          sequence: { groupOrder: 1 },
         },
       },
       {

@@ -32,6 +32,7 @@ npx vitest run --coverage --coverage.reportOnFailure=true --coverage.reporter=js
 重要的安全設計：
 
 - 預設 `npm test`／`npx vitest run`（CI 使用的指令）仍執行全部三個 project，沒有縮減、沒有新增 skip。
+- integration 設為 `sequence.groupOrder: 1`：unit 與 renderer 先一起跑完，再單獨跑 integration。原因：真實 FFmpeg 會吃滿 CPU，與整個 App 的 jsdom 測試同時跑時，CI 上曾讓 `App.test.tsx` 個別測試超過 5 秒逾時（main 的 `f1bb713` 與 PR #77 都出現過）。
 - integration 以「明列清單」界定，而 unit 是「其餘全部」：新增的測試檔若忘了加入清單，會落入 unit 而照樣執行，不會被默默漏掉。`tests/test-classification.test.ts` 檢查清單中的檔案存在、無重複、已排序，避免清單過時。
 - 判定準則是啟發式的（機械地依檔案內是否出現 `mkdtemp`／`tmpdir(`、是否 spawn 真實子行程、檔名是否 `.integration.`）；有些被歸入 integration 的檔案只是用暫存目錄寫幾個小檔（例如 `ai-model-catalog.test.ts`），並非真的很重。若要更細，可再從清單中調整，不影響全量執行。
 - 沒有任何測試真正啟動 Electron 本體（`electron` 只被 mock）；此處的 integration 等於「真實檔案系統／真實 ffmpeg／真實子行程」。
