@@ -32,7 +32,7 @@ npx vitest run --coverage --coverage.reportOnFailure=true --coverage.reporter=js
 重要的安全設計：
 
 - 預設 `npm test`／`npx vitest run`（CI 使用的指令）仍執行全部三個 project，沒有縮減、沒有新增 skip。
-- integration 設為 `sequence.groupOrder: 1`：unit 與 renderer 先一起跑完，再單獨跑 integration。原因：真實 FFmpeg 會吃滿 CPU，與整個 App 的 jsdom 測試同時跑時，CI 上曾讓 `App.test.tsx` 個別測試超過 5 秒逾時（main 的 `f1bb713` 與 PR #77 都出現過）。
+- integration 設為 `sequence.groupOrder: 1`：unit 與 renderer 先一起跑完，再單獨跑 integration。用意是減少真實 FFmpeg 吃滿 CPU 時對 jsdom 測試的干擾。CI 上 `App.test.tsx` 個別測試 5 秒逾時（main 的 `f1bb713` 與 PR #77 都出現過）的根因**不是**這個，而是點擊競態：輸出對話框的預估會隨非同步輸入陸續到齊而重跑，重跑期間「OK，開始輸出」按鈕暫時停用，測試若剛好在停用時點擊，點擊被忽略，`startConcatRender` 永遠不會被呼叫。CPU 越忙越容易撞上。已改用 `clickStartRender` 輔助函式：在 `waitFor` 內重試點擊，直到真的呼叫了 `startConcatRender` 為止（本機 4 核全滿負載下，原本 8 次失敗 3 次的 3 個測試連跑 6 次 0 失敗，整份檔案 2 次 102/102）。
 - integration 以「明列清單」界定，而 unit 是「其餘全部」：新增的測試檔若忘了加入清單，會落入 unit 而照樣執行，不會被默默漏掉。`tests/test-classification.test.ts` 檢查清單中的檔案存在、無重複、已排序，避免清單過時。
 - 判定準則是啟發式的（機械地依檔案內是否出現 `mkdtemp`／`tmpdir(`、是否 spawn 真實子行程、檔名是否 `.integration.`）；有些被歸入 integration 的檔案只是用暫存目錄寫幾個小檔（例如 `ai-model-catalog.test.ts`），並非真的很重。若要更細，可再從清單中調整，不影響全量執行。
 - 沒有任何測試真正啟動 Electron 本體（`electron` 只被 mock）；此處的 integration 等於「真實檔案系統／真實 ffmpeg／真實子行程」。
@@ -51,7 +51,7 @@ npx vitest run --coverage --coverage.reportOnFailure=true --coverage.reporter=js
 
 三者都與容器的 ffmpeg 6.1 行為有關，本次未調查根因（依 CLAUDE.md 不必在容器內調查）。
 
-另外：在**開啟覆蓋率**的全量執行中，3 次裡有 2 次多出第 4 個失敗 `tests/renderer/App.test.tsx > can cancel the default 60-second YouTube preparation without removing the completed MP4`；單獨執行（有／無覆蓋率）皆通過，一般全量執行也通過，疑為覆蓋率插樁拖慢造成的時間競爭，屬不穩定（flaky），未調查。
+另外：在**開啟覆蓋率**的全量執行中，3 次裡有 2 次多出第 4 個失敗 `tests/renderer/App.test.tsx > can cancel the default 60-second YouTube preparation without removing the completed MP4`；單獨執行（有／無覆蓋率）皆通過，一般全量執行也通過，該測試同樣經過「OK，開始輸出」的點擊路徑，推測是上述點擊競態在插樁變慢時顯現；改用 `clickStartRender` 後未在覆蓋率模式下重測，未確認。
 
 ### 略過（58 個）
 
@@ -86,7 +86,7 @@ npx vitest run --coverage --coverage.reportOnFailure=true --coverage.reporter=js
 ## 未量測／未做
 
 - Windows CI 上的覆蓋率與略過數（此處只在 Linux 容器）。
-- 失敗 3 個 ffmpeg 測試的根因；覆蓋率下 `App.test.tsx` 偶發失敗的根因。
+- 失敗 3 個 ffmpeg 測試的根因；覆蓋率下 `App.test.tsx` 偶發失敗是否已由 `clickStartRender` 解決（推測是，未在覆蓋率模式重測）。
 - 分類是依檔案層級；同一檔案內混合單元與整合的測試未再拆分。
 - 覆蓋率只量到「被測試載入的檔案」；從未被任何測試匯入的原始檔不在 303 個檔案內，未統計。
 - `scripts/` 內的驗證腳本、`npm run smoke` 冒煙測試不在此分類內。

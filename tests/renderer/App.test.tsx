@@ -144,6 +144,23 @@ async function answerDeleteConfirm() {
   fireEvent.click(within(confirmDialog).getByRole("button", { name: "刪除字幕" }));
 }
 
+/**
+ * The render estimate re-runs as async inputs (hardware probe, TEMP locations) arrive, and the start
+ * button is disabled while it runs. A click that lands in one of those windows is ignored, as it would
+ * be for a user, so click again until the render actually starts (startRender also guards re-entry).
+ */
+async function clickStartRender(api: AppApi, scope: Pick<typeof screen, "getByRole"> = screen): Promise<void> {
+  const before = vi.mocked(api.startConcatRender).mock.calls.length;
+  await waitFor(() => {
+    if (vi.mocked(api.startConcatRender).mock.calls.length === before) {
+      const button = scope.getByRole("button", { name: "OK，開始輸出" });
+      expect(button).toBeEnabled();
+      fireEvent.click(button);
+    }
+    expect(vi.mocked(api.startConcatRender).mock.calls.length).toBeGreaterThan(before);
+  });
+}
+
 function mockApi(initialProject: ProjectManifest = project): AppApi {
   let currentIntroSegments = structuredClone(initialProject.introSegments);
   let currentIntroTargetDurationMs = initialProject.introTargetDurationMs;
@@ -1586,7 +1603,7 @@ describe("App source workflow", () => {
     await waitFor(() => expect(confirmButton).toBeEnabled());
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "0.5秒" })));
     await act(async () => fireEvent.click(screen.getByRole("button", { name: /360p/ })));
-    await act(async () => fireEvent.click(confirmButton));
+    await clickStartRender(api);
 
     await waitFor(() =>
       expect(api.startConcatRender).toHaveBeenCalledWith({
@@ -1686,8 +1703,7 @@ describe("App source workflow", () => {
     fireEvent.click(mainScope);
     expect(mainScope).not.toBeChecked();
     expect(within(outputDialog).getByText(/提示頁前平滑淡出並停止/)).toBeInTheDocument();
-    await waitFor(() => expect(within(outputDialog).getByRole("button", { name: "OK，開始輸出" })).toBeEnabled());
-    fireEvent.click(within(outputDialog).getByRole("button", { name: "OK，開始輸出" }));
+    await clickStartRender(api, within(outputDialog));
     await waitFor(() =>
       expect(api.startConcatRender).toHaveBeenCalledWith(
         expect.objectContaining({ includeBgm: true, bgmScopes: { intro: true, main: false } }),
@@ -1709,7 +1725,7 @@ describe("App source workflow", () => {
     expect(includeMusic).toBeChecked();
     fireEvent.click(includeMusic);
     expect(includeMusic).not.toBeChecked();
-    fireEvent.click(within(dialog).getByRole("button", { name: "OK，開始輸出" }));
+    await clickStartRender(api, within(dialog));
     await waitFor(() =>
       expect(api.startConcatRender).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -1859,8 +1875,7 @@ describe("App source workflow", () => {
     const subtitleToggle = within(introOutput).getByRole("checkbox", { name: /將字幕永久嵌入/ });
     expect(subtitleToggle).toBeEnabled();
     fireEvent.click(subtitleToggle);
-    await waitFor(() => expect(within(introOutput).getByRole("button", { name: "OK，開始輸出" })).toBeEnabled());
-    fireEvent.click(within(introOutput).getByRole("button", { name: "OK，開始輸出" }));
+    await clickStartRender(api, within(introOutput));
 
     await waitFor(() =>
       expect(api.startConcatRender).toHaveBeenCalledWith(
@@ -1901,9 +1916,7 @@ describe("App source workflow", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: /選擇儲存位置/ }));
     // The chosen location replaces the automatic one; wait for it before the estimate settles.
     await screen.findByRole("button", { name: /選擇儲存位置，目前已另外指定/ });
-    const renderButton = within(dialog).getByRole("button", { name: "OK，開始輸出" });
-    await waitFor(() => expect(renderButton).toBeEnabled());
-    fireEvent.click(renderButton);
+    await clickStartRender(api, within(dialog));
     await waitFor(() =>
       expect(api.startConcatRender).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -1983,9 +1996,7 @@ describe("App source workflow", () => {
         automatic: true,
       });
     });
-    const startRender = screen.getByRole("button", { name: "OK，開始輸出" });
-    await waitFor(() => expect(startRender).toBeEnabled());
-    await act(async () => fireEvent.click(startRender));
+    await clickStartRender(api);
     expect(api.startConcatRender).toHaveBeenCalledWith(expect.objectContaining({ outputToken: "output-token" }));
     fireEvent.click(await screen.findByRole("button", { name: "上傳 YouTube 預覽" }));
     const upload = await screen.findByRole("dialog", { name: "上傳正片預覽到 YouTube" });
@@ -2094,8 +2105,7 @@ describe("App source workflow", () => {
     fireEvent.click(screen.getByRole("button", { name: /選擇儲存位置/ }));
     // The chosen location replaces the automatic one; wait for it before the estimate settles.
     await screen.findByRole("button", { name: /選擇儲存位置，目前已另外指定/ });
-    await waitFor(() => expect(screen.getByRole("button", { name: "OK，開始輸出" })).toBeEnabled());
-    fireEvent.click(screen.getByRole("button", { name: "OK，開始輸出" }));
+    await clickStartRender(api);
     fireEvent.click(await screen.findByRole("button", { name: "上傳 YouTube 預覽" }));
     const upload = await screen.findByRole("dialog", { name: "上傳正片預覽到 YouTube" });
     await waitFor(() => expect(within(upload).getByLabelText(/^影片標題/)).toHaveValue("大雪山森林漫步 #Taiwan"));
@@ -2129,8 +2139,7 @@ describe("App source workflow", () => {
     fireEvent.click(screen.getByRole("button", { name: /選擇儲存位置/ }));
     // The chosen location replaces the automatic one; wait for it before the estimate settles.
     await screen.findByRole("button", { name: /選擇儲存位置，目前已另外指定/ });
-    await waitFor(() => expect(screen.getByRole("button", { name: "OK，開始輸出" })).toBeEnabled());
-    fireEvent.click(screen.getByRole("button", { name: "OK，開始輸出" }));
+    await clickStartRender(api);
     expect(await screen.findByText(/60 秒後開啟 YouTube 上傳確認/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "取消自動上傳" }));
     expect(await screen.findByText(/已取消 60 秒自動上傳準備/)).toBeInTheDocument();
@@ -2153,8 +2162,7 @@ describe("App source workflow", () => {
     fireEvent.click(screen.getByRole("button", { name: /選擇儲存位置/ }));
     // The chosen location replaces the automatic one; wait for it before the estimate settles.
     await screen.findByRole("button", { name: /選擇儲存位置，目前已另外指定/ });
-    await waitFor(() => expect(screen.getByRole("button", { name: "OK，開始輸出" })).toBeEnabled());
-    fireEvent.click(screen.getByRole("button", { name: "OK，開始輸出" }));
+    await clickStartRender(api);
     expect(await screen.findByText("串連預覽已完成")).toBeInTheDocument();
     expect(screen.queryByText(/秒後開啟 YouTube 上傳確認/)).not.toBeInTheDocument();
     expect(api.uploadYoutubeVideo).not.toHaveBeenCalled();
@@ -2187,8 +2195,7 @@ describe("App source workflow", () => {
     fireEvent.click(screen.getByRole("button", { name: /選擇儲存位置/ }));
     // The chosen location replaces the automatic one; wait for it before the estimate settles.
     await screen.findByRole("button", { name: /選擇儲存位置，目前已另外指定/ });
-    await waitFor(() => expect(screen.getByRole("button", { name: "OK，開始輸出" })).toBeEnabled());
-    fireEvent.click(screen.getByRole("button", { name: "OK，開始輸出" }));
+    await clickStartRender(api);
     await waitFor(() =>
       expect(api.startConcatRender).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -2277,8 +2284,7 @@ describe("App source workflow", () => {
     fireEvent.click(screen.getByRole("button", { name: /選擇儲存位置/ }));
     // The chosen location replaces the automatic one; wait for it before the estimate settles.
     await screen.findByRole("button", { name: /選擇儲存位置，目前已另外指定/ });
-    await waitFor(() => expect(screen.getByRole("button", { name: "OK，開始輸出" })).toBeEnabled());
-    fireEvent.click(screen.getByRole("button", { name: "OK，開始輸出" }));
+    await clickStartRender(api);
     fireEvent.click(await screen.findByRole("button", { name: "前往 BiliBili 投稿" }));
     await waitFor(() => expect(api.openPlatformUpload).toHaveBeenCalledWith("render-job", "BILIBILI"));
     expect(await screen.findByText("已開啟官方投稿頁")).toBeInTheDocument();
@@ -2307,8 +2313,7 @@ describe("App source workflow", () => {
     fireEvent.click(screen.getByRole("button", { name: /選擇儲存位置/ }));
     // The chosen location replaces the automatic one; wait for it before the estimate settles.
     await screen.findByRole("button", { name: /選擇儲存位置，目前已另外指定/ });
-    await waitFor(() => expect(screen.getByRole("button", { name: "OK，開始輸出" })).toBeEnabled());
-    fireEvent.click(screen.getByRole("button", { name: "OK，開始輸出" }));
+    await clickStartRender(api);
     expect(await screen.findByText("已停止輸出並完成較短的可播放 MP4")).toBeInTheDocument();
     expect(screen.getByText(/安全寫完 MPEG-4 尾端並驗證可播放/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "▶ 播放完成檔" }));
