@@ -31,6 +31,7 @@ import { evaluateRenderTempPreflight, probeRenderTempLocations } from "../servic
 import { describeRenderTempLocation } from "../services/render-temp-scheduler";
 import { scanRegisteredTemporaryArtifacts } from "../services/temporary-artifact-inventory";
 import { completedRenderQualifies, PostSuccessPowerScheduler } from "../services/post-success-power";
+import { JobRegistry, type JobLifecycle, type TerminalJobState } from "../services/job-lifecycle";
 import { sendIpcEvent } from "./typed";
 
 import type { TypedIpcMain } from "./typed";
@@ -92,7 +93,7 @@ export function registerRenderIpc(deps: RenderIpcDeps): RenderIpcStatus {
   } = deps;
   const { renderAdmission, withRenderAdmission, notifyPowerSuccess } = renderCoordinator;
   const { begin: beginBackgroundJob, update: updateBackgroundJob, finish: finishBackgroundJob } = backgroundJobs;
-  let concatController: AbortController | undefined;
+  const concatJobs = new JobRegistry();
   let audioPreviewController: AbortController | undefined;
   const appWorkingSetBytes = () =>
     app.getAppMetrics().reduce((sum, metric) => sum + Math.max(0, metric.memory?.workingSetSize ?? 0) * 1024, 0);
@@ -304,7 +305,7 @@ export function registerRenderIpc(deps: RenderIpcDeps): RenderIpcStatus {
     }),
   );
   ipcMain.handle("render-temp:validate", async (_event, targetPath: string) => {
-    if (concatController || renderAdmission.busy) throw new Error("轉檔進行中，暫時不能切換 Render Temporary Folder。");
+    if (concatJobs.busy || renderAdmission.busy) throw new Error("轉檔進行中，暫時不能切換 Render Temporary Folder。");
     return validateRenderTemporaryFolder(targetPath);
   });
   ipcMain.handle("render-temp:list", async (): Promise<RenderTempLocationStatus[]> => {
@@ -321,7 +322,7 @@ export function registerRenderIpc(deps: RenderIpcDeps): RenderIpcStatus {
     );
   });
   ipcMain.handle("render-temp:choose-location", async (event) => {
-    if (concatController || renderAdmission.busy) throw new Error("轉檔進行中，暫時不能切換 Render TEMP。");
+    if (concatJobs.busy || renderAdmission.busy) throw new Error("轉檔進行中，暫時不能切換 Render TEMP。");
     const window = BrowserWindow.fromWebContents(event.sender) ?? undefined;
     const options: Electron.OpenDialogOptions = {
       title: "選擇 Render TEMP 資料夾",
@@ -433,7 +434,7 @@ export function registerRenderIpc(deps: RenderIpcDeps): RenderIpcStatus {
     renderHardware.getCapabilities(force === true),
   );
   ipcMain.handle("render-benchmark:run", async () => {
-    if (concatController || renderAdmission.busy) throw new Error("目前已有 App 轉檔進行中，效能測試不會搶用資源。");
+    if (concatJobs.busy || renderAdmission.busy) throw new Error("目前已有 App 轉檔進行中，效能測試不會搶用資源。");
     // Claim the same render admission renders use, before the first await, so a
     // second benchmark or a render cannot run alongside it.
     return withRenderAdmission(async () => {
@@ -451,19 +452,34 @@ export function registerRenderIpc(deps: RenderIpcDeps): RenderIpcStatus {
       if (!window.isDestroyed()) sendIpcEvent(window.webContents, "concat:progress", progress);
   };
 
-  const withConcatController = async <T>(operation: (controller: AbortController) => Promise<T>) => {
-    const controller = new AbortController();
-    concatController = controller;
+  const withConcatJob = async <T>(operation: (job: JobLifecycle) => Promise<T>) => {
+    const job = concatJobs.begin("CONCAT_RENDER");
     try {
-      return await operation(controller);
+      job.transition("PREFLIGHT");
+      return await operation(job);
     } finally {
-      if (concatController === controller) concatController = undefined;
+      // Normally already finished with a precise outcome; this only frees the slot if an early throw skipped it.
+      concatJobs.finish(job, "FAILED");
     }
   };
-  const assertRenderNotCancelled = (controller: AbortController) => {
-    if (controller.signal.aborted) throw new DOMException("轉檔準備已取消。", "AbortError");
+  const assertRenderNotCancelled = (job: JobLifecycle) => {
+    if (job.signal.aborted) throw new DOMException("轉檔準備已取消。", "AbortError");
   };
-  const executeConcatStartUnlocked = async (request: ConcatRenderRequest, controller: AbortController) => {
+  const concatOutcome = (error: unknown): TerminalJobState =>
+    error instanceof Error && error.name === "AbortError" ? "CANCELLED" : "FAILED";
+  // Progress from a job that is no longer the active one (late event) is dropped.
+  const concatProgressSink =
+    (job: JobLifecycle, backgroundJobId: string) => (progress: import("../../shared/domain").ConcatRenderProgress) => {
+      if (!job.isCurrent) return;
+      updateBackgroundJob(backgroundJobId, {
+        percent: progress.percent,
+        detail: progress.currentSegment ?? progress.phase,
+        attemptElapsedMs: progress.attemptElapsedMs,
+        cumulativeElapsedMs: progress.cumulativeElapsedMs,
+      });
+      publishConcatProgress(progress);
+    };
+  const executeConcatStartUnlocked = async (request: ConcatRenderRequest, job: JobLifecycle) => {
     if (!request || typeof request.outputToken !== "string") throw new Error("串連預覽要求格式無效。");
     const selectedOutput = outputTokens.get(request.outputToken);
     if (
@@ -513,7 +529,7 @@ export function registerRenderIpc(deps: RenderIpcDeps): RenderIpcStatus {
       transitionSeconds: request.transitionSeconds,
       generatedInputCount: request.mainStartCard ? 1 : 0,
     });
-    assertRenderNotCancelled(controller);
+    assertRenderNotCancelled(job);
     if (!preflight.canRender) throw new Error(preflight.warning ?? "輸出磁碟空間不足 1 GB，本次不會開始轉檔。");
     // Checkpoint metadata is small, but its initial work root must still be
     // reachable. An offline/full primary must not prevent a new C: fallback
@@ -537,6 +553,7 @@ export function registerRenderIpc(deps: RenderIpcDeps): RenderIpcStatus {
       selectedMode.diskBreakdown?.peakWorkingBytes ?? selectedMode.estimatedTemporaryBytes;
     request.estimatedFinalOutputBytes = selectedMode.estimatedOutputBytes;
     postSuccessPower.cancel("偵測到新的轉檔工作；已取消先前排定的電源動作。");
+    if (!job.transition("RUNNING")) throw new DOMException("轉檔準備已取消。", "AbortError");
     const releasePowerGuard = renderPowerGuard.acquire();
     const backgroundJobId = beginBackgroundJob("CONCAT_RENDER", "片頭／正片預覽產出");
     let successfulResult: import("../../shared/domain").ConcatRenderResult | undefined;
@@ -545,22 +562,15 @@ export function registerRenderIpc(deps: RenderIpcDeps): RenderIpcStatus {
       const result = await concatRenderer.render(
         request,
         selectedOutput.outputPath,
-        controller.signal,
-        (progress) => {
-          updateBackgroundJob(backgroundJobId, {
-            percent: progress.percent,
-            detail: progress.currentSegment ?? progress.phase,
-            attemptElapsedMs: progress.attemptElapsedMs,
-            cumulativeElapsedMs: progress.cumulativeElapsedMs,
-          });
-          publishConcatProgress(progress);
-        },
+        job.signal,
+        concatProgressSink(job, backgroundJobId),
         { allowOverwrite: selectedOutput.allowOverwrite },
       );
       await registerCompletedRender(outputHistory, result, store.getProject().name, store.getProject().id);
       finishBackgroundJob(backgroundJobId, result.cancelled ? "CANCELLED" : "COMPLETED", {
         detail: result.cancelled ? "使用者取消，已保留可播放結尾" : result.outputPath,
       });
+      concatJobs.finish(job, result.cancelled ? "CANCELLED" : "COMPLETED");
       renderCommands.markTerminal(result);
       if (!result.historyWarning && completedRenderQualifies(result)) successfulResult = result;
       return result;
@@ -570,10 +580,11 @@ export function registerRenderIpc(deps: RenderIpcDeps): RenderIpcStatus {
         error instanceof Error && error.name === "AbortError" ? "CANCELLED" : "FAILED",
         { error: error instanceof Error ? error.message : String(error) },
       );
+      concatJobs.finish(job, concatOutcome(error));
       renderCommands.markFailed(error);
       throw error;
     } finally {
-      if (concatController === controller) concatController = undefined;
+      concatJobs.finish(job, "FAILED");
       releasePowerGuard();
       if (successfulResult)
         notifyPowerSuccess(
@@ -587,10 +598,7 @@ export function registerRenderIpc(deps: RenderIpcDeps): RenderIpcStatus {
     }
   };
   const executeConcatStart = (request: ConcatRenderRequest) =>
-    withRenderAdmission(
-      () => withConcatController((controller) => executeConcatStartUnlocked(request, controller)),
-      true,
-    );
+    withRenderAdmission(() => withConcatJob((job) => executeConcatStartUnlocked(request, job)), true);
   ipcMain.handle("concat:start", (_event, request: ConcatRenderRequest) => executeConcatStart(request));
   ipcMain.handle("remote-control:prepare-render", async (_event, request: ConcatRenderRequest) => {
     if (renderAdmission.busy || admission.switching) throw new Error("目前不能準備遠端轉檔。");
@@ -677,7 +685,7 @@ export function registerRenderIpc(deps: RenderIpcDeps): RenderIpcStatus {
   ipcMain.handle(
     "render-temp:execute-artifact-actions",
     async (_event, request: ExecuteTemporaryArtifactActionsRequest) => {
-      if (concatController || renderAdmission.busy) throw new Error("轉檔進行中，不能清理或搬移 TEMP Artifact。");
+      if (concatJobs.busy || renderAdmission.busy) throw new Error("轉檔進行中，不能清理或搬移 TEMP Artifact。");
       if (!request || !Array.isArray(request.artifactIds) || !request.artifactIds.length)
         throw new Error("未選擇要處理的 TEMP Artifact。");
       // The generic inventory currently exposes protected Resume artifacts only.
@@ -708,12 +716,12 @@ export function registerRenderIpc(deps: RenderIpcDeps): RenderIpcStatus {
   ipcMain.handle("concat:discard-video-master", () =>
     withRenderAdmission(() => concatRenderer.discardReusableVideoMaster()),
   );
-  const executeConcatResumeUnlocked = async (checkpointId: string, controller: AbortController) => {
+  const executeConcatResumeUnlocked = async (checkpointId: string, job: JobLifecycle) => {
     if (typeof checkpointId !== "string" || !/^[a-f0-9-]{8,80}$/i.test(checkpointId))
       throw new Error("續轉識別碼無效。");
     const resumeDefaults = userPreferences.snapshot().renderDefaults;
     const storage = await concatRenderer.analyzeResumeStorage(checkpointId, resumeDefaults.tempLocations ?? []);
-    assertRenderNotCancelled(controller);
+    assertRenderNotCancelled(job);
     if (!storage.canResumeWithoutCleanup) {
       const shortfall = (storage.plan.shortfallBytes / 1024 ** 3).toFixed(1);
       throw new Error(
@@ -723,8 +731,9 @@ export function registerRenderIpc(deps: RenderIpcDeps): RenderIpcStatus {
       );
     }
     const offer = await concatRenderer.getResumeOffer();
-    assertRenderNotCancelled(controller);
+    assertRenderNotCancelled(job);
     postSuccessPower.cancel("偵測到新的續轉工作；已取消先前排定的電源動作。");
+    if (!job.transition("RUNNING")) throw new DOMException("轉檔準備已取消。", "AbortError");
     const releasePowerGuard = renderPowerGuard.acquire();
     const backgroundJobId = beginBackgroundJob("CONCAT_RENDER", "從 checkpoint 續轉片頭／正片預覽");
     let successfulResult: import("../../shared/domain").ConcatRenderResult | undefined;
@@ -732,16 +741,8 @@ export function registerRenderIpc(deps: RenderIpcDeps): RenderIpcStatus {
       renderCommands.markResuming(offer?.mode ?? "NORMAL");
       const result = await concatRenderer.resume(
         checkpointId,
-        controller.signal,
-        (progress) => {
-          updateBackgroundJob(backgroundJobId, {
-            percent: progress.percent,
-            detail: progress.currentSegment ?? progress.phase,
-            attemptElapsedMs: progress.attemptElapsedMs,
-            cumulativeElapsedMs: progress.cumulativeElapsedMs,
-          });
-          publishConcatProgress(progress);
-        },
+        job.signal,
+        concatProgressSink(job, backgroundJobId),
         resumeDefaults.tempLocations,
         resumeDefaults.tempLocationSelection ?? "AUTO",
       );
@@ -749,6 +750,7 @@ export function registerRenderIpc(deps: RenderIpcDeps): RenderIpcStatus {
       finishBackgroundJob(backgroundJobId, result.cancelled ? "CANCELLED" : "COMPLETED", {
         detail: result.cancelled ? "使用者取消，已清除本次續轉工作" : result.outputPath,
       });
+      concatJobs.finish(job, result.cancelled ? "CANCELLED" : "COMPLETED");
       renderCommands.markTerminal(result);
       if (!result.historyWarning && completedRenderQualifies(result)) successfulResult = result;
       return result;
@@ -758,10 +760,11 @@ export function registerRenderIpc(deps: RenderIpcDeps): RenderIpcStatus {
         error instanceof Error && error.name === "AbortError" ? "CANCELLED" : "FAILED",
         { error: error instanceof Error ? error.message : String(error) },
       );
+      concatJobs.finish(job, concatOutcome(error));
       renderCommands.markFailed(error);
       throw error;
     } finally {
-      if (concatController === controller) concatController = undefined;
+      concatJobs.finish(job, "FAILED");
       releasePowerGuard();
       if (successfulResult)
         notifyPowerSuccess(
@@ -777,11 +780,11 @@ export function registerRenderIpc(deps: RenderIpcDeps): RenderIpcStatus {
   const executeConcatResume = (checkpointId?: string) =>
     withRenderAdmission(
       () =>
-        withConcatController(async (controller) => {
+        withConcatJob(async (job) => {
           const id = checkpointId ?? (await concatRenderer.getResumeOffer())?.checkpointId;
-          assertRenderNotCancelled(controller);
+          assertRenderNotCancelled(job);
           if (!id) throw new Error("目前沒有可續轉的 checkpoint。");
-          return executeConcatResumeUnlocked(id, controller);
+          return executeConcatResumeUnlocked(id, job);
         }),
       true,
     );
@@ -789,9 +792,9 @@ export function registerRenderIpc(deps: RenderIpcDeps): RenderIpcStatus {
   renderCommands.setHandlers({
     startPrepared: executeConcatStart,
     resumeCheckpoint: () => executeConcatResume(),
-    cancel: async () => concatController?.abort("USER_CANCEL"),
+    cancel: async () => void concatJobs.cancelActive("USER_CANCEL"),
   });
-  ipcMain.handle("concat:cancel", () => concatController?.abort("USER_CANCEL"));
+  ipcMain.handle("concat:cancel", () => void concatJobs.cancelActive("USER_CANCEL"));
   ipcMain.handle("concat:reveal", async (_event, jobId: string) => {
     const output = await outputHistory.get(jobId);
     electronShell.showItemInFolder(output.outputPath);

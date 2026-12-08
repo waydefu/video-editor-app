@@ -138,3 +138,38 @@
 **發現並修正的錯誤**：`useRenderStart.startRenderUnguarded` 在 pre-flight 的 `await`（`setTimelineTransitionSeconds`、
 `estimateConcatRender`、資源提醒確認）之後沒有檢查 `mountedRef`。使用者在 pre-flight 期間關閉轉檔視窗，仍會呼叫
 `startConcatRender` 開始一個沒有 UI 的轉檔。修正：每個 `await` 之後若已卸載就直接返回（`src/renderer/components/concat-render/use-render-start.ts`）。
+
+## 4. 主程序：轉檔工作生命週期（#57）
+
+實作：`src/main/services/job-lifecycle.ts`（純函式，無 Electron）；使用處：`src/main/ipc/render.ts` 的 `concatJobs`（開始與續轉共用）。
+
+```
+QUEUED → PREFLIGHT → RUNNING → COMPLETED / FAILED / CANCELLED
+   └────────┴──────────┴→ CANCELLING → CANCELLED（或轉檔已完成時 COMPLETED）
+```
+
+規則：
+
+- 每個工作有遞增的 `generation`，並擁有自己的 `AbortController`。
+- 非法轉換回傳 `false`，不丟例外、不改狀態。終止狀態不能再離開。
+- `cancel()` 冪等：只有第一次會 abort；第二次、終止後、沒有工作時都是無動作。
+- `finish()` 一定釋放工作槽；結果不合法時退回 `FAILED`。
+- 進度事件只在 `job.isCurrent`（目前進行中的世代）時送出；舊世代或已結束的晚到事件被丟棄。
+- 同一時間只有一個工作；忙碌檢查沿用 `concatJobs.busy || renderAdmission.busy`，錯誤訊息不變。
+
+### 4.1 驗收項目與測試
+
+| 項目               | 行為                                                                               | 測試                                                                      |
+| ------------------ | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| 取消重入           | 重複取消、遠端取消、終止後取消都無動作；下一個工作不受影響                         | `ipc-job-lifecycle`「cancel re-entry」、`job-lifecycle`                   |
+| 準備階段取消       | 取消後不啟動轉檔並釋放 admission                                                   | `ipc-admission`（既有）                                                   |
+| 關閉視窗／更新封存 | 準備中與轉檔中都回報忙碌；`sealForUpdate` 拒絕；封存期間不能開始新轉檔；結束後解除 | `ipc-job-lifecycle`「window close, update seal…」（沿用既有行為，只釘住） |
+| 切換專案           | 轉檔中一律拒絕（「作業正在進行」），不會自動取消；沿用既有行為                     | 同上                                                                      |
+| 電源倒數           | 新工作取消尚未執行的倒數；取消、失敗、`cancelled` 結果都不排程                     | `ipc-job-lifecycle`「power countdown」                                    |
+| 遠端指令           | 遠端續轉與取消走同一條工作路徑；與 IPC 互相看得到對方的工作                        | `ipc-job-lifecycle`「remote commands」                                    |
+| 晚到事件           | 舊世代或已結束工作的進度被丟棄；取消後才完成的 renderer 不會重複觸發終止通知       | `ipc-job-lifecycle`「late events」                                        |
+
+### 4.2 未處理
+
+- 音訊預覽（`audioPreviewController`）與其他背景工作尚未改用 `JobRegistry`；只有 concat 轉檔使用。
+- Windows 實機的視窗關閉流程（`app:confirm-close`）未在此測；只測 `blockingWorkReason` 與 `sealForUpdate`。
