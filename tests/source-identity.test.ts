@@ -120,7 +120,7 @@ describe("source identity check", () => {
 
   // Running as root bypasses chmod, so the denied-access case cannot be produced there.
   it.runIf(process.platform !== "win32" && process.getuid?.() !== 0)(
-    "permission denied on a source folder keeps path-based protection (current behaviour, not a throw)",
+    "permission denied on a source folder: path-based check for project files, blocked overwrite when fail-closed",
     async () => {
       const root = await setup();
       const locked = path.join(root, "locked");
@@ -131,6 +131,31 @@ describe("source identity check", () => {
       const entries = [{ label: "素材", path: source }];
       await expect(assertOutputPathNotProtected(path.join(root, "out.swproj"), entries)).resolves.toBeUndefined();
       await expect(assertOutputPathNotProtected(source, entries)).rejects.toThrow(/同一檔案/);
+      const existing = path.join(root, "existing.mp4");
+      await writeFile(existing, "old render");
+      await expect(assertOutputPathNotProtected(existing, entries, { failClosed: true })).rejects.toThrow(/無法確認/);
+    },
+  );
+
+  // A symlink loop fails realpath with ELOOP even as root, so it stands in for an unreadable source.
+  it.runIf(process.platform !== "win32")(
+    "fail-closed blocks overwriting an existing output when a source cannot be resolved",
+    async () => {
+      const root = await setup();
+      const loop = path.join(root, "loop.mp4");
+      await symlink(loop, loop);
+      const entries = [{ label: "素材", path: loop }];
+      const existing = path.join(root, "existing.mp4");
+      await writeFile(existing, "old render");
+      await expect(assertOutputPathNotProtected(existing, entries, { failClosed: true })).rejects.toThrow(
+        /無法確認.*ELOOP/,
+      );
+      // A new file name cannot alias an existing file, so it still passes.
+      await expect(
+        assertOutputPathNotProtected(path.join(root, "new.mp4"), entries, { failClosed: true }),
+      ).resolves.toBeUndefined();
+      // Project files keep the path-based check: blocking would lock the user out of the project.
+      await expect(assertOutputPathNotProtected(existing, entries)).resolves.toBeUndefined();
     },
   );
 

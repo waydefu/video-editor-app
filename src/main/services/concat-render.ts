@@ -3317,7 +3317,7 @@ export class ConcatRenderService {
       throw new Error("至少一項素材無法取得有效媒體資訊，請先確認格式或 codec 是否受支援。");
     }
     // Every project source (including excluded ones) and BGM file is protected, by file identity.
-    await assertOutputPathNotProtected(outputPath, protectedProjectPaths(project));
+    await assertOutputPathNotProtected(outputPath, protectedProjectPaths(project), { failClosed: true });
     const preserveNativeAsset = audioProcessing.mode === "PRESERVE_MULTICHANNEL" ? assets[0] : undefined;
     if (audioProcessing.mode === "PRESERVE_MULTICHANNEL") {
       if (
@@ -3616,7 +3616,9 @@ export class ConcatRenderService {
       } catch {
         throw new Error(`配樂「${track.fileName}」不存在或離線，已阻擋輸出。`);
       }
-      await assertOutputPathNotProtected(outputPath, [{ label: `配樂「${track.fileName}」`, path: track.sourcePath }]);
+      await assertOutputPathNotProtected(outputPath, [{ label: `配樂「${track.fileName}」`, path: track.sourcePath }], {
+        failClosed: true,
+      });
     }
     const sourceAudioVolumePercent = currentProject.sourceAudioVolumePercent ?? DEFAULT_SOURCE_AUDIO_VOLUME_PERCENT;
     const audioProtection = validateAudioProtectionOptions(request.audioProtection);
@@ -4544,10 +4546,11 @@ export class ConcatRenderService {
         // Re-check file identity at commit time, after FFmpeg, so a source linked
         // or created during rendering is not replaced by a confirmed overwrite.
         // Refusing this check must preserve the validated partial as well.
-        await assertOutputPathNotProtected(outputPath, [
-          ...protectedProjectPaths(project),
-          ...protectedProjectPaths(this.store.getProject()),
-        ]);
+        await assertOutputPathNotProtected(
+          outputPath,
+          [...protectedProjectPaths(project), ...protectedProjectPaths(this.store.getProject())],
+          { failClosed: true },
+        );
         outputFileVersion =
           (await finalizePartialOutput(audioPartialPath, outputPath, {
             allowOverwrite,
