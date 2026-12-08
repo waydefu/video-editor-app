@@ -333,8 +333,13 @@ describe("crash-consistent standalone subtitle store", () => {
     for (let killAt = 1; killAt <= 11; killAt++) {
       await rm(workspaces, { recursive: true, force: true });
       const result = spawnSync(process.execPath, [bundle, workspaces, String(killAt)], { timeout: 30_000 });
-      if (killAt <= 10) expect(result.signal).toBe("SIGKILL");
-      else expect(result.status).toBe(0);
+      if (killAt > 10) expect(result.status).toBe(0);
+      // Windows has no signals: process.kill(pid, "SIGKILL") calls TerminateProcess, so the parent sees
+      // a non-zero exit code and no signal. Empty stderr tells it apart from a crash with an error.
+      else if (process.platform === "win32") {
+        expect(result.status).not.toBe(0);
+        expect(result.stderr.toString()).toBe("");
+      } else expect(result.signal).toBe("SIGKILL");
       const latest = await new StandaloneSubtitleStore(workspaces).latest("project-child", false);
       if (killAt === 1) {
         expect(latest).toBeNull();
