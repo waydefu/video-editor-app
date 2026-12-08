@@ -84,6 +84,7 @@ import { finalizePartialOutput } from "./atomic-output";
 import { isFileVersion, sameFileVersion } from "./file-version";
 import { isLocalAbsolutePath } from "../../shared/local-path";
 import { assertOutputPathNotProtected, protectedProjectPaths } from "./protected-output-path";
+import { shareUnchanged } from "./structural-share";
 import {
   defaultInsertionAudioSettings,
   normalizeAudioTrackGates,
@@ -2213,15 +2214,17 @@ export class ProjectStore {
       // Queued jobs can be cancelled after discovery/probing, while an earlier write owns the queue.
       // Entering the durable write is the transaction's point of no return.
       if (signal?.aborted) throw new DOMException("匯入已取消。", "AbortError");
-      const previous = clone(this.current);
-      const next = clone(this.current);
-      mutator(next);
+      // History snapshots and `this.current` are immutable once stored (ADR-0071): the mutator edits a private
+      // copy, then every subtree it left unchanged is swapped back to the stored reference.
+      const previous = this.current;
+      const draft = clone(previous);
+      mutator(draft);
       // When a timeline edit invalidates its scope, stale CONFIRMED cues must
       // become real drafts before another caption edit advances reviewRevision.
-      demoteStaleConfirmedCues(next);
-      const comparablePrevious = { ...previous, updatedAt: "" };
-      const comparableNext = { ...next, updatedAt: "" };
-      if (JSON.stringify(comparablePrevious) === JSON.stringify(comparableNext)) {
+      demoteStaleConfirmedCues(draft);
+      draft.updatedAt = previous.updatedAt; // updatedAt alone is not a change
+      const next = shareUnchanged(draft, previous);
+      if (next === previous) {
         result = this.getProject();
         return;
       }
@@ -2232,7 +2235,16 @@ export class ProjectStore {
         if (this.undoStack.length > this.historyLimit) this.undoStack.shift();
         this.redoStack = [];
       } else if (rebaseHistory) {
-        for (const snapshot of [...this.undoStack, ...this.redoStack]) rebaseHistory(snapshot);
+        // Copy-on-write: the callback gets a shallow draft (own root and own `sources` array), never the shared
+        // snapshot. It may reassign root fields and replace `sources` entries, but must not mutate nested objects
+        // in place (a deep-frozen test enforces this). Deep-cloning 50 snapshots per probe patch cost ~10x more.
+        const rebase = (snapshot: ProjectManifest): ProjectManifest => {
+          const draft = { ...snapshot, sources: snapshot.sources.slice() };
+          rebaseHistory(draft);
+          return shareUnchanged(draft, snapshot);
+        };
+        this.undoStack = this.undoStack.map(rebase);
+        this.redoStack = this.redoStack.map(rebase);
       }
       this.current = next;
       this.emitChanged(previous, next);
@@ -2250,9 +2262,9 @@ export class ProjectStore {
       const destination = direction === "UNDO" ? this.redoStack : this.undoStack;
       const snapshot = source.pop();
       if (!snapshot) throw new Error(direction === "UNDO" ? "沒有可復原的上一步修改。" : "沒有可重做的下一步修改。");
-      destination.push(clone(this.current));
+      destination.push(this.current);
       if (destination.length > this.historyLimit) destination.shift();
-      const restored = { ...clone(snapshot), updatedAt: new Date().toISOString() };
+      const restored = { ...snapshot, updatedAt: new Date().toISOString() };
       try {
         await this.persistProject(restored);
         const previous = this.getProject();

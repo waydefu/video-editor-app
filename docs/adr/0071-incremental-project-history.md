@@ -1,7 +1,7 @@
 # ADR-0071：專案增量歷史與儲存方式評估
 
 日期：2026-12-07
-狀態：Proposed（只做評估與 PoC 量測；不改產品程式、不改專案檔格式）
+狀態：階段 1 已實作（2026-12-08，見文末「階段 1 實作紀錄」）；階段 2、3 仍為 Proposed。不改專案檔格式
 對應 issue：#66（M5-02）；前置量測見 `docs/quality/project-store.md`（#65）
 
 ## 結論
@@ -90,3 +90,30 @@
 - Electron main process 內真實 `ProjectStore` 套用階段 1 後的堆積與耗時（PoC 是模擬，不含 `getProject()` 的 IPC 複製與 `emitChanged`）。
 - `getProject()` 每次整份 `clone` 的成本與是否可共用（renderer 端 IPC 結構化複製另計）。
 - 結構共用下，`Object.freeze` 或型別層級的 `readonly` 是否值得加入以防止就地修改。
+
+## 階段 1 實作紀錄（2026-12-08）
+
+已實作，程式在 `src/main/services/project-store.ts`（`mutate`、`restoreHistory`）與新模組 `src/main/services/structural-share.ts`。實作與原建議的差異：**不需要把約 45 個 mutator 改成不可變寫法。** `mutate` 仍給 mutator 一份完整可變副本（`clone(this.current)`），mutator 跑完後由純函式 `shareUnchanged(draft, previous)` 把與舊狀態深度相等的子樹換回舊的參考。
+
+- 不變式：`this.current` 與歷史快照一經存入就不再被修改。已檢查 `project-store.ts`：`this.current` 只會被整個指派取代；`getProject()`、`getAsset()`、`emitChanged`（事件與每個 listener 各拿一份 `clone`）都回傳副本，外部無法碰到儲存中的物件，所以不變式成立，沒有需要修正的地方。
+- `mutate`：不再 clone 兩次與 `JSON.stringify` 兩次；改為 clone 一次、`shareUnchanged`，結果 `=== this.current` 即「無變更」（不寫檔、不進歷史）。舊的 `this.current` 直接推入 `undoStack`，不複製。
+- `restoreHistory`：不再 clone；還原時用淺層 `{ ...snapshot, updatedAt }`。
+- `rebaseHistory`（`patchSourceTechnical`）改為 copy-on-write：每個快照取淺層草稿（自己的根物件與 `sources` 陣列），回呼只能重新指派根欄位或替換 `sources` 的元素，結果再經 `shareUnchanged` 還原共用。原本想「clone 後再比較」，但 50 層各 clone 一次讓 10,000 素材的每次 probe patch 從約 600 ms 變成約 5,500 ms，所以改用淺層草稿；測試用 deep-freeze 的快照強制「不得就地修改巢狀物件」。
+- 相等語意（與舊的 `JSON.stringify` 比較的差異）：值為 `undefined` 的欄位視為不存在（同 JSON）；**欄位順序不同視為相同**（舊做法會視為有變更）；`0` 與 `-0` 相等、`NaN` 與 `NaN` 相等；`NaN` 與 `null`（JSON 同為 null）視為不同（偏保守，只多一筆歷史）；只遞迴純物件與陣列。元素皆為有唯一字串 `id` 的物件之陣列依 `id` 對應（重排／插入／刪除仍共用元素），其餘依索引。
+- 持久化格式、寫檔路徑、journal、原子寫入完全沒動（ADR-0069 保證不變）。
+- 測試：`tests/structural-share.test.ts`、`tests/project-store-history-sharing.test.ts`（undo/redo 逐位元相等、deep-freeze 快照不被污染、rebase 不外洩、無變更不寫檔不進歷史）。
+
+### 真實 `ProjectStore` 量測（Linux 容器，Node 22，單次，`--expose-gc`）
+
+重現：`npx vitest run --config vitest.bench.config.mts tests/bench/project-history-store.harness.ts --disableConsoleIntercept`。未命名專案、與 #65 相同的素材 fixture（無 cue）；「前」是以同一 harness 對 `33df91c` 的 `project-store.ts` 量測。
+
+| 素材數 | 編輯                     | 前：50 層 undo 堆積 +MB | 後：+MB       | 前：每次編輯 p50 ms | 後：p50 ms | 前：probe patch（50 層）p50 ms | 後：ms |
+| ------ | ------------------------ | ----------------------- | ------------- | ------------------- | ---------- | ------------------------------ | ------ |
+| 1,000  | 頂層欄位（音量）         | 68.1                    | −1.2（約 0）  | 49.1                | 38.4       | 47.9                           | 41.1   |
+| 1,000  | 單一素材屬性（音訊閘門） | 66.6                    | −0.9（約 0）  | 49.6                | 37.4       | 55.4                           | 57.8   |
+| 10,000 | 頂層欄位（音量）         | 677.2                   | −14.8（約 0） | 605.8               | 482.6      | 595.4                          | 743.1  |
+| 10,000 | 單一素材屬性（音訊閘門） | 664.7                   | −9.9（約 0）  | 592.9               | 480.7      | 597.6                          | 684.4  |
+
+- 驗收「10,000 素材、50 層 < 20 MB」：達成（增加量低於 GC 量測誤差，負值是因為基準線含尚未回收的暫存物件）。
+- 每次編輯 p50 只降約 20%：剩下的成本是整份 JSON 寫檔、`getProject()`／`emitChanged` 的 clone 與逐區段 `JSON.stringify` 比較，這些屬於階段 2 或另案。probe patch 在 10,000 素材略慢（約 +15–25%，單次量測，可能含雜訊），因為 `shareUnchanged` 要逐層比較。
+- Windows 與真實 Electron main process：未量測。

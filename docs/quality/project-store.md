@@ -63,3 +63,7 @@ npx vitest run --config vitest.bench.config.mts tests/bench/project-store.harnes
 - renderer 端收到完整 `ProjectManifest`（IPC 結構化複製）的成本。
 - 混合 1 萬素材 + 1 萬 cue 的組合、undo／redo 本身的耗時。
 - 單次執行，未做多輪取變異量；Node 的 GC 時機會影響堆積數字（已在量測前強制兩次 GC）。
+
+## 後續：ADR-0071 階段 1 之後（2026-12-08）
+
+undo 歷史改為結構共用後，同樣的 fixture 下 50 層 undo 堆積在 1,000 素材由約 71 MB、10,000 素材由約 710 MB 降到約 0 MB（低於量測誤差）；10,000 素材的每次編輯 p50 由約 600 ms 降到約 480 ms（剩下的是整份寫檔與 `getProject()`／`emitChanged` 的 clone）。數字與方法見 `docs/adr/0071-incremental-project-history.md` 文末，重現指令：`npx vitest run --config vitest.bench.config.mts tests/bench/project-history-store.harness.ts --disableConsoleIntercept`。
