@@ -52,6 +52,7 @@ export const INTEGRATION_TEST_FILES: readonly string[] = [
   "tests/project-media-cross-r5.test.ts",
   "tests/project-scoped-admission.test.ts",
   "tests/project-store-backup-failure.test.ts",
+  "tests/project-store-history-sharing.test.ts",
   "tests/project-store-nonlocal.test.ts",
   "tests/project-store.test.ts",
   "tests/project-timeline-r4.test.ts",
