@@ -15,6 +15,7 @@ import {
   type RenderClipSelection,
   type MainStartCardOptions,
   type ProjectManifest,
+  type ShortsBgmSelection,
   type SourceAsset,
   type TransitionDurationSec,
 } from "./domain";
@@ -89,6 +90,11 @@ export interface BuildInsertionAudioPlanOptions {
   clipSelections?: readonly RenderClipSelection[];
   /** Final export can explicitly omit every BGM while leaving independent SFX enabled. */
   includeBgm?: boolean;
+  /**
+   * SHORTS only. One continuous whole-output BGM range from 0 replaces every
+   * per-occurrence insertion BGM (never two songs at once). Ignored elsewhere.
+   */
+  shortsBgm?: ShortsBgmSelection;
 }
 
 function sameClipRange(left: RenderClipSelection, right: RenderClipSelection): boolean {
@@ -253,18 +259,24 @@ export function buildInsertionAudioPlan(
     ? Math.max(...occurrences.map((item, index) => starts[index] + item.durationMs))
     : 0;
   const warnings: string[] = [];
+  const shortsTrack =
+    options.purpose === "SHORTS" && options.includeBgm !== false && options.shortsBgm
+      ? project.bgmTracks.find((item) => item.id === options.shortsBgm!.trackId)
+      : undefined;
+  if (options.purpose === "SHORTS" && options.includeBgm !== false && options.shortsBgm && !shortsTrack)
+    throw new Error("找不到 Shorts 指定的背景配樂；該曲目可能已從配樂頁移除，請重新選擇。");
   const items: InsertionAudioPlan["items"] = occurrences.flatMap((occurrence, occurrenceIndex) => {
     if (!occurrence.instanceId || !occurrence.scope || !occurrence.assetId || !occurrence.settings) return [];
     const asset = assetById.get(occurrence.assetId);
     if (!asset) return [];
     const settings = occurrence.settings;
     const track =
-      options.includeBgm === false
+      options.includeBgm === false || shortsTrack
         ? undefined
         : settings.bgmTrackId
           ? project.bgmTracks.find((item) => item.id === settings.bgmTrackId)
           : undefined;
-    if (options.includeBgm !== false && settings.bgmTrackId && !track)
+    if (options.includeBgm !== false && !shortsTrack && settings.bgmTrackId && !track)
       warnings.push(`「${asset.fileName}」指定的背景音樂已不存在，這次按不使用背景音樂處理。`);
     const trackIndex = track ? project.bgmTracks.findIndex((item) => item.id === track.id) + 1 : undefined;
     return [
@@ -363,6 +375,30 @@ export function buildInsertionAudioPlan(
         memberInstanceIds: [item.instanceId],
       });
     }
+  }
+  if (shortsTrack && options.shortsBgm && timelineDurationMs > 0) {
+    const volumePercent = options.shortsBgm.volumePercent;
+    const fadeMs = Math.min(DEFAULT_INSERTION_AUDIO_FADE_MS, Math.floor(timelineDurationMs / 2));
+    bgmRanges.push({
+      id: `SHORTS:${shortsTrack.id}`,
+      scope: options.shortsSource === "MAIN" ? "MAIN" : "INTRO",
+      bgmTrackId: shortsTrack.id,
+      bgmTrackIndex: project.bgmTracks.findIndex((candidate) => candidate.id === shortsTrack.id) + 1,
+      bgmTrackName: shortsTrack.fileName,
+      timelineStartMs: 0,
+      timelineEndMs: timelineDurationMs,
+      durationMs: timelineDurationMs,
+      sourceInMs: shortsTrack.sourceInMs,
+      sourceSpanMs: Math.max(1, shortsTrack.sourceOutMs - shortsTrack.sourceInMs || shortsTrack.durationMs),
+      volumePercent,
+      memberVolumes: [{ offsetMs: 0, volumePercent }],
+      fadeInMs: fadeMs,
+      fadeOutMs: fadeMs,
+      loopCrossfadeMs: DEFAULT_INSERTION_BGM_LOOP_CROSSFADE_MS,
+      usesLoop: false,
+      loopStrategy: "NONE",
+      memberInstanceIds: [],
+    });
   }
   for (const range of bgmRanges) {
     range.usesLoop = range.durationMs > range.sourceSpanMs;

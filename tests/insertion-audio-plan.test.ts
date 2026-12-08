@@ -400,4 +400,102 @@ describe("canonical insertion audio plan", () => {
     expect(withoutCue.timelineDurationMs).toBe(duration);
     expect(withoutCue.sfxEvents.some((event) => event.sfxId === "SCENERYWALKER_MAIN_START_CHIME_V1")).toBe(false);
   });
+
+  describe("Shorts whole-track BGM (issue #72)", () => {
+    const shortsProject = () => {
+      const project = fixture();
+      project.bgmTracks.push({ ...project.bgmTracks[0], id: "music-2", fileName: "second.mp3" });
+      project.introSegments = ["first", "second"].map((id, index) => ({
+        id,
+        assetId: index === 0 ? "a" : "b",
+        fileName: index === 0 ? "a" : "b",
+        inMs: 0,
+        outMs: index === 0 ? 3_000 : 4_000,
+        score: 1,
+        reasons: [],
+        insertionAudio: audio("music", true),
+      }));
+      return project;
+    };
+    const base = {
+      purpose: "SHORTS" as const,
+      shortsSource: "INTRO" as const,
+      transitionSeconds: 0.3 as TransitionDurationSec,
+      clipSelections: [
+        { assetId: "b", inMs: 0, outMs: 4_000, introSegmentId: "second" },
+        { assetId: "a", inMs: 0, outMs: 3_000, introSegmentId: "first" },
+      ],
+    };
+
+    it("plays the chosen track as one continuous looped range from 0 and drops per-occurrence BGM", () => {
+      const plan = buildInsertionAudioPlan(shortsProject(), {
+        ...base,
+        shortsBgm: { trackId: "music-2", volumePercent: 42 },
+      });
+      expect(plan.timelineDurationMs).toBe(6_700);
+      expect(plan.bgmRanges).toHaveLength(1);
+      expect(plan.bgmRanges[0]).toMatchObject({
+        bgmTrackId: "music-2",
+        bgmTrackIndex: 2,
+        timelineStartMs: 0,
+        timelineEndMs: 6_700,
+        durationMs: 6_700,
+        sourceInMs: 0,
+        sourceSpanMs: 5_000,
+        volumePercent: 42,
+        memberVolumes: [{ offsetMs: 0, volumePercent: 42 }],
+        fadeInMs: 180,
+        fadeOutMs: 180,
+        usesLoop: true,
+        loopStrategy: "CROSSFADE",
+        loopCrossfadeMs: 120,
+        memberInstanceIds: [],
+      });
+      expect(plan.items.every((item) => !item.bgmEnabled && !item.bgmTrackId)).toBe(true);
+      // SFX stay as they are.
+      expect(plan.sfxEvents.map((event) => event.instanceId)).toEqual(["second", "first"]);
+    });
+
+    it("does not loop when the track covers the whole Short", () => {
+      const project = shortsProject();
+      project.bgmTracks[1].sourceOutMs = 20_000;
+      const plan = buildInsertionAudioPlan(project, { ...base, shortsBgm: { trackId: "music-2", volumePercent: 30 } });
+      expect(plan.bgmRanges[0]).toMatchObject({ usesLoop: false, loopStrategy: "NONE" });
+    });
+
+    it("without a chosen track never uses page BGM and keeps per-occurrence insertion BGM", () => {
+      const plan = buildInsertionAudioPlan(shortsProject(), base);
+      expect(plan.bgmRanges.map((range) => range.memberInstanceIds)).toEqual([["second", "first"]]);
+      expect(plan.bgmRanges[0].id).not.toMatch(/^SHORTS:/);
+      expect(buildInsertionAudioPlan(shortsProject(), { ...base, includeBgm: false }).bgmRanges).toEqual([]);
+    });
+
+    it("ignores the choice when BGM is turned off and rejects an unknown track", () => {
+      const off = buildInsertionAudioPlan(shortsProject(), {
+        ...base,
+        includeBgm: false,
+        shortsBgm: { trackId: "music-2", volumePercent: 30 },
+      });
+      expect(off.bgmRanges).toEqual([]);
+      expect(() =>
+        buildInsertionAudioPlan(shortsProject(), { ...base, shortsBgm: { trackId: "gone", volumePercent: 30 } }),
+      ).toThrow(/找不到 Shorts 指定的背景配樂/);
+    });
+
+    it("leaves CONCAT, INTRO and CLIP plans byte-identical even if shortsBgm is passed", () => {
+      const project = fixture();
+      const shortsBgm = { trackId: "music", volumePercent: 99 };
+      const variants = [
+        { purpose: "CONCAT" as const, transitionSeconds: 0.3 as TransitionDurationSec, prependIntro: false },
+        { purpose: "INTRO" as const, transitionSeconds: 0.3 as TransitionDurationSec },
+        { purpose: "CLIP" as const, transitionSeconds: 0.3 as TransitionDurationSec },
+      ];
+      for (const options of variants) {
+        expect(JSON.stringify(buildInsertionAudioPlan(project, { ...options, shortsBgm }))).toBe(
+          JSON.stringify(buildInsertionAudioPlan(project, options)),
+        );
+      }
+      expect(buildInsertionAudioPlan(project, variants[0]).bgmRanges).toHaveLength(1);
+    });
+  });
 });

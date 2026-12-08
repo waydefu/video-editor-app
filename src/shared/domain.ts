@@ -1340,6 +1340,11 @@ export interface OutputSelection {
   automatic?: boolean;
 }
 
+export interface ShortsBgmSelection {
+  trackId: string;
+  volumePercent: number;
+}
+
 export interface ConcatRenderRequest {
   outputToken: string;
   orderedAssetIds: string[];
@@ -1365,6 +1370,11 @@ export interface ConcatRenderRequest {
   shortsPortrait?: boolean;
   shortsMaxDurationSec?: 60 | 180;
   shortsSource?: "INTRO" | "MAIN";
+  /**
+   * SHORTS only: one BGM-page track played from 0 as a single continuous bed for the whole output
+   * (looped, default fades). The BGM page's Main-timeline placement is never used for Shorts.
+   */
+  shortsBgm?: ShortsBgmSelection;
   /** Renderer estimate used only for the preflight disk-reserve check. */
   estimatedDurationMs?: number;
   /** Bounds each FFmpeg filter graph and uses removable staged intermediates. */
