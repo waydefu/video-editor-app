@@ -685,6 +685,12 @@ export interface InsertionBgmRange {
   sourceInMs: number;
   sourceSpanMs: number;
   volumePercent: number;
+  /**
+   * Per-member gain when a continuous range spans instances with different BGM
+   * volumes: offsets are relative to the range start, the first entry is 0.
+   * Absent or single-valued means `volumePercent` applies to the whole range.
+   */
+  memberVolumes?: Array<{ offsetMs: number; volumePercent: number }>;
   fadeInMs: number;
   fadeOutMs: number;
   loopCrossfadeMs: number;
@@ -1334,6 +1340,11 @@ export interface OutputSelection {
   automatic?: boolean;
 }
 
+export interface ShortsBgmSelection {
+  trackId: string;
+  volumePercent: number;
+}
+
 export interface ConcatRenderRequest {
   outputToken: string;
   orderedAssetIds: string[];
@@ -1359,12 +1370,23 @@ export interface ConcatRenderRequest {
   shortsPortrait?: boolean;
   shortsMaxDurationSec?: 60 | 180;
   shortsSource?: "INTRO" | "MAIN";
+  /**
+   * SHORTS only: one BGM-page track played from 0 as a single continuous bed for the whole output
+   * (looped, default fades). The BGM page's Main-timeline placement is never used for Shorts.
+   */
+  shortsBgm?: ShortsBgmSelection;
   /** Renderer estimate used only for the preflight disk-reserve check. */
   estimatedDurationMs?: number;
   /** Bounds each FFmpeg filter graph and uses removable staged intermediates. */
   lowMemorySegmented?: boolean;
   /** Allows 3–4 adaptive workers and guarded QSV decode attempts when supported. */
   highSpeedMode?: boolean;
+  /**
+   * M4-B: render the picture master as parallel single-generation segments
+   * joined by stream copy, instead of the intermediate tree. Off by default
+   * until verified on hardware; `SCENERYWALKER_SEGMENTED_RENDER=1` also enables it.
+   */
+  segmentedSinglePass?: boolean;
   resourceProfile?: "LOW_DISK" | "BALANCED" | "HIGH_SPEED";
   maximumRenderRamGiB?: number;
   maximumRenderTempGiB?: number | "AUTO";
@@ -1988,6 +2010,8 @@ export interface ConcatRenderResult {
   highSpeedMode?: boolean;
   lowMemoryStageCount?: number;
   segmentedRender?: boolean;
+  /** Segments of the M4-B single-pass picture render; absent when the tree render was used. */
+  singlePassSegmentCount?: number;
   segmentInputLimit?: number;
   resumedSegmentCount?: number;
   attemptElapsedMs?: number;

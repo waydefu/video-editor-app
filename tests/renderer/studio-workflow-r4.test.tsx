@@ -114,6 +114,61 @@ describe("studio workflow regression", () => {
     );
   });
 
+  it("Shorts offers one BGM-page track (default: first) with its volume, or none, and sends it as shortsBgm", async () => {
+    const startConcatRender = vi.fn(async () => ({ jobId: "done", outputPath: "o.mp4", sizeBytes: 10 }));
+    install({
+      prepareConcatOutput: async () => ({ token: "tok", displayPath: "o.mp4" }),
+      startConcatRender,
+      getUserPreferences: async () => ({ renderDefaults: {} }),
+    });
+    const second = { ...track("two"), volumePercent: 60 };
+    const needsFile = { ...track("ref"), resolutionStatus: "NEEDS_LOCAL_FILE" as const, sourcePath: "" };
+    render(
+      <ShortsStudio
+        project={project([track("one"), second, needsFile])}
+        onClose={vi.fn()}
+        onProjectUpdated={vi.fn()}
+      />,
+    );
+    const select = screen.getByRole("combobox", { name: "背景配樂" }) as HTMLSelectElement;
+    expect(select.value).toBe("one");
+    expect(
+      within(select)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["不加背景配樂", "01 · one.mp3", "02 · two.mp3"]);
+    expect(screen.getByRole("spinbutton", { name: "配樂音量 %" })).toHaveValue(35);
+    fireEvent.change(select, { target: { value: "two" } });
+    expect(screen.getByRole("spinbutton", { name: "配樂音量 %" })).toHaveValue(60);
+    fireEvent.change(screen.getByRole("spinbutton", { name: "配樂音量 %" }), { target: { value: "45" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: /輸出 Shorts/ })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: /輸出 Shorts/ }));
+    await waitFor(() => expect(startConcatRender).toHaveBeenCalledTimes(1));
+    expect((startConcatRender.mock.calls[0] as unknown[])[0]).toMatchObject({
+      purpose: "SHORTS",
+      includeBgm: true,
+      shortsBgm: { trackId: "two", volumePercent: 45 },
+    });
+  });
+
+  it("Shorts sends no shortsBgm when 不加背景配樂 is chosen", async () => {
+    const startConcatRender = vi.fn(async () => ({ jobId: "done", outputPath: "o.mp4", sizeBytes: 10 }));
+    install({
+      prepareConcatOutput: async () => ({ token: "tok", displayPath: "o.mp4" }),
+      startConcatRender,
+      getUserPreferences: async () => ({ renderDefaults: {} }),
+    });
+    render(<ShortsStudio project={project([track("one")])} onClose={vi.fn()} onProjectUpdated={vi.fn()} />);
+    fireEvent.change(screen.getByRole("combobox", { name: "背景配樂" }), { target: { value: "" } });
+    expect(screen.queryByRole("spinbutton", { name: "配樂音量 %" })).toBeNull();
+    await waitFor(() => expect(screen.getByRole("button", { name: /輸出 Shorts/ })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: /輸出 Shorts/ }));
+    await waitFor(() => expect(startConcatRender).toHaveBeenCalledTimes(1));
+    const request = (startConcatRender.mock.calls[0] as unknown[])[0] as Record<string, unknown>;
+    expect(request.includeBgm).toBe(false);
+    expect("shortsBgm" in request).toBe(false);
+  });
+
   it("blocks generation until edited publish assets are saved and keeps the modal open on save failure", async () => {
     const assets = {
       schemaVersion: 1,

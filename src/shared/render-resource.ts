@@ -71,14 +71,20 @@ export function resourceProfileFromLegacy(input: {
   return "BALANCED";
 }
 
+/**
+ * Conservative FLAC 48 kHz stereo budget, the same 250 kB/s the reusable base
+ * master estimate uses. FLAC never meaningfully exceeds raw 24-bit PCM (2.3 Mbps).
+ */
+export const INTERMEDIATE_FLAC_AUDIO_MBPS = 2;
+
 export function estimatedIntermediateBytes(
   durationMs: number,
   resolution: PreviewResolution,
   profile: RenderResourceProfile,
 ): number {
   const mbps = RENDER_RESOURCE_PROFILES[profile].intermediateMbps[resolution];
-  // Includes 192 kbps AAC and 8% container/rate-control headroom.
-  return Math.ceil((((Math.max(0, durationMs) / 1000) * (mbps + 0.192) * 1_000_000) / 8) * 1.08);
+  // Includes lossless FLAC stage audio and 8% container/rate-control headroom.
+  return Math.ceil((((Math.max(0, durationMs) / 1000) * (mbps + INTERMEDIATE_FLAC_AUDIO_MBPS) * 1_000_000) / 8) * 1.08);
 }
 
 export function intermediateBitrateArgs(

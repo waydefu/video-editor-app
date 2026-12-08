@@ -31,6 +31,27 @@ function sourceGateEnvelope(plan: InsertionAudioPlan): string | undefined {
   );
 }
 
+const MEMBER_VOLUME_RAMP_SECONDS = 0.05;
+
+/**
+ * Constant gain for a uniform range; otherwise a piecewise gain that ramps
+ * (50 ms, click-free) to each member's own BGM volume where that member starts.
+ * `t` is range-local because the source chain resets timestamps.
+ */
+export function rangeVolumeFilter(range: InsertionAudioPlan["bgmRanges"][number]): string {
+  const steps = (range.memberVolumes ?? []).filter(
+    (step, index, all) => index === 0 || step.volumePercent !== all[index - 1].volumePercent,
+  );
+  if (steps.length <= 1) return `volume=${number((steps[0]?.volumePercent ?? range.volumePercent) / 100)}`;
+  const terms = steps
+    .slice(1)
+    .map(
+      (step, index) =>
+        `${number((step.volumePercent - steps[index].volumePercent) / 100)}*clip((t-${number(step.offsetMs / 1_000)})/${number(MEMBER_VOLUME_RAMP_SECONDS)},0,1)`,
+    );
+  return `volume='${number(steps[0].volumePercent / 100)}+${terms.join("+")}':eval=frame`;
+}
+
 function insertionLoop(
   inputIndex: number,
   rangeIndex: number,
@@ -162,7 +183,7 @@ export function buildInsertionAudioPostArguments(
     );
     filters.push(...source.filters);
     const label = `ibgmout${index}`;
-    const chain = [`[${source.label}]volume=${number(range.volumePercent / 100)}`];
+    const chain = [`[${source.label}]${rangeVolumeFilter(range)}`];
     if (range.fadeInMs > 0) chain.push(`afade=t=in:st=0:d=${number(range.fadeInMs / 1_000)}`);
     if (range.fadeOutMs > 0) {
       const fade = Math.min(range.durationMs, range.fadeOutMs) / 1_000;

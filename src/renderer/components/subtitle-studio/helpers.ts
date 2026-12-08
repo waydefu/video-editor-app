@@ -105,26 +105,27 @@ export function reviewCueList(project: ProjectManifest): SubtitleCue[] {
   );
 }
 
+/**
+ * Cues whose time range strictly overlaps another non-rejected cue in the same
+ * scope (adjacent end == start is not an overlap; empty or inverted ranges never
+ * overlap). Sweep-line: after sorting by start, cue i overlaps an earlier cue iff
+ * the largest earlier end is after its start, and overlaps a later cue iff the
+ * next cue in order starts before its end. O(n log n) even when every cue overlaps.
+ */
 export function overlappingCueIds(cues: SubtitleCue[]): Set<string> {
   const result = new Set<string>();
   for (const timelineScope of ["INTRO", "MAIN"] as const) {
     const scoped = cues
-      .filter((cue) => cueScope(cue) === timelineScope && cue.reviewStatus !== "REJECTED")
+      .filter((cue) => cueScope(cue) === timelineScope && cue.reviewStatus !== "REJECTED" && cue.startMs < cue.endMs)
       .sort((left, right) => left.startMs - right.startMs || left.endMs - right.endMs);
+    let maxEarlierEnd = Number.NEGATIVE_INFINITY;
     for (let index = 0; index < scoped.length; index += 1) {
-      for (
-        let following = index + 1;
-        following < scoped.length && scoped[following].startMs < scoped[index].endMs;
-        following += 1
-      ) {
-        if (
-          Math.max(scoped[index].startMs, scoped[following].startMs) <
-          Math.min(scoped[index].endMs, scoped[following].endMs)
-        ) {
-          result.add(scoped[index].id);
-          result.add(scoped[following].id);
-        }
+      const cue = scoped[index];
+      const next = scoped[index + 1];
+      if (maxEarlierEnd > cue.startMs || (next !== undefined && next.startMs < cue.endMs)) {
+        result.add(cue.id);
       }
+      if (cue.endMs > maxEarlierEnd) maxEarlierEnd = cue.endMs;
     }
   }
   return result;

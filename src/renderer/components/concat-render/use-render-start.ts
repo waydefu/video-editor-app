@@ -101,10 +101,13 @@ export function useRenderStart({
       try {
         await window.sourceApp.setTimelineTransitionSeconds(transitionSeconds);
       } catch (reason) {
+        if (!mountedRef.current) return;
         setError(userErrorMessage(reason));
         return;
       }
     }
+    // The modal may have closed while the pre-flight IPC was pending; never start a render nobody can see.
+    if (!mountedRef.current) return;
     let resourceWarningAcknowledged = false;
     if (window.sourceApp.estimateConcatRender && totalEstimatedDurationMs !== undefined) {
       try {
@@ -126,6 +129,7 @@ export function useRenderStart({
             generatesStartCard: isMain && prependIntro,
           }),
         );
+        if (!mountedRef.current) return;
         setRenderEstimate(latestEstimate);
         setEstimateError(latestEstimate.canRender ? undefined : latestEstimate.warning);
         if (!latestEstimate.canRender) {
@@ -140,9 +144,10 @@ export function useRenderStart({
             confirmLabel: "繼續轉檔",
             cancelLabel: "先返回",
           });
-          if (!resourceWarningAcknowledged) return;
+          if (!resourceWarningAcknowledged || !mountedRef.current) return;
         }
       } catch (reason) {
+        if (!mountedRef.current) return;
         const message = userErrorMessage(reason);
         setEstimateError(message);
         setError(message);

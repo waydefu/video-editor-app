@@ -17,7 +17,7 @@ FFmpeg 8.1.2 列出 `h264_nvenc`、`hevc_nvenc`、`h264_qsv`、`hevc_qsv`，但�
 - `h264_qsv`：成功。
 - `hevc_qsv`：成功。
 
-因此不能說 Quadro M2000M「硬體只支援 H.264、不支援 H.265」；在目前 driver／FFmpeg 組合下，兩種 NVENC 都無法啟動，而 Intel QSV 兩種都可用。H.264 QSV 因相容性與本機 throughput 成為建議預設。更新 driver 或 FFmpeg 後 fingerprint 改變，App 會重跑 probe。
+在目前 driver／FFmpeg 組合下，兩種 NVENC 都無法啟動，而 Intel QSV 兩種都可用。另外，Quadro M2000M 是 GM107（第一代 Maxwell），依 NVIDIA 的 NVENC 支援表，這一代 NVENC 本來就只能編 H.264，HEVC 要 GM20x 以後才支援；所以即使更新 driver，`hevc_nvenc` 仍不會成功，可能恢復的只有 `h264_nvenc`。（2026-12 補註：這點依晶片規格推論，未在實機確認。）H.264 QSV 因相容性與本機 throughput 成為建議預設。更新 driver 或 FFmpeg 後 fingerprint 改變，App 會重跑 probe。
 
 ## 新流程與 CPU／GPU 分工
 

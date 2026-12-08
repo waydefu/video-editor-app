@@ -1961,9 +1961,11 @@ describe("concat preview integration", () => {
         mixedOutput,
       );
       const stats = await volumeStats(mixedOutput, 0.2, 0.8);
+      // The page track already covers the silent clip except a sub-second tail,
+      // so auto-dub no longer stacks a second, offset copy of the same music.
       expect(result).toMatchObject({
-        bgmAppliedCount: 2,
-        autoDubClipCount: 1,
+        bgmAppliedCount: 1,
+        autoDubClipCount: 0,
         mixPolicy: "VOICE_DUCK_EQ_COMPRESS_LIMIT",
         audioProtectionApplied: true,
         audioPeakCeilingDb: -1,
@@ -2079,6 +2081,18 @@ describe("concat preview integration", () => {
         audioRemuxedWithoutVideoEncode: true,
       });
       expect((await new MediaProbe().probe(virtualOutput)).audioChannelLayout).toMatch(/5\.1/);
+      const scopeOffResult = await new ConcatRenderService(store, sources).render(
+        {
+          outputToken: "dub-main-scope-off",
+          ...currentMainRequest(),
+          transitionSeconds: 0.3,
+          resolution: "360P",
+          bgmScopes: { intro: true, main: false },
+        },
+        path.join(root, "dubbed-main-scope-off.mp4"),
+      );
+      // Switching Main BGM off also stops silent-clip auto-dub.
+      expect(scopeOffResult).toMatchObject({ autoDubClipCount: 0, bgmAppliedCount: 0 });
       await store.setDubWithBgm(clips[1].id, false);
       const mutedOutput = path.join(root, "dubbed-optout.mp4");
       const mutedResult = await new ConcatRenderService(store, sources).render(
@@ -2411,5 +2425,271 @@ describe("concat preview integration", () => {
       );
     },
     45_000,
+  );
+});
+
+describe("segmented render audio/video sync", () => {
+  async function beepOnsetsMs(filePath: string): Promise<number[]> {
+    const { stderr } = await runProcess("ffmpeg", [
+      "-hide_banner",
+      "-nostats",
+      "-i",
+      filePath,
+      "-map",
+      "0:a:0",
+      "-af",
+      "silencedetect=noise=-30dB:duration=0.05",
+      "-f",
+      "null",
+      "-",
+    ]);
+    // A beep is a silence_end followed by a silence_start; the trailing
+    // silence_end that silencedetect reports at end of stream is not a beep.
+    const events = [...stderr.matchAll(/silence_(start|end): ([0-9.]+)/g)].map((match) => ({
+      kind: match[1],
+      ms: Math.round(Number(match[2]) * 1000),
+    }));
+    return events
+      .filter((event, index) => event.kind === "end" && events[index + 1]?.kind === "start")
+      .map((event) => event.ms);
+  }
+
+  it.runIf(requiresFfmpeg7)(
+    "keeps reduction-stage audio aligned with the single-graph render (no per-level AAC delay)",
+    async () => {
+      const localRoot = path.join(root, "segmented-sync-case");
+      await mkdir(localRoot, { recursive: true });
+      const localStore = new ProjectStore(path.join(localRoot, "app-data"));
+      await localStore.initialize();
+      // Each clip is silent except a 100 ms beep 1.5 s into its body, well
+      // away from the 0.3 s crossfades, so every beep marks one clip start.
+      const clipPaths = await Promise.all(
+        Array.from({ length: 10 }, async (_, index) => {
+          const clipPath = path.join(localRoot, `sync-${String(index + 1).padStart(2, "0")}.mp4`);
+          await runProcess("ffmpeg", [
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x240:rate=30000/1001:duration=3",
+            "-f",
+            "lavfi",
+            "-i",
+            "aevalsrc='if(between(t,1.5,1.6),0.5*sin(2*PI*1000*t),0)':s=48000:d=3",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-shortest",
+            clipPath,
+          ]);
+          return clipPath;
+        }),
+      );
+      const localSources = new SourceService(localStore, new MediaProbe());
+      await localSources.importSelected(clipPaths);
+      await Promise.all(localStore.getProject().sources.map((asset) => localSources.ensureMetadata(asset.id)));
+      const clips = mainRenderSelections(localStore.getProject());
+      const render = (lowMemorySegmented: boolean, name: string) =>
+        new ConcatRenderService(localStore, localSources).render(
+          {
+            outputToken: name,
+            orderedAssetIds: clips.map((clip) => clip.assetId),
+            clipSelections: clips,
+            transitionSeconds: 0.3,
+            resolution: "360P",
+            videoCodec: "H264",
+            includeWatermark: false,
+            includeBgm: false,
+            lowMemorySegmented,
+            ...(lowMemorySegmented
+              ? {
+                  runtimePolicy: {
+                    mode: "LOW_MEMORY" as const,
+                    maxVisualInputsPerStage: 3,
+                    initialParallelJobs: 1,
+                    maximumParallelJobs: 1,
+                    filterComplexThreads: 1,
+                    encoderThreads: 1,
+                    systemSafetyReserveBytes: 4 * 1024 ** 3,
+                    renderRamBudgetBytes: 4 * 1024 ** 3,
+                    pauseNewStageBelowAvailableBytes: 1024 ** 3,
+                  },
+                }
+              : {}),
+          },
+          path.join(localRoot, `${name}.mp4`),
+        );
+      // 10 inputs with three per stage: 10 -> 4 -> 2 -> final, i.e. two reduction levels.
+      const segmented = await render(true, "segmented");
+      await render(false, "single-graph");
+      expect(segmented.lowMemorySegmented).toBe(true);
+      const [segmentedOnsets, singleOnsets] = await Promise.all([
+        beepOnsetsMs(path.join(localRoot, "segmented.mp4")),
+        beepOnsetsMs(path.join(localRoot, "single-graph.mp4")),
+      ]);
+      expect(segmentedOnsets).toHaveLength(clips.length);
+      expect(singleOnsets).toHaveLength(clips.length);
+      // An AAC stage generation would shift every later beep by ~21 ms.
+      segmentedOnsets.forEach((onset, index) => {
+        expect(Math.abs(onset - singleOnsets[index]), `beep ${index + 1}`).toBeLessThanOrEqual(5);
+      });
+    },
+    120_000,
+  );
+
+  it.runIf(requiresFfmpeg7)(
+    "single-pass segmented render matches the single graph frame for frame and keeps beeps in place",
+    async () => {
+      const localRoot = path.join(root, "single-pass-case");
+      await mkdir(localRoot, { recursive: true });
+      const localStore = new ProjectStore(path.join(localRoot, "app-data"));
+      await localStore.initialize();
+      // Mixed frame rates so a misplaced cut or transition shows up as a different source frame.
+      const clipPaths = await Promise.all(
+        Array.from({ length: 8 }, async (_, index) => {
+          const clipPath = path.join(localRoot, `single-pass-${String(index + 1).padStart(2, "0")}.mp4`);
+          await runProcess("ffmpeg", [
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            `testsrc2=size=320x240:rate=${index % 2 ? 25 : 60}:duration=${3 + (index % 3) * 0.9}`,
+            "-f",
+            "lavfi",
+            "-i",
+            "aevalsrc='if(between(t,1.5,1.6),0.5*sin(2*PI*1000*t),0)':s=48000:d=6",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-shortest",
+            clipPath,
+          ]);
+          return clipPath;
+        }),
+      );
+      const localSources = new SourceService(localStore, new MediaProbe());
+      await localSources.importSelected(clipPaths);
+      await Promise.all(localStore.getProject().sources.map((asset) => localSources.ensureMetadata(asset.id)));
+      const clips = mainRenderSelections(localStore.getProject());
+      const render = (segmentedSinglePass: boolean, name: string) =>
+        new ConcatRenderService(localStore, localSources).render(
+          {
+            outputToken: name,
+            orderedAssetIds: clips.map((clip) => clip.assetId),
+            clipSelections: clips,
+            transitionSeconds: 0.5,
+            resolution: "360P",
+            videoCodec: "H264",
+            includeWatermark: false,
+            includeBgm: false,
+            segmentedSinglePass,
+            runtimePolicy: {
+              mode: "NORMAL",
+              // The reference must be one graph: the intermediate tree has its own frame drift.
+              maxVisualInputsPerStage: segmentedSinglePass ? 3 : 16,
+              initialParallelJobs: 2,
+              maximumParallelJobs: 2,
+              filterComplexThreads: 1,
+              encoderThreads: 1,
+              systemSafetyReserveBytes: 4 * 1024 ** 3,
+              renderRamBudgetBytes: 4 * 1024 ** 3,
+              pauseNewStageBelowAvailableBytes: 1024 ** 3,
+            },
+          },
+          path.join(localRoot, `${name}.mp4`),
+        );
+      const singlePass = await render(true, "single-pass");
+      await render(false, "reference");
+      expect(singlePass.singlePassSegmentCount).toBeGreaterThan(2);
+      const singlePassPath = path.join(localRoot, "single-pass.mp4");
+      const referencePath = path.join(localRoot, "reference.mp4");
+      const frameCount = async (filePath: string) =>
+        Number(
+          (
+            await runProcess("ffprobe", [
+              "-v",
+              "error",
+              "-count_frames",
+              "-select_streams",
+              "v:0",
+              "-show_entries",
+              "stream=nb_read_frames",
+              "-of",
+              "csv=p=0",
+              filePath,
+            ])
+          ).stdout.trim(),
+        );
+      expect(await frameCount(singlePassPath)).toBe(await frameCount(referencePath));
+      // Both are lossy encodes of the same frames; one frame of misalignment on
+      // testsrc2 drops that frame far below 30 dB. Frames are paired by index.
+      const framePsnr = async (singlePassSkip: number, referenceSkip: number) => {
+        const { stdout } = await runProcess("ffmpeg", [
+          "-hide_banner",
+          "-loglevel",
+          "error",
+          "-i",
+          singlePassPath,
+          "-i",
+          referencePath,
+          "-lavfi",
+          `[0:v]trim=start_frame=${singlePassSkip},setpts=N*1001/30000/TB[a];` +
+            `[1:v]trim=start_frame=${referenceSkip},setpts=N*1001/30000/TB[b];[a][b]psnr=stats_file=-`,
+          "-f",
+          "null",
+          "-",
+        ]);
+        return [...stdout.matchAll(/psnr_avg:(\S+)/g)].map((match) =>
+          match[1] === "inf" ? Infinity : Number(match[1]),
+        );
+      };
+      const aligned = await framePsnr(0, 0);
+      expect(aligned.length).toBeGreaterThan(200);
+      // A segment's first clip is sought, and FFmpeg rounds the seek to the
+      // stream timebase, so an output frame within a few tens of microseconds of
+      // halfway between two source frames may take the neighbouring source frame
+      // (the 25 -> 29.97 fps duplicate moves by one frame). Only such isolated
+      // cadence flips are allowed: never a run of shifted frames.
+      const flipped = aligned.flatMap((value, index) => (value > 30 ? [] : [index]));
+      expect(flipped.length).toBeLessThanOrEqual(Math.ceil(aligned.length / 200));
+      if (flipped.length > 0) {
+        const [nextReference, previousReference] = await Promise.all([framePsnr(0, 1), framePsnr(1, 0)]);
+        for (const index of flipped) {
+          expect(
+            Math.max(nextReference[index] ?? 0, previousReference[index - 1] ?? 0),
+            `frame ${index} shows a neighbouring source frame`,
+          ).toBeGreaterThan(35);
+        }
+      }
+      const [singlePassOnsets, referenceOnsets] = await Promise.all([
+        beepOnsetsMs(singlePassPath),
+        beepOnsetsMs(referencePath),
+      ]);
+      expect(singlePassOnsets).toHaveLength(clips.length);
+      singlePassOnsets.forEach((onset, index) => {
+        expect(Math.abs(onset - referenceOnsets[index]), `beep ${index + 1}`).toBeLessThanOrEqual(5);
+      });
+    },
+    180_000,
   );
 });

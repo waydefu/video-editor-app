@@ -30,7 +30,21 @@ export function ShortsStudio({ project, onClose }: Props) {
   const captureOperation = useProjectOperationLifetime(project.id);
   const [segments, setSegments] = useState<IntroSuggestion[]>(() => structuredClone(project.introSegments));
   const [limit, setLimit] = useState<60 | 180>(60);
-  const [includeBgm, setIncludeBgm] = useState(true);
+  const bgmChoices = useMemo(
+    () => project.bgmTracks.filter((track) => track.resolutionStatus !== "NEEDS_LOCAL_FILE" && track.sourcePath),
+    [project.bgmTracks],
+  );
+  // Shorts ignore the BGM page's timeline placement: one chosen track plays as a single bed.
+  const [bgmTrackId, setBgmTrackId] = useState<string>(() => bgmChoices[0]?.id ?? "");
+  const [bgmVolume, setBgmVolume] = useState<number>(() => bgmChoices[0]?.volumePercent ?? 0);
+  const chooseBgm = (id: string) => {
+    setBgmTrackId(id);
+    const track = bgmChoices.find((item) => item.id === id);
+    if (track) setBgmVolume(track.volumePercent);
+  };
+  const shortsBgm = bgmChoices.some((track) => track.id === bgmTrackId)
+    ? { trackId: bgmTrackId, volumePercent: Math.max(0, Math.min(300, Math.round(bgmVolume) || 0)) }
+    : undefined;
   const [resolution, setResolution] = useState<PreviewResolution>("1080P");
   const [lowMemorySegmented, setLowMemorySegmented] = useState(true);
   const [audioProtection, setAudioProtection] = useState<AudioProtectionOptions>(() => ({
@@ -205,7 +219,8 @@ export function ShortsStudio({ project, onClose }: Props) {
         shortsPortrait: true,
         shortsMaxDurationSec: limit,
         prependIntro: false,
-        includeBgm,
+        includeBgm: Boolean(shortsBgm),
+        ...(shortsBgm ? { shortsBgm } : {}),
         audioProtection,
         estimatedDurationMs: durationMs,
         subtitleBurnIn: { enabled: false, tracks: [] },
@@ -311,14 +326,29 @@ export function ShortsStudio({ project, onClose }: Props) {
           </fieldset>
           <div className="shorts-bgm-row">
             <label>
-              <input
-                type="checkbox"
-                disabled={busy}
-                checked={includeBgm}
-                onChange={(e) => setIncludeBgm(e.target.checked)}
-              />
-              <span>套用目前配樂／音量設定</span>
+              <span>背景配樂</span>
+              <select disabled={busy} value={shortsBgm?.trackId ?? ""} onChange={(e) => chooseBgm(e.target.value)}>
+                <option value="">不加背景配樂</option>
+                {bgmChoices.map((track, index) => (
+                  <option key={track.id} value={track.id}>
+                    {String(index + 1).padStart(2, "0")} · {track.fileName}
+                  </option>
+                ))}
+              </select>
             </label>
+            {shortsBgm && (
+              <label>
+                <span>配樂音量 %</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={300}
+                  disabled={busy}
+                  value={bgmVolume}
+                  onChange={(e) => setBgmVolume(Number(e.target.value))}
+                />
+              </label>
+            )}
             <span className={durationMs > limit * 1000 ? "inline-warning" : "inline-notice"}>
               目前選定 {formatDuration(durationMs)}／{limit} 秒
             </span>

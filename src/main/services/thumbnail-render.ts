@@ -63,7 +63,7 @@ export async function renderThumbnail(
     { label: "縮圖來源素材", path: asset.sourcePath },
     ...(options.protectedPaths ?? []),
   ];
-  await assertOutputPathNotProtected(outputPath, protectedPaths);
+  await assertOutputPathNotProtected(outputPath, protectedPaths, { failClosed: true });
   await mkdir(path.dirname(outputPath), { recursive: true });
   // Per-job random names: a job only ever removes the files it created itself.
   const partial = `${outputPath}.${process.pid}.${randomUUID()}.partial${extension}`;
@@ -97,7 +97,9 @@ export async function renderThumbnail(
     if (!file.isFile() || file.size < 128) throw new Error("縮圖檔案無效。");
     if (file.size > 2 * 1024 * 1024) throw new Error("縮圖超過 YouTube 2 MB 上限，請改用 JPG 或降低畫面複雜度後重試。");
     // Re-check identity right before commit: a protected file may have appeared or been linked since the start.
-    await assertOutputPathNotProtected(outputPath, [...protectedPaths, ...(options.getProtectedPaths?.() ?? [])]);
+    await assertOutputPathNotProtected(outputPath, [...protectedPaths, ...(options.getProtectedPaths?.() ?? [])], {
+      failClosed: true,
+    });
     if (options.signal?.aborted) throw new DOMException("縮圖產出已取消。", "AbortError");
     await finalizePartialOutput(partial, outputPath);
     return { sizeBytes: file.size, width: 1280, height: 720 };

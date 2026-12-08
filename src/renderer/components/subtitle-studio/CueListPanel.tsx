@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { SubtitleCue } from "../../../shared/domain";
 import { formatDuration } from "../../format";
 import {
@@ -107,6 +107,19 @@ export function CueListPanel(model: CueListModel) {
   const rows = visibleCues
     .map((cue, index) => ({ cue, index }))
     .filter(({ cue }) => filter === "ALL" || statusOf(cue) === filter);
+  // Per-scope move neighbours, computed once per cue list instead of once per row (was O(n^2) per render).
+  const { scopedCounts, scopedIndexById } = useMemo(() => {
+    const counts = new Map<string, number>();
+    const indexById = new Map<string, number>();
+    for (const cue of visibleCues) {
+      if (cue.reviewStatus === "REJECTED") continue;
+      const scope = cueScope(cue);
+      const position = counts.get(scope) ?? 0;
+      indexById.set(cue.id, position);
+      counts.set(scope, position + 1);
+    }
+    return { scopedCounts: counts, scopedIndexById: indexById };
+  }, [visibleCues]);
 
   const confirmAndNext = async () => {
     if (!selected) return;
@@ -200,10 +213,8 @@ export function CueListPanel(model: CueListModel) {
         )}
         {visibleCues.length > 0 && !rows.length && <div className="empty-mini">這個狀態目前沒有字幕。</div>}
         {rows.map(({ cue, index }) => {
-          const scoped = visibleCues.filter(
-            (item) => cueScope(item) === cueScope(cue) && item.reviewStatus !== "REJECTED",
-          );
-          const scopedIndex = scoped.findIndex((item) => item.id === cue.id);
+          const scopedIndex = scopedIndexById.get(cue.id) ?? -1;
+          const scopedLength = scopedCounts.get(cueScope(cue)) ?? 0;
           const isCurrent = cue.id === selected?.id;
           const movable = cue.reviewStatus !== "REJECTED";
           const menu: MenuEntry[] = [
@@ -218,7 +229,7 @@ export function CueListPanel(model: CueListModel) {
               id: "down",
               label: "下移",
               icon: <IconArrowDown />,
-              disabled: disabled || !movable || scopedIndex >= scoped.length - 1,
+              disabled: disabled || !movable || scopedIndex >= scopedLength - 1,
               onSelect: () => void moveCueAndSave(cue.id, 1),
             },
             { id: "width", label: "行寬", disabled, onSelect: () => openLineWidthEditor(cue) },
@@ -319,7 +330,7 @@ export function CueListPanel(model: CueListModel) {
                   cue={cue}
                   index={index}
                   canMoveUp={scopedIndex > 0}
-                  canMoveDown={scopedIndex >= 0 && scopedIndex < scoped.length - 1}
+                  canMoveDown={scopedIndex >= 0 && scopedIndex < scopedLength - 1}
                   confirmAndNext={() => void confirmAndNext()}
                   model={model}
                 />
