@@ -92,6 +92,7 @@ import {
   resolveShortsIntroSelections,
   resolveShortsMainSelections,
 } from "../../shared/insertion-audio-plan";
+import { validateShortsBgm } from "../../shared/shorts-bgm";
 import { buildInsertionAudioPostArguments } from "./insertion-audio-render";
 import {
   DiskSpacePauseError,
@@ -1543,6 +1544,7 @@ export function pictureBaseRenderSignature(project: ProjectManifest, request: Co
     audioProcessing: _audioProcessing,
     includeBgm: _includeBgm,
     bgmScopes: _bgmScopes,
+    shortsBgm: _shortsBgm,
     renderTemporaryFolder: _renderTemporaryFolder,
     tempLocations: _tempLocations,
     tempLocationSelection: _tempLocationSelection,
@@ -3448,6 +3450,7 @@ export class ConcatRenderService {
       shortsSource: request.shortsSource,
       clipSelections: request.clipSelections,
       includeBgm: request.includeBgm,
+      shortsBgm: validateShortsBgm(request, currentProject),
     });
     const timedSfxInputs = insertionAudioPlan.sfxEvents;
     const photoShutterAppliedCount = timedSfxInputs.filter((event) => event.source === "PACKAGED_SHUTTER").length;
@@ -3511,7 +3514,11 @@ export class ConcatRenderService {
             mainStartMs: inputStartTimesMs[mainStartCardIndex + 1],
           }
         : undefined;
-    const bgmTracks = selectBgmTracksForScopes(currentProject.bgmTracks, bgmScopesApplied, bgmBoundaries);
+    // Shorts are a reordered subset, so the BGM page's Main-timeline placement is
+    // meaningless for them: page tracks never apply (a chosen Shorts track arrives
+    // through the insertion-audio plan as one continuous range instead).
+    const bgmTracks =
+      purpose === "SHORTS" ? [] : selectBgmTracksForScopes(currentProject.bgmTracks, bgmScopesApplied, bgmBoundaries);
     // v0.60 uses the literal first BGM-page item. For videos with an audio
     // stream, analyze the exact selected source range instead of assuming the
     // track is audible. Photos and the generated start card are ignored.

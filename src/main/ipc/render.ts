@@ -1,3 +1,4 @@
+import { validateShortsBgm } from "../../shared/shorts-bgm";
 import { randomUUID } from "node:crypto";
 import { mkdir, stat } from "node:fs/promises";
 import path from "node:path";
@@ -500,6 +501,7 @@ export function registerRenderIpc(deps: RenderIpcDeps): RenderIpcStatus {
       (request.videoCodec !== undefined && !RENDER_CODECS.has(request.videoCodec))
     )
       throw new Error("轉檔解析度或影片格式無效。");
+    validateShortsBgm(request, store.getProject());
     const renderDefaults = userPreferences.snapshot().renderDefaults;
     request.tempLocations = structuredClone(
       renderDefaults.tempLocations ?? [
@@ -614,6 +616,7 @@ export function registerRenderIpc(deps: RenderIpcDeps): RenderIpcStatus {
     )
       throw new Error("請先在 Windows 端選擇仍有效的輸出位置。");
     if (!RENDER_RESOLUTIONS.has(request.resolution)) throw new Error("轉檔解析度無效。");
+    validateShortsBgm(request, store.getProject());
     return renderCommands.prepare(request, selectedOutput.outputPath);
   });
   ipcMain.handle("remote-control:clear-prepared-render", () => renderCommands.clearPrepared());
