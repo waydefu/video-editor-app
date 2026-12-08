@@ -457,8 +457,11 @@ export function registerRenderIpc(deps: RenderIpcDeps): RenderIpcStatus {
     try {
       job.transition("PREFLIGHT");
       return await operation(job);
+    } catch (error) {
+      // A preflight throw (including a cancel before RUNNING) has not finished the job yet.
+      concatJobs.finish(job, concatOutcome(error));
+      throw error;
     } finally {
-      // Normally already finished with a precise outcome; this only frees the slot if an early throw skipped it.
       concatJobs.finish(job, "FAILED");
     }
   };
