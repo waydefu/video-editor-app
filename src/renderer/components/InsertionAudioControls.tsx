@@ -7,7 +7,7 @@ import {
 } from "../../shared/domain";
 import { normalizeInsertionAudioSettings } from "../../shared/insertion-audio-plan";
 import { userErrorMessage } from "../user-error";
-import { useSoundUrls } from "../film/sound-urls";
+import { PhotoSoundPicker } from "./PhotoSoundPicker";
 
 interface Props {
   project: ProjectManifest;
@@ -32,7 +32,6 @@ export function InsertionAudioControls({
   disabled = false,
   onSave,
 }: Props) {
-  const sounds = useSoundUrls();
   const trackIds = useMemo(() => new Set(project.bgmTracks.map((track) => track.id)), [project.bgmTracks]);
   const settings = normalizeInsertionAudioSettings(value, asset.kind, trackIds, asset.photoSoundEnabled !== false);
   const [busy, setBusy] = useState(false);
@@ -156,11 +155,7 @@ export function InsertionAudioControls({
         </label>
       </div>
       <small>SFX 與 BGM 可同時啟用；SFX 不會停止、重啟或靜音 BGM。</small>
-      {asset.kind === "IMAGE" && settings.sfxEnabled && (
-        <audio className="insertion-sfx-audition" controls preload="metadata" src={sounds.photo}>
-          <track kind="captions" />
-        </audio>
-      )}
+      {asset.kind === "IMAGE" && settings.sfxEnabled && <PhotoSoundPicker />}
       {error && <small className="inline-error">{error}</small>}
     </fieldset>
   );

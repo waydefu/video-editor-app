@@ -10,6 +10,7 @@ import path from "node:path";
 import type { SubtitlePreviewService } from "./subtitle-preview";
 import type { OutputHistoryStore } from "./output-history";
 import type { AudioPreviewService } from "./audio-preview";
+import type { PhotoSoundSource } from "./photo-sound";
 import { clearAuthorizedSubtitleVideos, resolveSubtitleVideo } from "./standalone-subtitle-store";
 
 const VARIANTS: Record<string, PreviewVariant> = {
@@ -69,7 +70,7 @@ function audioMimeType(filePath: string): string {
 export function registerPreviewProtocol(
   cache: PreviewCache,
   store: ProjectStore,
-  photoSound?: { path?: string },
+  photoSound?: PhotoSoundSource,
   subtitlePreviews?: SubtitlePreviewService,
   outputHistory?: OutputHistoryStore,
   audioPreviews?: AudioPreviewService,
@@ -174,28 +175,28 @@ export function registerPreviewProtocol(
           },
         });
       }
-      const photoSoundPath = photoSound?.path;
-      if (url.hostname === "asset" && url.pathname === "/dunes-shutter.mp3" && photoSoundPath) {
+      const isPhotoSound = url.hostname === "asset" && url.pathname === "/dunes-shutter.mp3";
+      const photoSoundPath = isPhotoSound ? (await photoSound?.find())?.path : undefined;
+      if (photoSoundPath) {
         const fileStat = await stat(photoSoundPath);
+        // The user may choose another sound at any time, behind the same address.
+        const headers = {
+          "Accept-Ranges": "bytes",
+          "Content-Type": audioMimeType(photoSoundPath),
+          "Cache-Control": "private, no-store",
+        };
         const range = parseHttpByteRange(request.headers.get("range"), fileStat.size);
         if (range)
           return new Response(streamBody(photoSoundPath, range.start, range.end), {
             status: 206,
             headers: {
-              "Accept-Ranges": "bytes",
+              ...headers,
               "Content-Range": `bytes ${range.start}-${range.end}/${fileStat.size}`,
               "Content-Length": String(range.end - range.start + 1),
-              "Content-Type": "audio/mpeg",
-              "Cache-Control": "private, max-age=31536000, immutable",
             },
           });
         return new Response(streamBody(photoSoundPath), {
-          headers: {
-            "Accept-Ranges": "bytes",
-            "Content-Length": String(fileStat.size),
-            "Content-Type": "audio/mpeg",
-            "Cache-Control": "private, max-age=31536000, immutable",
-          },
+          headers: { ...headers, "Content-Length": String(fileStat.size) },
         });
       }
       if (url.hostname === "bgm") {

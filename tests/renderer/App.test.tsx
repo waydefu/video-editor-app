@@ -361,6 +361,13 @@ function mockApi(initialProject: ProjectManifest = project): AppApi {
         },
       };
     }),
+    getPhotoSoundState: vi.fn(async () => ({ kind: "DEFAULT" as const, choiceLost: false, defaultAvailable: true })),
+    choosePhotoSound: vi.fn(async () => null),
+    useDefaultPhotoSound: vi.fn(async () => ({
+      kind: "DEFAULT" as const,
+      choiceLost: false,
+      defaultAvailable: true,
+    })),
     setPhotoSoundEnabled: vi.fn(async (assetId, enabled) => ({
       ...structuredClone(initialProject),
       sources: initialProject.sources.map((item) =>
@@ -1191,7 +1198,7 @@ describe("App source workflow", () => {
     await waitFor(() => expect(api.setImageDuration).toHaveBeenCalledWith(photo.id, 7_000));
     await waitFor(() => expect(duration).toHaveValue("7000"));
     expect(await screen.findByText(/照片顯示時間已設為 7 秒/)).toBeInTheDocument();
-    const shutter = screen.getByRole("checkbox", { name: /預設相機快門音效/ });
+    const shutter = screen.getByRole("checkbox", { name: /^拍照音效/ });
     expect(shutter).toBeChecked();
     fireEvent.click(shutter);
     await waitFor(() => expect(api.setPhotoSoundEnabled).toHaveBeenCalledWith(photo.id, false));

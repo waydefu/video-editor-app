@@ -5,10 +5,14 @@ import type { AudioPreviewRequest, AudioPreviewResult } from "../../shared/domai
 import { finalizePartialOutput } from "./atomic-output";
 import { buildAudioProcessingFilter, parseEbur128Summary, sanitizeAudioProcessingOptions } from "./audio-processing";
 import { scaledJobTimeoutMs } from "./job-timeout";
+import { asBackgroundChild } from "./child-registry";
 import { runProcess } from "./process-runner";
 import { StaleProjectContextError, type ProjectStore } from "./project-store";
 import { MediaProbe } from "./media-probe";
 import { fileVersion, sameFileVersion } from "./file-version";
+
+/** Short listening samples; the hardware probe must not mistake them for a competing render. */
+const runPreviewProcess: typeof runProcess = (...args) => asBackgroundChild(() => runProcess(...args));
 
 const MAX_PREVIEW_MS = 30_000;
 const PREVIEW_CACHE_VERSION = 2;
@@ -99,7 +103,7 @@ export class AudioPreviewService {
       if (!surround?.isFile() || surround.size <= 0) {
         const partialSurroundPath = path.join(root, `.${cacheKey}.${randomUUID()}.partial.5.1.m4a`);
         try {
-          await runProcess(
+          await runPreviewProcess(
             this.ffmpeg,
             [
               "-hide_banner",
@@ -164,7 +168,7 @@ export class AudioPreviewService {
       }
       args.push("-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", partialPath);
       try {
-        await runProcess(this.ffmpeg, args, signal, { timeoutMs });
+        await runPreviewProcess(this.ffmpeg, args, signal, { timeoutMs });
         await assertSourceUnchanged();
         await finalizePartialOutput(partialPath, outputPath);
       } finally {
@@ -185,7 +189,7 @@ export class AudioPreviewService {
         options.mode === "PRESERVE_MULTICHANNEL"
           ? ["-ss", String(startMs / 1000), "-t", String(durationMs / 1000)]
           : [];
-      const measured = await runProcess(
+      const measured = await runPreviewProcess(
         this.ffmpeg,
         [
           "-hide_banner",

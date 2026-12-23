@@ -120,6 +120,9 @@ export function useIntroState(ctx: Pick<IntroStudioProps, "project">) {
 
   const thumbnailRequestsRef = useRef(new Set<string>());
 
+  /** Segment id -> the clip and source state whose thumbnail failed; not requested again until either changes. */
+  const failedThumbnailsRef = useRef(new Map<string, Set<string>>());
+
   const videoRef = useRef<HTMLVideoElement>(null);
 
   const insertionSfxRef = useRef<HTMLAudioElement>(null);
@@ -154,6 +157,9 @@ export function useIntroState(ctx: Pick<IntroStudioProps, "project">) {
           if (!item) return;
           const signature = introThumbnailSignature(item);
           if (introThumbnails[item.id]?.signature === signature || thumbnailRequestsRef.current.has(signature)) return;
+          const sourceKey = assets.find((asset) => asset.id === item.assetId)?.previewCacheKey;
+          const attemptKey = `${signature}:${sourceKey ?? ""}`;
+          if (failedThumbnailsRef.current.get(item.id)?.has(attemptKey)) return;
           observer.unobserve(entry.target);
           thumbnailRequestsRef.current.add(signature);
           setThumbnailErrors((current) => {
@@ -167,6 +173,9 @@ export function useIntroState(ctx: Pick<IntroStudioProps, "project">) {
               setIntroThumbnails((current) => ({ ...current, [item.id]: { signature, url: result.url } }));
             })
             .catch(() => {
+              // Failures may arrive out of order after quick edits, so one remembered range is not enough.
+              const failed = failedThumbnailsRef.current.get(item.id) ?? new Set<string>();
+              failedThumbnailsRef.current.set(item.id, failed.add(attemptKey));
               setThumbnailErrors((current) => ({ ...current, [item.id]: true }));
             })
             .finally(() => {
@@ -179,7 +188,7 @@ export function useIntroState(ctx: Pick<IntroStudioProps, "project">) {
     thumbnailObserverRef.current = observer;
     thumbnailNodesRef.current.forEach((node) => observer.observe(node));
     return () => observer.disconnect();
-  }, [suggestions, introThumbnails, thumbnailReloadRevision]);
+  }, [suggestions, assets, introThumbnails, thumbnailReloadRevision]);
 
   const registerThumbnailNode = (segmentId: string, node: HTMLElement | null) => {
     const previous = thumbnailNodesRef.current.get(segmentId);
@@ -356,6 +365,7 @@ export function useIntroState(ctx: Pick<IntroStudioProps, "project">) {
     thumbnailNodesRef,
     thumbnailObserverRef,
     thumbnailRequestsRef,
+    failedThumbnailsRef,
     videoRef,
     insertionSfxRef,
     insertionBgmRef,

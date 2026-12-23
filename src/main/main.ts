@@ -32,6 +32,7 @@ import { SourceService } from "./services/source-service";
 import { ExternalPlayerService } from "./services/external-player";
 import { PlayerSettingsStore } from "./services/player-settings";
 import { BgmService } from "./services/bgm-service";
+import { VoiceSeparation } from "./services/voice-separation";
 import { PhotoSound } from "./services/photo-sound";
 import { AiSettingsStore } from "./services/ai-settings";
 import { configureAiModelCatalogRoot } from "./services/ai-model-catalog";
@@ -554,6 +555,7 @@ async function startApplication(): Promise<void> {
     path.join(app.getPath("userData"), "assets"),
   );
   await photoSound.find();
+  await photoSound.removeUnused();
   const credentialProtector: CredentialProtector = {
     isAvailable: () => safeStorage.isEncryptionAvailable(),
     protect: (value) => safeStorage.encryptString(value).toString("base64"),
@@ -577,6 +579,12 @@ async function startApplication(): Promise<void> {
     new RememberedPhonesFile(path.join(app.getPath("userData"), "remote-phones.json")),
   );
   remoteControlServer = remoteControl;
+  const voiceResources = path.join(process.resourcesPath, "voice-separator");
+  const voiceSeparation = new VoiceSeparation({
+    // Development uses the installed npm package.
+    runtimeRoots: [voiceResources, app.getAppPath()],
+    modelRoots: [path.join(app.getPath("userData"), "models"), path.join(voiceResources, "models")],
+  });
   const concatRenderer = new ConcatRenderService(
     store,
     sources,
@@ -589,6 +597,7 @@ async function startApplication(): Promise<void> {
     undefined,
     renderHardware,
     renderCommands,
+    voiceSeparation,
   );
   const subtitlePreviews = new SubtitlePreviewService(
     path.join(app.getPath("userData"), "cache", "subtitle-preview"),
@@ -598,6 +607,8 @@ async function startApplication(): Promise<void> {
       readRoots: () => cachePlacement.readRoots("subtitle-preview"),
       chooseWriteRoot: () => cachePlacement.chooseWriteRoot("subtitle-preview", 2 * 1024 ** 3),
     },
+    () => userPreferences.snapshot().renderDefaults.audioProtection,
+    photoSound,
   );
   await subtitlePreviews.initialize();
   const outputHistory = new OutputHistoryStore(app.getPath("userData"));
@@ -713,6 +724,7 @@ async function startApplication(): Promise<void> {
     remoteControl,
     postSuccessPower,
     photoSound,
+    voiceSeparation,
   );
   new MetadataIngest(store, sources).start();
   const agents = new AgentControl(commands, {

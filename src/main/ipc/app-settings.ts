@@ -15,6 +15,7 @@ import type { RemoteControlServer } from "../services/remote-control-server";
 import { validateRenderTemporaryFolder } from "../services/render-disk-space";
 import type { BackgroundJobRegistry } from "./background-jobs";
 import type { ProjectAdmission } from "./project-admission";
+import type { VoiceSeparation } from "../services/voice-separation";
 import type { TypedIpcMain } from "./typed";
 
 export interface AppSettingsIpcDeps {
@@ -27,6 +28,7 @@ export interface AppSettingsIpcDeps {
   remoteControl: RemoteControlServer;
   playerSettings: PlayerSettingsStore;
   externalPlayers: ExternalPlayerService;
+  voiceSeparation: VoiceSeparation;
 }
 
 /** App info, power action, remote control, user preferences, background-job list and external player settings. */
@@ -41,12 +43,15 @@ export function registerAppSettingsIpc(deps: AppSettingsIpcDeps): void {
     remoteControl,
     playerSettings,
     externalPlayers,
+    voiceSeparation,
   } = deps;
   const { runProjectScopedJob } = admission;
 
   ipcMain.handle("app:get-info", () => ({ version: getPageVersion(app.getVersion()), productName: app.getName() }));
   ipcMain.handle("power-action:get-status", () => postSuccessPower.status());
   ipcMain.handle("power-action:cancel", () => postSuccessPower.cancel());
+  ipcMain.handle("voice-model:get-status", () => voiceSeparation.status());
+  ipcMain.handle("voice-model:install", () => voiceSeparation.install());
   ipcMain.handle("remote-control:get-status", () => remoteControl.status());
   ipcMain.handle("remote-control:enable", () => remoteControl.start());
   ipcMain.handle("remote-control:set-remember", async (_event, remember) => {

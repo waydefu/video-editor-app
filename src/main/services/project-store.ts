@@ -86,6 +86,7 @@ import { isValidYoutubeChapterSet, youtubeTextLength } from "../../shared/publis
 import { DEFAULT_WATERMARK_SETTINGS, normalizeWatermarkSettings } from "../../shared/watermark";
 import { finalizePartialOutput } from "./atomic-output";
 import { isFileVersion, sameFileContent, sameFileVersion } from "./file-version";
+import { hasOutdatedPhotoInfo } from "./photo-decoder";
 import { isLocalAbsolutePath } from "../../shared/local-path";
 import { assertOutputPathNotProtected, protectedProjectPaths } from "./protected-output-path";
 import { shareUnchanged } from "./structural-share";
@@ -726,6 +727,7 @@ export interface SourceTechnicalPatch {
   metadataState?: SourceAsset["metadataState"];
   metadataError?: string;
   mediaInfo?: SourceAsset["mediaInfo"];
+  photoInfoVersion?: number;
 }
 
 /** A referenced file that was found at a new location. */
@@ -1072,6 +1074,10 @@ export class ProjectStore {
       ...(this.startupRecoveryNotice ? { recoveryNotice: this.startupRecoveryNotice } : {}),
     };
   }
+  /** Decoded copies of photos FFmpeg cannot use directly (`PhotoDecoder`). */
+  getPhotoCacheRoot(): string {
+    return path.join(this.dataRoot, "cache", "photos");
+  }
   getRenderStateRoot(): string {
     return path.join(this.dataRoot, "projects", "render-state");
   }
@@ -1306,8 +1312,18 @@ export class ProjectStore {
         if (expected === undefined ? actual !== undefined : !actual || !sameFileVersion(expected, actual)) return;
       }
       // An older concurrent probe failure must not downgrade already available metadata.
-      if (patch.metadataState === "FAILED" && existing.metadataState === "READY") return existing;
+      if (patch.metadataState === "FAILED" && existing.metadataState === "READY" && !hasOutdatedPhotoInfo(existing))
+        return existing;
       const updated = fitEditsToDuration({ ...existing, ...patch });
+      if (Object.hasOwn(patch, "mediaInfo")) {
+        const before = hasOutdatedPhotoInfo(existing)
+          ? (existing.mediaInfoBefore ?? existing.mediaInfo)
+          : existing.mediaInfoBefore;
+        // Another file at the same place starts without a past.
+        if (updated.mediaInfo && before && !isDeepStrictEqual(before, updated.mediaInfo))
+          updated.mediaInfoBefore = before;
+        else delete updated.mediaInfoBefore;
+      }
       project.sources[index] = updated;
       const changedSource =
         existing.sizeBytes !== updated.sizeBytes ||
@@ -1374,7 +1390,12 @@ export class ProjectStore {
           previewCacheKey: link.previewCacheKey,
           ...(link.sameContent && asset.metadataState === "READY"
             ? {}
-            : { metadataState: "PENDING" as const, metadataError: undefined, mediaInfo: undefined }),
+            : {
+                metadataState: "PENDING" as const,
+                metadataError: undefined,
+                mediaInfo: undefined,
+                mediaInfoBefore: undefined,
+              }),
         };
       });
       project.bgmTracks = project.bgmTracks.map((track) => {

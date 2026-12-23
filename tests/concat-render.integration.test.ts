@@ -88,6 +88,11 @@ async function packetHash(filePath: string, stream: "v:0" | "a:0"): Promise<stri
   return result.stdout.trim();
 }
 
+const photoSound = (filePath = shutterPath, sha256 = "TEST") => ({
+  path: filePath,
+  find: async () => ({ path: filePath, sha256 }),
+});
+
 function currentMainRequest() {
   const clipSelections = mainRenderSelections(store.getProject());
   return { orderedAssetIds: clipSelections.map((clip) => clip.assetId), clipSelections };
@@ -286,7 +291,8 @@ describe("concat preview filter plan", () => {
   it("builds bounded voice ducking, speech-band EQ and the selected peak ceiling by default", () => {
     const plan = buildConcatFilterGraph([{ sourcePath: "voice.mp4", durationMs: 4_000, hasAudio: true }], 0.3, "480P");
     expect(plan.filterGraph).toContain("highpass=f=1000,lowpass=f=4000");
-    expect(plan.filterGraph).toContain("sidechaincompress=threshold=0.09:ratio=12:attack=45:release=500");
+    expect(plan.filterGraph).toContain("acrossover=split=180 8000:order=4th");
+    expect(plan.filterGraph).toContain("sidechaincompress=threshold=0.005:ratio=20:attack=45:release=500");
     expect(plan.filterGraph).toContain("volume=0.501187");
     expect(plan.filterGraph).toContain("equalizer=f=2500:t=q:w=0.8:g=-1.5");
     expect(plan.filterGraph).toContain("acompressor=threshold=0.891251:ratio=2");
@@ -312,8 +318,8 @@ describe("concat preview filter plan", () => {
     expect(disabled.filterGraph).not.toContain("sidechaincompress");
     expect(disabled.filterGraph).not.toContain("equalizer=f=2500");
     expect(disabled.filterGraph).toContain("alimiter=limit=0.95");
-    expect(() => validateAudioProtectionOptions({ ...validateAudioProtectionOptions(), maxDuckingDb: 8 })).toThrow(
-      /3–6 dB/,
+    expect(() => validateAudioProtectionOptions({ ...validateAudioProtectionOptions(), maxDuckingDb: 25 })).toThrow(
+      /3–24 dB/,
     );
   });
 
@@ -575,6 +581,16 @@ describe("concat preview filter plan", () => {
         registeredLocations,
       );
       expect(compatibilityAfterMove).toMatchObject({ reusableSegmentCount: 1, invalidSegmentCount: 1 });
+      // A segment from before the current ducking filters holds other sound: it is not promised as reusable.
+      const current = (await midCheckpointStore.load(localStore.getProject().id))!;
+      const older = structuredClone(current);
+      for (const segment of older.segments) delete segment.voiceDuckingVersion;
+      await midCheckpointStore.save(older);
+      expect(await midService.analyzeResumeCompatibility(midOffer!.checkpointId, registeredLocations)).toMatchObject({
+        reusableSegmentCount: 0,
+        baseAudio: { status: "CHANGED" },
+      });
+      await midCheckpointStore.save(current);
       // Opening the report is read-only: it previews the remap but keeps the
       // checkpoint path unchanged until the user actually resumes.
       expect(
@@ -734,7 +750,8 @@ describe("concat preview filter plan", () => {
       "H264",
       false,
       100,
-      DEFAULT_AUDIO_PROTECTION_OPTIONS,
+      // Legacy segments never recorded how their sound was ducked, so only a job without ducking may reuse them.
+      { ...DEFAULT_AUDIO_PROTECTION_OPTIONS, autoDuckVoiceAndSuddenSounds: false },
       checkpoint,
       10,
       1,
@@ -1716,9 +1733,7 @@ describe("concat preview integration", () => {
       });
       const before = await Promise.all([sha256(firstPath), sha256(photoPath)]);
       const imageOutput = path.join(root, "photo-duration-preview.mp4");
-      const result = await new ConcatRenderService(imageStore, imageSources, undefined, undefined, {
-        path: shutterPath,
-      }).render(
+      const result = await new ConcatRenderService(imageStore, imageSources, undefined, undefined, photoSound()).render(
         {
           outputToken: "photo",
           orderedAssetIds: clipSelections.map((clip) => clip.assetId),
@@ -1800,9 +1815,13 @@ describe("concat preview integration", () => {
       ]);
       const before = await Promise.all([sha256(anchorPath), sha256(photoPath)]);
       const output = path.join(root, "photo-inside-video.mp4");
-      const result = await new ConcatRenderService(insertionStore, insertionSources, undefined, undefined, {
-        path: shutterPath,
-      }).render(
+      const result = await new ConcatRenderService(
+        insertionStore,
+        insertionSources,
+        undefined,
+        undefined,
+        photoSound(),
+      ).render(
         {
           outputToken: "inside",
           orderedAssetIds: clips.map((clip) => clip.assetId),
@@ -1834,9 +1853,13 @@ describe("concat preview integration", () => {
         else if (videoCodecIndex >= 0) videoEncodeInvocations += 1;
         return runFfmpegWithProgress(...parameters);
       };
-      const second = await new ConcatRenderService(insertionStore, insertionSources, "ffmpeg", countedRunner, {
-        path: shutterPath,
-      }).render(
+      const second = await new ConcatRenderService(
+        insertionStore,
+        insertionSources,
+        "ffmpeg",
+        countedRunner,
+        photoSound(),
+      ).render(
         {
           outputToken: "inside-audio-only",
           orderedAssetIds: clips.map((clip) => clip.assetId),
@@ -1851,6 +1874,43 @@ describe("concat preview integration", () => {
       expect(postCopyInvocations).toBe(1);
       expect(await packetHash(secondOutput, "v:0")).toBe(firstVideoHash);
       expect(await packetHash(secondOutput, "a:0")).not.toBe(firstAudioHash);
+
+      // Another camera sound, then none at all: the saved picture holds no camera sound, so it stays usable.
+      await insertionStore.setInsertionAudio("MAIN", firstInsertion.id, firstInsertion.insertionAudio!);
+      const otherShutter = path.join(root, "other-shutter.wav");
+      await runProcess("ffmpeg", [
+        ...["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=900:duration=0.4"],
+        ...["-c:a", "pcm_s16le", "-y", otherShutter],
+      ]);
+      const again = async (name: string, sound?: ReturnType<typeof photoSound>) => {
+        const file = path.join(root, name);
+        const rendered = await new ConcatRenderService(
+          insertionStore,
+          insertionSources,
+          "ffmpeg",
+          countedRunner,
+          sound ?? { find: async () => undefined },
+        ).render(
+          {
+            outputToken: name,
+            orderedAssetIds: clips.map((clip) => clip.assetId),
+            clipSelections: clips,
+            transitionSeconds: 0.3,
+            resolution: "360P",
+          },
+          file,
+        );
+        expect(rendered.videoBaseMasterReused).toBe(true);
+        return { rendered, audioHash: await packetHash(file, "a:0") };
+      };
+      const other = await again("photo-other-shutter.mp4", photoSound(otherShutter, "OTHER"));
+      expect(other.rendered.photoShutterAppliedCount).toBe(1);
+      expect(other.audioHash).not.toBe(firstAudioHash);
+      expect(other.rendered.finalAudioSignature).not.toBe(result.finalAudioSignature);
+      const silent = await again("photo-no-shutter.mp4");
+      expect(silent.rendered).toMatchObject({ photoShutterAppliedCount: 0, photoShutterMissingCount: 1 });
+      expect(silent.audioHash).toBe(await packetHash(secondOutput, "a:0"));
+      expect(videoEncodeInvocations).toBe(0);
       expect(await Promise.all([sha256(anchorPath), sha256(photoPath)])).toEqual(before);
     },
     60_000,
@@ -2071,7 +2131,7 @@ describe("concat preview integration", () => {
           { outputToken: "pending", ...currentMainRequest(), transitionSeconds: 0.3, resolution: "360P" },
           path.join(root, "pending.mp4"),
         ),
-      ).rejects.toThrow(/尚未指定自有或已授權/);
+      ).rejects.toThrow(/還沒有可用的本機 MP3/);
       await store.removeBgmTrack(pending.id);
       await store.setMainExclusionRanges(assets[0].id, []);
     },

@@ -125,6 +125,8 @@ const api: AppApi & {
   setRemoteControlRemember: (remember: boolean) => invoke("remote-control:set-remember", remember),
   getPostSuccessPowerStatus: () => invoke("power-action:get-status"),
   cancelPostSuccessPower: () => invoke("power-action:cancel"),
+  getVoiceModelStatus: () => invoke("voice-model:get-status"),
+  installVoiceModel: () => invoke("voice-model:install"),
   onPostSuccessPowerStatus: (callback: (status: PostSuccessPowerStatus) => void) =>
     subscribe("power-action:status", callback),
   clearPostSuccessPowerStatusListeners: () => ipcRenderer.removeAllListeners("power-action:status"),
@@ -173,6 +175,9 @@ const api: AppApi & {
   setPreviewRange: (assetId, range) => invoke("source:set-preview-range", assetId, range.inMs, range.outMs),
   setImageDuration: (assetId: string, durationMs: number) => invoke("source:set-image-duration", assetId, durationMs),
   setPhotoSoundEnabled: (assetId: string, enabled: boolean) => invoke("source:set-photo-sound", assetId, enabled),
+  getPhotoSoundState: () => invoke("photo-sound:get-state"),
+  choosePhotoSound: () => invoke("photo-sound:choose"),
+  useDefaultPhotoSound: () => invoke("photo-sound:use-default"),
   setDubWithBgm: (assetId: string, enabled: boolean) => invoke("source:set-dub-with-bgm", assetId, enabled),
   setMainAudioGates: (assetId: string, gates: AudioTrackGates) => invoke("main:set-audio-gates", assetId, gates),
   setMainStartCue: (settings: MainStartCueSettings) => invoke("main:set-start-cue", settings),

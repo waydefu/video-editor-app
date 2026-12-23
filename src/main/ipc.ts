@@ -23,6 +23,7 @@ import { SubtitleTranslationService } from "./services/subtitle-translation";
 import { SubtitlePreviewService } from "./services/subtitle-preview";
 import { MusicSuggestionService } from "./services/music-suggestion";
 import { AiPublishAssetsService } from "./services/ai-publish-assets";
+import type { VoiceSeparation } from "./services/voice-separation";
 import type { PhotoSound } from "./services/photo-sound";
 import { RenderPowerGuard } from "./services/render-power-guard";
 import { RenderHardwareService } from "./services/render-hardware";
@@ -78,6 +79,7 @@ export function registerIpc(
   remoteControl: RemoteControlServer,
   postSuccessPower: PostSuccessPowerScheduler,
   photoSound: PhotoSound,
+  voiceSeparation: VoiceSeparation,
 ): {
   sealForUpdate: () => () => void;
   blockingWorkReason: (options?: { ignoreRenderAdmission?: boolean }) => string | undefined;
@@ -160,6 +162,7 @@ export function registerIpc(
     remoteControl,
     playerSettings,
     externalPlayers,
+    voiceSeparation,
   });
   const projectIpc = registerProjectIpc({
     ipcMain,
@@ -203,6 +206,7 @@ export function registerIpc(
   const publishIpc = registerPublishIpc({
     ipcMain,
     store,
+    sources,
     admission,
     backgroundJobs,
     renderCoordinator,

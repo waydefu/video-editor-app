@@ -1127,7 +1127,7 @@ export class AiStoryAnalysisService {
             "error",
             "-nostdin",
             "-i",
-            asset.sourcePath,
+            await this.sources.readablePath(asset, signal),
             "-vf",
             "scale=1080:720:force_original_aspect_ratio=decrease,pad=1080:720:(ow-iw)/2:(oh-ih)/2:black",
             "-frames:v",

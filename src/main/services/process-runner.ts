@@ -24,6 +24,8 @@ export function runProcess(
     maxStdoutBytes?: number;
     /** Hard deadline in ms; combined with the caller's signal and enforced with SIGKILL. */
     timeoutMs?: number;
+    env?: NodeJS.ProcessEnv;
+    onStdout?: (chunk: string) => void;
   } = {},
 ): Promise<{ stdout: string; stderr: string }> {
   const maxStdoutBytes = options.maxStdoutBytes ?? DEFAULT_MAX_STDOUT_BYTES;
@@ -42,6 +44,7 @@ export function runProcess(
         shell: false,
         windowsHide: true,
         cwd: options.cwd,
+        env: options.env,
         stdio: [options.input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
       }),
     );
@@ -64,6 +67,7 @@ export function runProcess(
         return;
       }
       stdout += chunk;
+      options.onStdout?.(chunk);
     });
     stderrStream.on("data", (chunk) => {
       stderr = `${stderr}${chunk}`.slice(-16_000);

@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { DEFAULT_IMAGE_DURATION_MS, IMAGE_DURATION_CHOICES_SECONDS, type SourceAsset } from "../../../shared/domain";
 import { retainedDurationMs } from "../../../shared/editing-rules";
 import type { AssetCardInsertion } from "../../components/AssetCard";
+import { PhotoSoundPicker } from "../../components/PhotoSoundPicker";
 import { formatBytes, formatDate, formatDuration, formatResolution } from "../../format";
 import {
   IconClose,
@@ -302,10 +303,11 @@ export function ClipInspector({
                 onChange={(event) => void editing.changePhotoSound(event.target.checked)}
               />
               <span>
-                <strong>預設相機快門音效</strong>
-                <small>沿用沙丘前案核准音效 · 輸出增益 70%</small>
+                <strong>拍照音效</strong>
+                <small>這張照片出現時播放 · 音量 70%</small>
               </span>
             </label>
+            {asset.photoSoundEnabled !== false && <PhotoSoundPicker />}
           </Section>
         )}
 

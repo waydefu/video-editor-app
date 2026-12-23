@@ -18,6 +18,7 @@ export function useIntroSegments(
       FromIntroState,
       | "assetById"
       | "busyRef"
+      | "failedThumbnailsRef"
       | "introDragOrderRef"
       | "introDraggedIdRef"
       | "manualAssetId"
@@ -46,6 +47,7 @@ export function useIntroSegments(
     assetById,
     beginOperation,
     busyRef,
+    failedThumbnailsRef,
     introDragOrderRef,
     introDraggedIdRef,
     manualAssetId,
@@ -285,6 +287,7 @@ export function useIntroSegments(
   };
 
   const reloadIntroThumbnail = (id: string) => {
+    failedThumbnailsRef.current.delete(id);
     setIntroThumbnails((current) => {
       if (!current[id]) return current;
       const next = { ...current };

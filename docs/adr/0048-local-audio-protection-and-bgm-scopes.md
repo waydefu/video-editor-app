@@ -1,6 +1,6 @@
 # ADR-0048 — Local acoustic audio protection and Intro/Main BGM scopes
 
-Status: Accepted  
+Status: Accepted; detector threshold, ducked band and dB range changed in v0.92.0, see ADR 0076 and `CURRENT_PRODUCT_SPEC.md`  
 Date: 2026-09-11
 
 ## Context

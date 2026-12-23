@@ -103,7 +103,7 @@ it("lists a song on a network path as missing after reopening and links it to a 
   expect(introTrack()).toBe(trackId);
 });
 
-it("says when the camera sound is gone, refuses another file and keeps its own copy of the right one", async () => {
+it("says when the camera sound is gone, refuses a file without sound and finds the original in a folder", async () => {
   const { root, store } = await introWithMusic();
   const keep = path.join(root, "keep");
   const sound = new PhotoSound([path.join(root, "resources")], keep);
@@ -113,16 +113,19 @@ it("says when the camera sound is gone, refuses another file and keeps its own c
   const context = store.getProjectContext();
   const wrong = path.join(root, "wrong.mp3");
   await writeFile(wrong, "something else");
-  await expect(relink.relinkFile(missing.id, wrong, context)).rejects.toThrow(/相機快門音效/);
+  await expect(relink.relinkFile(missing.id, wrong, context)).rejects.toThrow(/讀不到聲音/);
   const downloads = path.join(root, "downloads", "deep");
   await mkdir(downloads, { recursive: true });
+  // A folder search only takes the original: a file that merely has its name was not chosen by the user.
+  await mkdir(path.join(root, "downloads", "a"));
+  await writeFile(path.join(root, "downloads", "a", "camera-shutter-click-14671.mp3"), "not the original");
   await writeFile(path.join(downloads, "freesound_community-camera-shutter-click-14671.mp3"), fakeShutter);
   expect(await relink.relinkFolder(path.join(root, "downloads"), context)).toMatchObject({
     relinkedCount: 1,
     missing: [],
   });
   await rm(path.join(root, "downloads"), { recursive: true });
-  expect(path.dirname((await new PhotoSound([], keep).find())!)).toBe(keep);
+  expect(path.dirname((await new PhotoSound([], keep).find())!.path)).toBe(keep);
 });
 
 it("does not ask for the camera sound while no photo uses it", async () => {

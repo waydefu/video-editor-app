@@ -165,7 +165,10 @@ export class AiPublishAssetsService {
       const outputPath = path.join(directory, `${cacheKey}.jpg`);
       onProgress(86 + index * 4, `正在合成縮圖候選 ${index + 1}／${assets.thumbnails.length}…`);
       try {
-        await renderThumbnail(asset, candidate, outputPath, "jpg", undefined, { signal });
+        await renderThumbnail(asset, candidate, outputPath, "jpg", undefined, {
+          signal,
+          readablePath: await this.previews.readablePath(asset, signal),
+        });
         candidate.outputPath = outputPath;
         candidate.previewUrl = `preview-media://publish-thumbnail/${encodeURIComponent(candidate.id)}?key=${cacheKey}`;
       } catch (error) {
@@ -292,7 +295,7 @@ export class AiPublishAssetsService {
           framePath,
           "jpg",
           undefined,
-          { signal },
+          { signal, readablePath: await this.previews.readablePath(asset, signal) },
         );
         assertActive();
         candidates.push({ ...selection, framePath });

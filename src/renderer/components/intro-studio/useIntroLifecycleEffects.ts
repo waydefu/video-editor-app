@@ -18,7 +18,6 @@ export function useIntroLifecycleEffects(
       | "selectedAsset"
       | "setAssets"
       | "setBgmPreviewProgress"
-      | "setIncludeBgmPreview"
       | "setManualAssetId"
       | "setMoreMenuSegmentId"
       | "setPreview"
@@ -36,7 +35,6 @@ export function useIntroLifecycleEffects(
     selectedAsset,
     setAssets,
     setBgmPreviewProgress,
-    setIncludeBgmPreview,
     setManualAssetId,
     setMoreMenuSegmentId,
     setPreview,
@@ -54,10 +52,6 @@ export function useIntroLifecycleEffects(
   useEffect(() => {
     const offIntroProgress = window.sourceApp.onIntroAnalysisProgress(setProgress);
     const offPreviewProgress = window.sourceApp.onSubtitlePreviewProgress(setBgmPreviewProgress);
-    void window.sourceApp
-      .getUserPreferences()
-      .then((preferences) => setIncludeBgmPreview(preferences.renderDefaults.introPreviewIncludeBgm))
-      .catch(() => undefined);
     return () => {
       offIntroProgress?.();
       offPreviewProgress?.();

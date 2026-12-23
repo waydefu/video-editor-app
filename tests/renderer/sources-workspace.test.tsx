@@ -376,7 +376,7 @@ describe("SourcesWorkspace", () => {
     renderWorkspace({ selectedAssetId: "c" });
     const inspector = openMore();
     expect(within(inspector).getByRole("combobox", { name: "c.jpg 照片顯示時間" })).toHaveValue("5000");
-    expect(within(inspector).getByRole("checkbox", { name: /預設相機快門音效/ })).toBeChecked();
+    expect(within(inspector).getByRole("checkbox", { name: /^拍照音效/ })).toBeChecked();
     expect(screen.queryByRole("button", { name: "剪頭尾" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "分割" })).not.toBeInTheDocument();
   });

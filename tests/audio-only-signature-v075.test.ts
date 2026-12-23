@@ -5,7 +5,13 @@ import {
   legacyPictureBaseRenderSignature,
   pictureBaseRenderSignature,
 } from "../src/main/services/concat-render";
-import type { ConcatRenderRequest, InsertionAudioPlan, ProjectManifest } from "../src/shared/domain";
+import { photoSoundKey } from "../src/main/services/photo-sound";
+import {
+  DUNES_SHUTTER_EFFECT_SHA256,
+  type ConcatRenderRequest,
+  type InsertionAudioPlan,
+  type ProjectManifest,
+} from "../src/shared/domain";
 
 const request = {
   outputToken: "test",
@@ -96,6 +102,17 @@ describe("v0.75 audio-only checkpoint signatures", () => {
     expect(finalInsertionAudioSignature(base, gatedPlan, request)).not.toBe(
       finalInsertionAudioSignature(base, plan, request),
     );
+  });
+
+  it("re-keys the final sound for another camera sound, and only then", () => {
+    const base = pictureBaseRenderSignature(project, request);
+    const withPhoto = { ...plan, sfxEvents: [{ source: "PACKAGED_SHUTTER" }] } as unknown as InsertionAudioPlan;
+    const signature = (value: InsertionAudioPlan, sha256?: string) =>
+      finalInsertionAudioSignature(base, value, request, [], sha256 ? { path: "shutter", sha256 } : undefined);
+    expect(signature(withPhoto, "OTHER")).not.toBe(signature(withPhoto, DUNES_SHUTTER_EFFECT_SHA256));
+    expect(signature(withPhoto)).not.toBe(signature(withPhoto, DUNES_SHUTTER_EFFECT_SHA256));
+    expect(signature(plan, "OTHER")).toBe(finalInsertionAudioSignature(base, plan, request));
+    expect(photoSoundKey(withPhoto, { path: "shutter", sha256: DUNES_SHUTTER_EFFECT_SHA256 })).toEqual({});
   });
 
   it("does not re-key picture media when only TEMP location or storage estimates change", () => {

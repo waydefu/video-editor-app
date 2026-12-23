@@ -301,18 +301,52 @@ export type PreferenceDirectoryKey =
 export interface AudioProtectionOptions {
   /** Master per-render switch; enabled by default in current UI and sanitized legacy preferences. */
   enabled: boolean;
-  /** Local 1–4 kHz detector drives a smooth, bounded ducking envelope. */
+  /** Local 1–4 kHz detector drives a smooth, bounded ducking envelope on the speech band only. */
   autoDuckVoiceAndSuddenSounds: boolean;
+  /** Lowers only the voice, with a local separation model, instead of the whole speech band. Present only when on. */
+  aiVoiceSeparation?: true;
   /** Raises detector threshold and keeps distant crowd/market texture. */
   preserveDistantCrowdAmbience: boolean;
   /** Uses a slower attack so weak scene-matched transients remain audible. */
   preserveSceneMatchedSounds: boolean;
   /** Gentle full-program speech-band attenuation after automatic ducking. */
   eqEnabled: boolean;
+  /** See AUDIO_PROTECTION_RANGES. */
   maxDuckingDb: number;
   eqReductionDb: number;
   peakCeilingDb: -1 | -2;
 }
+
+export interface VoiceModelStatus {
+  /** UNSUPPORTED: this build has no separation runtime for this computer. */
+  state: "UNSUPPORTED" | "NOT_INSTALLED" | "DOWNLOADING" | "READY";
+  receivedBytes: number;
+  totalBytes: number;
+  error?: string;
+}
+
+/** Whether a render with these settings needs the AI voice model. */
+export function usesAiVoice(audioProtection: AudioProtectionOptions): boolean {
+  return (
+    audioProtection.enabled &&
+    audioProtection.autoDuckVoiceAndSuddenSounds &&
+    audioProtection.aiVoiceSeparation === true
+  );
+}
+
+/** Why the AI voice option cannot be used now, or undefined when it can. */
+export function voiceModelProblem({ state }: Pick<VoiceModelStatus, "state">): string | undefined {
+  if (state === "READY") return undefined;
+  return state === "UNSUPPORTED"
+    ? "這個版本沒有附上 AI 降低人聲的執行元件，請改用一般壓低方式。"
+    : "AI 降低人聲的模型還沒下載完成。請在「人聲／突發聲音保護」下載，或改用一般壓低方式。";
+}
+
+/** Accepted dB values, in steps of 0.5. */
+export const AUDIO_PROTECTION_RANGES = {
+  maxDuckingDb: { min: 3, max: 24 },
+  eqReductionDb: { min: 0.5, max: 12 },
+} as const;
 
 export interface BgmScopeSelection {
   /** Play BGM over the confirmed Intro section. */
@@ -629,6 +663,10 @@ export interface SourceAsset {
   metadataState: MetadataState;
   metadataError?: string;
   mediaInfo?: BasicMediaInfo;
+  /** Photos only: how `mediaInfo` was measured. Older projects have none and measure their photos again. */
+  photoInfoVersion?: number;
+  /** Photos only: `mediaInfo` of an earlier way of measuring, when it differed. Recognises films saved with it. */
+  mediaInfoBefore?: BasicMediaInfo;
   imageDurationMs?: number;
   photoSoundEnabled?: boolean;
   /**
@@ -761,6 +799,18 @@ interface PhotoSoundEffectConfig {
   licenseUrl: string;
   sha256: typeof DUNES_SHUTTER_EFFECT_SHA256;
   volumePercent: 70;
+}
+
+/** Which sound photos play. It belongs to the app, not to the project. */
+export interface PhotoSoundState {
+  /** NONE: no sound file is available, so photos stay silent. */
+  kind: "DEFAULT" | "CHOSEN" | "NONE";
+  /** File name and length of the user's own choice. */
+  name?: string;
+  durationMs?: number;
+  /** The user chose a sound, but the app's copy of it is gone. */
+  choiceLost: boolean;
+  defaultAvailable: boolean;
 }
 
 export type PlacementAction = "FRONT" | "END" | "BEFORE" | "AFTER" | "PENDING";
@@ -1418,6 +1468,8 @@ export interface ShortsBgmSelection {
 
 export interface ConcatRenderRequest {
   outputToken: string;
+  /** Set by the renderer when it reads a photo of this film from a decoded copy: the version of those copies. */
+  photoCopyVersion?: string;
   orderedAssetIds: string[];
   clipSelections?: RenderClipSelection[];
   transitionSeconds: TransitionDurationSec;
@@ -2053,8 +2105,12 @@ export interface ConcatRenderResult {
   /** Silent clips auto-dubbed with the first BGM-page track in this render. */
   autoDubClipCount?: number;
   photoShutterAppliedCount?: number;
+  /** Photos that should have the camera sound but stayed silent because no sound file was available. */
+  photoShutterMissingCount?: number;
   mixPolicy?: "ORIGINAL_PLUS_BGM_LIMITED_0_95" | "VOICE_DUCK_EQ_COMPRESS_LIMIT";
   audioProtectionApplied?: boolean;
+  /** Voices were lowered by the AI model instead of the ducking filters. */
+  aiVoiceApplied?: true;
   audioPeakCeilingDb?: -1 | -2;
   audioProcessing?: AudioProcessingOptions;
   audioCodec?: string;
@@ -2527,6 +2583,10 @@ export interface AppApi {
   setPreviewRange(assetId: string, range: PreviewRange): Promise<PreviewRangeUpdateResult>;
   setImageDuration(assetId: string, durationMs: number): Promise<ImageDurationUpdateResult>;
   setPhotoSoundEnabled(assetId: string, enabled: boolean): Promise<ProjectManifest>;
+  getPhotoSoundState(): Promise<PhotoSoundState>;
+  /** Opens a file dialog; null when the user cancels it. */
+  choosePhotoSound(): Promise<PhotoSoundState | null>;
+  useDefaultPhotoSound(): Promise<PhotoSoundState>;
   setDubWithBgm(assetId: string, enabled: boolean): Promise<ProjectManifest>;
   setMainAudioGates(assetId: string, gates: AudioTrackGates): Promise<ProjectManifest>;
   setMainStartCue(settings: MainStartCueSettings): Promise<ProjectManifest>;
@@ -2596,6 +2656,9 @@ export interface AppApi {
   setRemoteControlRemember?(remember: boolean): Promise<RemoteControlStatus>;
   getPostSuccessPowerStatus?(): Promise<PostSuccessPowerStatus>;
   cancelPostSuccessPower?(): Promise<PostSuccessPowerStatus>;
+  getVoiceModelStatus?(): Promise<VoiceModelStatus>;
+  /** Starts the download and returns at once; ask for the status to follow it. */
+  installVoiceModel?(): Promise<VoiceModelStatus>;
   onPostSuccessPowerStatus?(callback: (status: PostSuccessPowerStatus) => void): () => void;
   clearPostSuccessPowerStatusListeners?(): void;
   prepareRemoteRender?(request: ConcatRenderRequest): Promise<RemotePreparedRender>;

@@ -239,6 +239,10 @@
   direction: rtl;
   text-align: left;
 }
+/* Without a leading letter mark, a name that starts with a digit would read "jpg.1". */
+.asset-heading h3.prefer-filename-end::before {
+  content: "\200E";
+}
 .asset-heading h3.prefer-filename-start {
   direction: ltr;
   text-align: left;

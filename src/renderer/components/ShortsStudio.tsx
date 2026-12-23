@@ -10,7 +10,9 @@ import type {
 } from "../../shared/domain";
 import { DEFAULT_AUDIO_PROTECTION_OPTIONS } from "../../shared/domain";
 import { formatBytes, formatDuration } from "../format";
+import { buildInsertionAudioPlan } from "../../shared/insertion-audio-plan";
 import { AudioProtectionSettings } from "./AudioProtectionSettings";
+import { PhotoSoundMissingNotice } from "./PhotoSoundPicker";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { Modal } from "../ui/Modal";
 import { useConfirm } from "../ui/ConfirmProvider";
@@ -478,6 +480,15 @@ export function ShortsStudio({ project, onClose }: Props) {
             {estimate.warning && <p className="render-preflight-warning">⚠ {estimate.warning}</p>}
             <small>預設使用 H.265 Intel QSV GPU；開始前會再次檢查並保留至少 1 GB。</small>
           </section>
+        )}
+        {!busy && (
+          <PhotoSoundMissingNotice
+            plan={() => ({
+              sfxEvents: buildInsertionAudioPlan(project, { purpose: "INTRO" }).sfxEvents.filter((event) =>
+                segments.some((item) => item.id === event.instanceId),
+              ),
+            })}
+          />
         )}
         {error && (
           <p className="inline-error" role="alert">

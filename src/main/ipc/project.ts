@@ -30,7 +30,7 @@ import { MediaRelink } from "../services/media-relink";
 import type { ProjectContext, ProjectStore } from "../services/project-store";
 import type { SourceService } from "../services/source-service";
 import { emptyCancelledResult, MEDIA_DIALOG_FILTERS } from "../services/source-service";
-import type { PhotoSound } from "../services/photo-sound";
+import { PHOTO_SOUND_EXTENSIONS, type PhotoSound } from "../services/photo-sound";
 import type { PreviewCache } from "../services/preview-cache";
 import type { UserPreferencesStore } from "../services/user-preferences";
 
@@ -71,9 +71,10 @@ export interface ProjectIpcStatus {
 
 /** Project file lifecycle, media import, timeline/main-clip edits and preview generation. */
 export function registerProjectIpc(deps: ProjectIpcDeps): ProjectIpcStatus {
-  const { ipcMain, store, sources, previews, userPreferences, admission, assertNoRunningProjectJobs } = deps;
+  const { ipcMain, store, sources, previews, userPreferences, photoSound, admission, assertNoRunningProjectJobs } =
+    deps;
   const { runProjectScopedJob } = admission;
-  const mediaRelink = new MediaRelink(store, undefined, deps.photoSound);
+  const mediaRelink = new MediaRelink(store, undefined, photoSound);
   let importController: AbortController | undefined;
   const previewJobs = new SharedJobs();
 
@@ -110,6 +111,20 @@ export function registerProjectIpc(deps: ProjectIpcDeps): ProjectIpcStatus {
       await userPreferences.rememberDirectory("PROJECT", filePath);
       return await store.openProject(filePath);
     });
+
+  const pickPhotoSound = async (event: Electron.IpcMainInvokeEvent): Promise<string | undefined> => {
+    const window = BrowserWindow.fromWebContents(event.sender) ?? undefined;
+    const options: Electron.OpenDialogOptions = {
+      title: "選擇照片出現時的音效",
+      defaultPath: userPreferences.getLastDirectory("BGM", app.getPath("music")),
+      properties: ["openFile"],
+      filters: [{ name: "音效檔", extensions: PHOTO_SOUND_EXTENSIONS }],
+    };
+    const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
+    if (result.canceled || !result.filePaths[0]) return undefined;
+    await userPreferences.rememberDirectory("BGM", result.filePaths[0]);
+    return result.filePaths[0];
+  };
 
   const runImport = async (event: Electron.IpcMainInvokeEvent, mode: "FILES" | "FOLDER" | "INTRO_FILES") => {
     const context = store.getProjectContext(); // Before the dialog: the dialog may stay open across a project switch.
@@ -216,6 +231,10 @@ export function registerProjectIpc(deps: ProjectIpcDeps): ProjectIpcStatus {
     const context = store.getProjectContext();
     const window = BrowserWindow.fromWebContents(event.sender) ?? undefined;
     const target = mediaId ? (await mediaRelink.missing()).find((item) => item.id === mediaId) : undefined;
+    if (target?.type === "SFX") {
+      const picked = await pickPhotoSound(event);
+      return picked ? runProjectScopedJob(context, () => mediaRelink.relinkFile(target.id, picked, context)) : null;
+    }
     const options: Electron.OpenDialogOptions = {
       title: mediaId ? `找出「${target?.fileName ?? "檔案"}」現在的位置` : "選擇素材現在所在的資料夾",
       defaultPath: userPreferences.getLastDirectory("SOURCE_FOLDER", app.getPath("videos")),
@@ -268,6 +287,17 @@ export function registerProjectIpc(deps: ProjectIpcDeps): ProjectIpcStatus {
   ipcMain.handleProject("source:set-photo-sound", (_event, assetId: string, enabled: boolean) =>
     store.setPhotoSoundEnabled(assetId, enabled),
   );
+  ipcMain.handle("photo-sound:get-state", () => photoSound.state());
+  ipcMain.handle("photo-sound:choose", async (event) => {
+    const picked = await pickPhotoSound(event);
+    if (!picked) return null;
+    await photoSound.adopt(picked);
+    return photoSound.state();
+  });
+  ipcMain.handle("photo-sound:use-default", async () => {
+    await photoSound.useDefault();
+    return photoSound.state();
+  });
   ipcMain.handleProject("source:set-dub-with-bgm", (_event, assetId: string, enabled: boolean) =>
     store.setDubWithBgm(assetId, enabled),
   );

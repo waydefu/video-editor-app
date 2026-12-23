@@ -342,6 +342,10 @@ export function FilmStage({ project, film, clips, clock }: FilmStageProps) {
     player.currentTime = 0;
     start(player);
   }, [photoSoundKey]);
+  // Not tied to the photo: like in the export, a longer sound goes on over the next clip.
+  useEffect(() => {
+    if (!playing) photoSound.current?.pause();
+  }, [playing]);
 
   const startCue = Boolean(playing && clips[index]?.textLines && project.mainStartCue.enabled);
   useEffect(() => {

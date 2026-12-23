@@ -1,6 +1,12 @@
 import { spawn } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { killAllRegisteredChildren, registerChild, registeredChildCount } from "../src/main/services/child-registry";
+import {
+  asBackgroundChild,
+  killAllRegisteredChildren,
+  registerChild,
+  registeredChildCount,
+  watchBackgroundChildPids,
+} from "../src/main/services/child-registry";
 import { SHORT_JOB_TIMEOUT_MS, scaledJobTimeoutMs } from "../src/main/services/job-timeout";
 import { StageProgressTracker } from "../src/main/services/stage-progress";
 
@@ -14,6 +20,24 @@ describe("child process registry", () => {
     expect(killAllRegisteredChildren()).toBe(1);
     expect(await liveExit).toBe("SIGKILL");
     expect(registeredChildCount()).toBe(0);
+  });
+
+  it("collects background children alive during the watch, but never ordinary ones", async () => {
+    const start = (script: string) => registerChild(spawn(process.execPath, ["-e", script], { stdio: "ignore" }));
+    const exited = (child: ReturnType<typeof start>) => new Promise((resolve) => child.once("exit", resolve));
+    const earlier = asBackgroundChild(() => start(""));
+    await exited(earlier);
+    const running = asBackgroundChild(() => start("setTimeout(() => {}, 30000)"));
+    const render = start("setTimeout(() => {}, 30000)");
+    const watch = watchBackgroundChildPids();
+    const brief = asBackgroundChild(() => start(""));
+    await exited(brief);
+    watch.stop();
+    const later = asBackgroundChild(() => start(""));
+    const ended = [exited(running), exited(render), exited(later)];
+    expect([...watch.pids].sort()).toEqual([running.pid, brief.pid].sort());
+    killAllRegisteredChildren();
+    await Promise.all(ended);
   });
 });
 

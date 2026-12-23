@@ -1,5 +1,6 @@
 import type { SourceAsset } from "../../shared/domain";
 import type { ProjectStore } from "./project-store";
+import { hasOutdatedPhotoInfo } from "./photo-decoder";
 import type { SourceService } from "./source-service";
 
 const RETRY_MS = 30_000;
@@ -38,7 +39,9 @@ export class MetadataIngest {
     const project = this.store.getProject();
     const inMain = new Set(project.timelineOrder);
     const pending = project.sources.filter(
-      (asset) => asset.metadataState === "PENDING" && !this.attempted.has(this.attemptKey(asset)),
+      (asset) =>
+        (asset.metadataState === "PENDING" || hasOutdatedPhotoInfo(asset)) &&
+        !this.attempted.has(this.attemptKey(asset)),
     );
     return pending.find((asset) => inMain.has(asset.id)) ?? pending[0];
   }

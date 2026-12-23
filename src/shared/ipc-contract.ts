@@ -85,6 +85,8 @@ interface IpcInvokeContract {
   "app:get-info": { args: []; result: Api<"getAppInfo"> };
   "power-action:get-status": { args: []; result: Api<"getPostSuccessPowerStatus"> };
   "power-action:cancel": { args: []; result: Api<"cancelPostSuccessPower"> };
+  "voice-model:get-status": { args: []; result: Api<"getVoiceModelStatus"> };
+  "voice-model:install": { args: []; result: Api<"installVoiceModel"> };
   "agent-control:get-status": { args: []; result: Api<"getAgentControlStatus"> };
   "agent-control:set-enabled": { args: [enabled: boolean]; result: Api<"setAgentControlEnabled"> };
   "remote-control:get-status": { args: []; result: Api<"getRemoteControlStatus"> };
@@ -134,6 +136,9 @@ interface IpcInvokeContract {
   "source:set-preview-range": { args: [assetId: string, inMs: number, outMs: number]; result: Api<"setPreviewRange"> };
   "source:set-image-duration": { args: [assetId: string, durationMs: number]; result: Api<"setImageDuration"> };
   "source:set-photo-sound": { args: [assetId: string, enabled: boolean]; result: Api<"setPhotoSoundEnabled"> };
+  "photo-sound:get-state": { args: []; result: Api<"getPhotoSoundState"> };
+  "photo-sound:choose": { args: []; result: Api<"choosePhotoSound"> };
+  "photo-sound:use-default": { args: []; result: Api<"useDefaultPhotoSound"> };
   "source:set-dub-with-bgm": { args: [assetId: string, enabled: boolean]; result: Api<"setDubWithBgm"> };
   "main:set-audio-gates": { args: [assetId: string, gates: AudioTrackGates]; result: Api<"setMainAudioGates"> };
   "main:set-start-cue": { args: [settings: MainStartCueSettings]; result: Api<"setMainStartCue"> };
@@ -358,6 +363,8 @@ export const IPC_CHANNELS = {
   "app:get-info": "handle",
   "power-action:get-status": "handle",
   "power-action:cancel": "handle",
+  "voice-model:get-status": "handle",
+  "voice-model:install": "handle",
   "agent-control:get-status": "handle",
   "agent-control:set-enabled": "handle",
   "remote-control:get-status": "handle",
@@ -404,6 +411,9 @@ export const IPC_CHANNELS = {
   "source:set-preview-range": "project",
   "source:set-image-duration": "project",
   "source:set-photo-sound": "project",
+  "photo-sound:get-state": "handle",
+  "photo-sound:choose": "handle",
+  "photo-sound:use-default": "handle",
   "source:set-dub-with-bgm": "project",
   "main:set-audio-gates": "project",
   "main:set-start-cue": "project",

@@ -24,7 +24,11 @@ import type {
   VoiceInputLanguage,
   YoutubePrivacyStatus,
 } from "../../shared/domain";
-import { DEFAULT_AUDIO_PROTECTION_OPTIONS, DEFAULT_MAIN_START_CARD_OPTIONS } from "../../shared/domain";
+import {
+  AUDIO_PROTECTION_RANGES,
+  DEFAULT_AUDIO_PROTECTION_OPTIONS,
+  DEFAULT_MAIN_START_CARD_OPTIONS,
+} from "../../shared/domain";
 import { sanitizeAudioProcessingOptions } from "./audio-processing";
 import { SUBTITLE_WRAP_MANUAL_MAX, SUBTITLE_WRAP_MANUAL_MIN } from "../../shared/subtitle-text";
 import { preserveCorruptFile, writeFileAtomically } from "./atomic-output";
@@ -194,18 +198,20 @@ export function sanitizeAudioProtectionOptions(value: unknown): AudioProtectionO
   const fallback = DEFAULT_AUDIO_PROTECTION_OPTIONS;
   if (!value || typeof value !== "object") return { ...fallback };
   const candidate = value as Partial<AudioProtectionOptions>;
-  const halfStep = (input: unknown, minimum: number, maximum: number, defaultValue: number) => {
-    const parsed = Number(input);
-    return Number.isFinite(parsed) ? Math.max(minimum, Math.min(maximum, Math.round(parsed * 2) / 2)) : defaultValue;
+  const halfStep = (key: keyof typeof AUDIO_PROTECTION_RANGES) => {
+    const parsed = Number(candidate[key]);
+    const { min, max } = AUDIO_PROTECTION_RANGES[key];
+    return Number.isFinite(parsed) ? Math.max(min, Math.min(max, Math.round(parsed * 2) / 2)) : fallback[key];
   };
   return {
     enabled: candidate.enabled !== false,
     autoDuckVoiceAndSuddenSounds: candidate.autoDuckVoiceAndSuddenSounds !== false,
+    ...(candidate.aiVoiceSeparation === true ? { aiVoiceSeparation: true as const } : {}),
     preserveDistantCrowdAmbience: candidate.preserveDistantCrowdAmbience !== false,
     preserveSceneMatchedSounds: candidate.preserveSceneMatchedSounds !== false,
     eqEnabled: candidate.eqEnabled !== false,
-    maxDuckingDb: halfStep(candidate.maxDuckingDb, 3, 6, fallback.maxDuckingDb),
-    eqReductionDb: halfStep(candidate.eqReductionDb, 0.5, 4, fallback.eqReductionDb),
+    maxDuckingDb: halfStep("maxDuckingDb"),
+    eqReductionDb: halfStep("eqReductionDb"),
     peakCeilingDb: candidate.peakCeilingDb === -2 ? -2 : -1,
   };
 }

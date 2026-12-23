@@ -3,9 +3,11 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { DEFAULT_AUDIO_PROTECTION_OPTIONS } from "../src/shared/domain";
 import {
   UserPreferencesStore,
   defaultRenderTempLocations,
+  sanitizeAudioProtectionOptions,
   sanitizePostSuccessPowerPreference,
 } from "../src/main/services/user-preferences";
 
@@ -79,6 +81,23 @@ describe("user preferences", () => {
       audioProtection: { maxDuckingDb: 4.5, eqReductionDb: 2, peakCeilingDb: -2 },
       youtubeHandoffMode: "OFFICIAL_API",
     });
+  });
+  it("accepts wider voice suppression values, bounds them, and loads saved values from the old range unchanged", () => {
+    const sanitize = (maxDuckingDb: number, eqReductionDb: number) => {
+      const next = sanitizeAudioProtectionOptions({ maxDuckingDb, eqReductionDb });
+      return [next.maxDuckingDb, next.eqReductionDb];
+    };
+    expect(sanitize(18, 9.5)).toEqual([18, 9.5]);
+    expect(sanitize(24, 12)).toEqual([24, 12]);
+    expect(sanitize(99, 99)).toEqual([24, 12]);
+    expect(sanitize(0, 0)).toEqual([3, 0.5]);
+    for (const saved of [
+      [3, 0.5],
+      [4.5, 2],
+      [6, 4],
+    ])
+      expect(sanitize(saved[0], saved[1])).toEqual(saved);
+    expect(sanitizeAudioProtectionOptions({})).toEqual(DEFAULT_AUDIO_PROTECTION_OPTIONS);
   });
   it("persists last UI, render, upload and voice defaults across reopen", async () => {
     const dataRoot = await root();

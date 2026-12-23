@@ -157,7 +157,7 @@ export function PreviewStage({
               }}
             />
           )}
-          {selectedAsset.kind === "VIDEO" && (
+          {selectedAsset.kind === "VIDEO" && preview.mode !== "IMAGE" && (
             <>
               <video
                 className="intro-material-preview"
@@ -210,7 +210,8 @@ export function PreviewStage({
               </span>
             </>
           )}
-          {selectedAsset.kind === "IMAGE" && (
+          {/* Right after switching, `preview` is still the previous clip's. */}
+          {selectedAsset.kind === "IMAGE" && preview.mode === "IMAGE" && (
             <img
               className="intro-material-preview intro-image-preview"
               src={preview.url}

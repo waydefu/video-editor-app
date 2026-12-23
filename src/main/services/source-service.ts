@@ -1,11 +1,19 @@
 import { opendir, stat } from "node:fs/promises";
 import path from "node:path";
 import { isLocalAbsolutePath } from "../../shared/local-path";
-import type { ImportProgress, ImportResult, ProjectManifest, SourceAsset, SourceKind } from "../../shared/domain";
+import type {
+  BasicMediaInfo,
+  ImportProgress,
+  ImportResult,
+  ProjectManifest,
+  SourceAsset,
+  SourceKind,
+} from "../../shared/domain";
 import { DEFAULT_IMAGE_DURATION_MS } from "../../shared/domain";
 import { normalizedPathIdentity, previewCacheKey } from "./identity";
 import { localRealpath } from "./local-realpath";
 import { MediaProbe } from "./media-probe";
+import { hasOutdatedPhotoInfo, PHOTO_INFO_VERSION, PhotoDecoder } from "./photo-decoder";
 import { fileVersion, sameFileContent, sameFileVersion, type FileVersion } from "./file-version";
 import {
   isStaleProjectContextError,
@@ -54,6 +62,18 @@ export function kindForPath(filePath: string): SourceKind | undefined {
   return undefined;
 }
 
+/** Photos are always read upright, so their size needs no rotation. */
+function uprightSize({ width, height }: { width: number; height: number }): Partial<BasicMediaInfo> {
+  return {
+    width,
+    height,
+    rotationDegrees: 0,
+    displayWidth: width,
+    displayHeight: height,
+    isPortrait: height > width,
+  };
+}
+
 function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) throw new DOMException("匯入已取消。", "AbortError");
 }
@@ -62,7 +82,13 @@ export class SourceService {
   constructor(
     private readonly store: ProjectStore,
     private readonly probe: MediaProbe,
+    private readonly photos = new PhotoDecoder(store.getPhotoCacheRoot()),
   ) {}
+
+  /** The file FFmpeg must read for this asset; a photo may need a decoded copy, which is made here when missing. */
+  async readablePath(asset: SourceAsset, signal?: AbortSignal): Promise<string> {
+    return asset.kind === "IMAGE" ? (await this.photos.open(asset.sourcePath, signal)).path : asset.sourcePath;
+  }
 
   /**
    * `context` should be captured by the caller before any dialog or await. If the project was replaced while the
@@ -210,7 +236,8 @@ export class SourceService {
       Number.isFinite(asset.mediaInfo?.rotationDegrees),
     );
     const hasAudioMetadata = !asset.mediaInfo?.audioCodec || Boolean(asset.mediaInfo.audioChannels);
-    if (asset.metadataState === "READY" && hasDisplayMetadata && hasAudioMetadata) return asset;
+    if (asset.metadataState === "READY" && hasDisplayMetadata && hasAudioMetadata && !hasOutdatedPhotoInfo(asset))
+      return asset;
 
     // The guard pins the exact file version the probe measured; a changed or relinked file drops the result.
     const guard = {
@@ -232,8 +259,14 @@ export class SourceService {
     const version = fileVersion(beforeProbe);
     let patch: SourceTechnicalPatch;
     try {
+      const photo = asset.kind === "IMAGE" ? await this.photos.open(asset.sourcePath, signal) : undefined;
       const mediaInfo = await this.probe.probe(asset.sourcePath, signal);
-      patch = { mediaInfo, metadataState: "READY", metadataError: undefined };
+      patch = {
+        mediaInfo: photo ? { ...mediaInfo, ...uprightSize(photo) } : mediaInfo,
+        ...(photo ? { photoInfoVersion: PHOTO_INFO_VERSION } : {}),
+        metadataState: "READY",
+        metadataError: undefined,
+      };
     } catch (error) {
       if ((error as Error).name === "AbortError") throw error;
       patch = {

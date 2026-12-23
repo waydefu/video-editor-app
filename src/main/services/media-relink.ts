@@ -1,7 +1,7 @@
 import { opendir, stat } from "node:fs/promises";
 import path from "node:path";
 import type { MissingMedia, RelinkResult } from "../../shared/domain";
-import { buildInsertionAudioPlan } from "../../shared/insertion-audio-plan";
+import { buildInsertionAudioPlan, usesPhotoSound } from "../../shared/insertion-audio-plan";
 import { isLocalAbsolutePath } from "../../shared/local-path";
 import { fileVersion } from "./file-version";
 import { normalizedPathIdentity, previewCacheKey } from "./identity";
@@ -94,12 +94,10 @@ export class MediaRelink {
     ];
   }
 
-  /** Only matters while a photo in the film uses the sound; the output stops without it. */
+  /** Only matters while a photo in the film uses the sound; the output has none without it. */
   private async photoSoundMissing(): Promise<boolean> {
     if (!this.photoSound || (await this.photoSound.find())) return false;
-    return buildInsertionAudioPlan(this.store.getProject(), { purpose: "CONCAT", prependIntro: true }).sfxEvents.some(
-      (event) => event.source === "PACKAGED_SHUTTER",
-    );
+    return usesPhotoSound(buildInsertionAudioPlan(this.store.getProject(), { purpose: "CONCAT", prependIntro: true }));
   }
 
   /** Id of a lost song that this file is (same name and size). */
@@ -182,8 +180,9 @@ export class MediaRelink {
           else if (entry.isFile()) {
             // The download site puts the uploader's name in front.
             if (needsPhotoSound && entry.name.toLowerCase().endsWith(PHOTO_SOUND_FILE_NAME))
-              await this.photoSound!.adopt(entryPath).then(
-                () => {
+              await this.photoSound!.adoptOriginal(entryPath).then(
+                (found) => {
+                  if (!found) return;
                   needsPhotoSound = false;
                   photoSoundFound = 1;
                 },

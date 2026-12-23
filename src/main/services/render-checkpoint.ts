@@ -38,6 +38,8 @@ export interface RenderCheckpointSegment {
   audioFormat?: string;
   /** The timeline's sound only; every other segment holds a picture. */
   audioOnly?: boolean;
+  /** The voice ducking filters whose sound is in this picture-and-sound file. */
+  voiceDuckingVersion?: number;
   sizeBytes?: number;
   sha256?: string;
   completedAt?: string;

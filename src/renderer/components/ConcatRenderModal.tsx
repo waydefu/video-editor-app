@@ -77,6 +77,7 @@ import { useTempLocations } from "./concat-render/use-temp-locations";
 import { RenderOrderAside } from "./concat-render/RenderOrderAside";
 import { RenderFooterActions } from "./concat-render/RenderFooterActions";
 import { RenderProgressPanel } from "./concat-render/RenderProgressPanel";
+import { PhotoSoundMissingNotice } from "./PhotoSoundPicker";
 import { RenderStatusNotices } from "./concat-render/RenderStatusNotices";
 import { YoutubeUploadSetting } from "./concat-render/YoutubeUploadSetting";
 import { RenderPreflightSection } from "./concat-render/RenderPreflightSection";
@@ -647,6 +648,7 @@ export function ConcatRenderModal({
         ) : (
           <div className="concat-layout">
             <div className="concat-settings">
+              {!rendering && <PhotoSoundMissingNotice plan={() => insertionAudioPlan} />}
               {isMain && (
                 <PrimaryOutputSetting
                   introClips={introClips}

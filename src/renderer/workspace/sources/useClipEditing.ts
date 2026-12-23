@@ -93,7 +93,7 @@ export function useClipEditing({ asset, onShowFrame, onAssetUpdated, onProjectUp
     setError(undefined);
     try {
       onProjectUpdated(await window.sourceApp.setPhotoSoundEnabled(asset.id, enabled));
-      setNotice(enabled ? "已啟用沙丘前案相機快門音效；輸出時於照片出現點播放。" : "已關閉這張照片的相機快門音效。");
+      setNotice(enabled ? "已開啟這張照片的拍照音效；照片出現時播放。" : "已關閉這張照片的拍照音效。");
     } catch (reason) {
       setError(userErrorMessage(reason));
     } finally {

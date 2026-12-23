@@ -1,8 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { stat } from "node:fs/promises";
 import path from "node:path";
-import type { BgmImportResult, ProjectManifest, SubtitleCue, UserPreferences } from "../../shared/domain";
+import {
+  usesAiVoice,
+  voiceModelProblem,
+  type BgmImportResult,
+  type ProjectManifest,
+  type SubtitleCue,
+  type UserPreferences,
+} from "../../shared/domain";
 import type { IpcArgs, IpcChannel, IpcResult } from "../../shared/ipc-contract";
+import { buildInsertionAudioPlan, photoSoundWarning, usesPhotoSound } from "../../shared/insertion-audio-plan";
 import { isLocalAbsolutePath } from "../../shared/local-path";
 import { selectedModeEstimate, suggestedFileName } from "../../shared/render-request";
 import { projectScopeNeedsReview } from "../../shared/subtitle-review-state";
@@ -133,13 +141,23 @@ export function createAppCommands(deps: AppCommandDeps): CommandHandlers {
     const output = await invoke("concat:prepare-output", suggestedFileName(plan.settings.isMain ? "CONCAT" : "INTRO"));
     const estimate = await invoke("concat:estimate", plan.estimateRequest(output.token));
     const mode = selectedModeEstimate(estimate, plan.settings.resourceProfile);
+    const { purpose, prependIntro } = plan.settings;
+    const soundWarning = usesPhotoSound(buildInsertionAudioPlan(store.getProject(), { purpose, prependIntro }))
+      ? photoSoundWarning(await invoke("photo-sound:get-state"))
+      : undefined;
+    const { audioProtection } = plan.settings;
+    const reason = estimate.canRender
+      ? audioProtection && usesAiVoice(audioProtection)
+        ? voiceModelProblem(await invoke("voice-model:get-status"))
+        : undefined
+      : (estimate.warning ?? "磁碟空間不足。");
     return {
       plan,
       output,
       report: {
-        canRender: estimate.canRender,
-        ...(estimate.canRender ? {} : { reason: estimate.warning ?? "磁碟空間不足。" }),
-        warnings: mode.warnings,
+        canRender: reason === undefined,
+        ...(reason === undefined ? {} : { reason }),
+        warnings: soundWarning ? [...mode.warnings, soundWarning] : mode.warnings,
         outputPath: output.displayPath,
         durationMs: plan.durationMs,
         estimatedBytes: mode.estimatedOutputBytes,

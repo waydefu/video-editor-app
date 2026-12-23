@@ -21,6 +21,23 @@
   font-size: var(--fs-xs);
   line-height: 1.45;
 }
+.voice-method {
+  display: grid;
+  gap: 8px;
+  padding-left: 24px;
+  color: #c5d0d5;
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+}
+.voice-method label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.voice-method input {
+  flex: 0 0 auto;
+  accent-color: var(--accent);
+}
 .audio-protection-controls input[type="checkbox"] {
   flex: 0 0 auto;
   accent-color: var(--accent);

@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { MissingMedia, ProjectManifest } from "../../shared/domain";
 import { Modal } from "../ui/Modal";
-import { lostSoundsFound } from "../film/sound-urls";
+import { soundsChanged, useSoundsVersion } from "../film/sound-urls";
 import { errorMessage } from "./types";
 
 const PHOTO_SOUND_HELP =
-  "照片的拍照音效。沒有這個檔案時，可到 pixabay.com 搜尋「Camera Shutter Click 14671」下載，再指定下載的檔案。";
+  "任何 MP3、WAV、M4A、AAC、OGG、FLAC 音檔都可以。想用原本的快門聲，可到 pixabay.com 搜尋「Camera Shutter Click 14671」下載。";
 
 interface MissingMediaBannerProps {
   project: ProjectManifest;
@@ -26,6 +26,7 @@ export function MissingMediaBanner({ project, setProject, setNotice }: MissingMe
       mounted.current = false;
     };
   }, []);
+  const sounds = useSoundsVersion();
   const paths = [...project.sources, ...project.bgmTracks].map((item) => item.sourcePath).join("\n");
 
   const check = useCallback(() => {
@@ -40,11 +41,12 @@ export function MissingMediaBanner({ project, setProject, setNotice }: MissingMe
     // Coming back from Explorer, or after plugging a drive in.
     window.addEventListener("focus", check);
     return () => window.removeEventListener("focus", check);
-  }, [check, paths]);
+    // The sound may also have been chosen in a photo's settings.
+  }, [check, paths, sounds]);
 
   const known = useRef(missing);
   useEffect(() => {
-    if (known.current.some((item) => !missing.some((now) => now.id === item.id))) lostSoundsFound();
+    if (known.current.some((item) => !missing.some((now) => now.id === item.id))) soundsChanged();
     known.current = missing;
   }, [missing]);
 
@@ -58,7 +60,11 @@ export function MissingMediaBanner({ project, setProject, setNotice }: MissingMe
       setMissing(result.missing);
       if (!result.missing.length) {
         setOpen(false);
-        setNotice(`已找回全部 ${result.relinkedCount} 個檔案，剪輯內容都保留。`);
+        setNotice(
+          missing.find((item) => item.id === mediaId)?.type === "SFX"
+            ? "已設定拍照音效，所有照片都會使用。"
+            : `已找回全部 ${result.relinkedCount} 個檔案，剪輯內容都保留。`,
+        );
       } else
         setMessage(
           result.relinkedCount
@@ -73,39 +79,51 @@ export function MissingMediaBanner({ project, setProject, setNotice }: MissingMe
   };
 
   if (!missing.length) return null;
+  const files = missing.filter((item) => item.type !== "SFX");
   return (
     <>
-      <div className="notice warning notice-with-action" role="alert">
-        <span>
-          {missing.every((item) => item.type === "SFX")
-            ? "找不到照片的拍照音效檔。預覽不會有拍照聲，也無法輸出含拍照聲的影片。"
-            : `找不到 ${missing.length} 個檔案：${missing[0].fileName}${missing.length > 1 ? " 等" : ""}。可能是搬了位置，或硬碟還沒接上。`}
-        </span>
-        <button className="btn btn--secondary btn--sm" type="button" onClick={() => setOpen(true)}>
-          重新連結…
-        </button>
-      </div>
+      {files.length > 0 && (
+        <div className="notice warning notice-with-action" role="alert">
+          <span>
+            找不到 {files.length} 個檔案：{files[0].fileName}
+            {files.length > 1 ? " 等" : ""}。可能是搬了位置，或硬碟還沒接上。
+          </span>
+          <button className="btn btn--secondary btn--sm" type="button" onClick={() => setOpen(true)}>
+            重新連結…
+          </button>
+        </div>
+      )}
+      {files.length < missing.length && (
+        <div className="notice warning notice-with-action" role="alert">
+          <span>找不到照片的拍照音效檔。預覽和輸出照常，但照片不會有拍照聲。</span>
+          <button className="btn btn--secondary btn--sm" type="button" onClick={() => setOpen(true)}>
+            選擇音效檔…
+          </button>
+        </div>
+      )}
       {open && (
         <Modal
-          title="重新連結找不到的檔案"
+          title={files.length ? "重新連結找不到的檔案" : "選擇拍照音效檔"}
           size="medium"
           busy={busy}
           closeDisabled={busy}
           onClose={() => setOpen(false)}
           onEscape={() => setOpen(false)}
           footer={
-            <button
-              className="btn btn--primary btn--md"
-              type="button"
-              disabled={busy}
-              aria-busy={busy}
-              onClick={() => void relink()}
-            >
-              {busy ? "正在尋找…" : "選擇資料夾，一次找回…"}
-            </button>
+            files.length > 0 && (
+              <button
+                className="btn btn--primary btn--md"
+                type="button"
+                disabled={busy}
+                aria-busy={busy}
+                onClick={() => void relink()}
+              >
+                {busy ? "正在尋找…" : "選擇資料夾，一次找回…"}
+              </button>
+            )
           }
         >
-          <p>剪輯、字幕和配樂設定都會保留。選擇檔案現在所在的資料夾，會連同子資料夾一起找。</p>
+          {files.length > 0 && <p>剪輯、字幕和配樂設定都會保留。選擇檔案現在所在的資料夾，會連同子資料夾一起找。</p>}
           {message && (
             <p className="notice warning" role="status">
               {message}
@@ -115,7 +133,7 @@ export function MissingMediaBanner({ project, setProject, setNotice }: MissingMe
             {missing.map((item) => (
               <li key={item.id}>
                 <div>
-                  <strong>{item.fileName}</strong>
+                  <strong>{item.type === "SFX" ? "照片的拍照音效" : item.fileName}</strong>
                   <small>{item.type === "SFX" ? PHOTO_SOUND_HELP : item.filePath || "沒有可用的路徑"}</small>
                 </div>
                 <button
@@ -124,7 +142,7 @@ export function MissingMediaBanner({ project, setProject, setNotice }: MissingMe
                   disabled={busy}
                   onClick={() => void relink(item.id)}
                 >
-                  指定這個檔案…
+                  {item.type === "SFX" ? "選擇音效檔…" : "指定這個檔案…"}
                 </button>
               </li>
             ))}
