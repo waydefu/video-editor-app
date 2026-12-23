@@ -76,6 +76,11 @@ describe("hasUnsavedUserEdits", () => {
     expect(hasUnsavedUserEdits(colored)).toBe(true);
   });
 
+  it("is true when only the photo sound delay was edited", () => {
+    expect(hasUnsavedUserEdits({ ...freshProject(), photoSoundDelayMs: 350 })).toBe(true);
+    expect(hasUnsavedUserEdits({ ...freshProject(), photoSoundDelayMs: 0 })).toBe(false);
+  });
+
   it("is false when only derived meta fields changed", () => {
     const project = freshProject();
     project.updatedAt = "2026-11-28T09:00:00.000Z";

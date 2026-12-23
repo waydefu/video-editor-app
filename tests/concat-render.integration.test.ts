@@ -19,6 +19,7 @@ import { MediaProbe } from "../src/main/services/media-probe";
 import { runProcess } from "../src/main/services/process-runner";
 import { ProjectStore } from "../src/main/services/project-store";
 import { RenderCheckpointStore } from "../src/main/services/render-checkpoint";
+import { readLatestRenderDiagnosticLog } from "../src/main/services/render-diagnostic-log";
 import { SourceService } from "../src/main/services/source-service";
 import { mainRenderSelections } from "../src/shared/editing-rules";
 import { colorPreset } from "../src/shared/color-presets";
@@ -230,7 +231,7 @@ describe("concat preview filter plan", () => {
     if (expected) expect(plan.filterGraph.indexOf(expected)).toBeLessThan(plan.filterGraph.indexOf("fps=30000/1001"));
   });
 
-  it("skips duplicate normalization in reduction stages and bridges QSV frames to CPU filters", () => {
+  it("skips duplicate normalization in reduction stages and turns hardware-decoded frames into planar ones first", () => {
     const inputs = [
       { sourcePath: "a.mp4", durationMs: 4_000, hasAudio: true, orientationRotationDegrees: 270 },
       { sourcePath: "b.mp4", durationMs: 4_000, hasAudio: true },
@@ -242,14 +243,12 @@ describe("concat preview filter plan", () => {
     const hardware = buildConcatFilterGraph(inputs, 0.3, "1080P", [], 100, false, undefined, {
       hardwareDecodedInputIndexes: new Set([0]),
     });
-    expect(hardware.filterGraph).toContain("[0:v:0]hwdownload,format=nv12[vdownload0]");
-    expect(hardware.filterGraph).toContain("[vdownload0]transpose=clock[voriented0]");
+    expect(hardware.filterGraph).toContain("[0:v:0]transpose=clock[voriented0]");
     expect(hardware.filterGraph).toContain("[voriented0]format=yuv420p[vplanar0]");
     expect(hardware.filterGraph).toContain("[vplanar0]fps=30000/1001");
-    expect(hardware.filterGraph.indexOf("hwdownload")).toBeLessThan(hardware.filterGraph.indexOf("transpose=clock"));
   });
 
-  it("keeps rotated blurred-fill inputs off the QSV decoder while retaining safe hardware decode candidates", () => {
+  it("keeps rotated blurred-fill inputs off the hardware decoder while retaining safe hardware decode candidates", () => {
     const rotatedPortrait = {
       sourcePath: "tunnel.mp4",
       sourceVideoCodec: "h264",
@@ -334,9 +333,8 @@ describe("concat preview filter plan", () => {
       overlayOpacityPercent: 62,
       transitionStyle: "DISSOLVE" as const,
       sourceDurationMs: 4_000,
-      line1TextFilePath: "one.txt",
-      line2TextFilePath: "two.txt",
-      fontFilePath: "font.ttc",
+      assFilePath: "C:\\Temp\\提示頁.ass",
+      assText: "",
     };
     const starts = concatInputStartTimesMs(
       [
@@ -590,6 +588,14 @@ describe("concat preview filter plan", () => {
         reusableSegmentCount: 0,
         baseAudio: { status: "CHANGED" },
       });
+      // Neither is one from before late sound was put at its own time.
+      const mistimed = structuredClone(current);
+      for (const segment of mistimed.segments) delete segment.soundTimingVersion;
+      await midCheckpointStore.save(mistimed);
+      expect(await midService.analyzeResumeCompatibility(midOffer!.checkpointId, registeredLocations)).toMatchObject({
+        reusableSegmentCount: 0,
+        baseAudio: { status: "CHANGED" },
+      });
       await midCheckpointStore.save(current);
       // Opening the report is read-only: it previews the remap but keeps the
       // checkpoint path unchanged until the user actually resumes.
@@ -650,7 +656,7 @@ describe("concat preview filter plan", () => {
     120_000,
   );
 
-  it("reuses a complete external legacy segment level without deriving missing v0.80 paths or encoding it again", async () => {
+  it("renders again instead of reusing legacy segments, whose sound may be early, and keeps their file", async () => {
     const recoveryRoot = path.join(root, "v079-external-segment-recovery");
     const appStore = new ProjectStore(path.join(recoveryRoot, "app-data"));
     await appStore.initialize();
@@ -720,7 +726,7 @@ describe("concat preview filter plan", () => {
       "ffmpeg",
       async () => {
         encodeCalls += 1;
-        throw new Error("legacy level must not be encoded again");
+        throw new Error("encoded again");
       },
       undefined,
       undefined,
@@ -733,11 +739,9 @@ describe("concat preview filter plan", () => {
       durationMs: 1_000,
       hasAudio: true,
       checkpointKey: `source-${index}`,
-      legacyCheckpointKey: `source-${index}`,
-      sourceStatMatchesManifest: true,
       sourceRenderIdentity: { sizeBytes: 1, modifiedAt: "2020-01-01T00:00:00.000Z" },
     }));
-    const result = await (
+    const stages = (
       service as unknown as {
         buildResumableIntermediates: (
           ...args: unknown[]
@@ -750,13 +754,17 @@ describe("concat preview filter plan", () => {
       "H264",
       false,
       100,
-      // Legacy segments never recorded how their sound was ducked, so only a job without ducking may reuse them.
       { ...DEFAULT_AUDIO_PROTECTION_OPTIONS, autoDuckVoiceAndSuddenSounds: false },
       checkpoint,
       10,
       1,
       1,
-      undefined,
+      {
+        assertSafeBoundary: async () => ({}),
+        reserveTempJob: async () => undefined,
+        releaseTempJob: () => undefined,
+        snapshot: async () => ({}),
+      },
       new Set<number>(),
       () => undefined,
       93_000,
@@ -764,10 +772,8 @@ describe("concat preview filter plan", () => {
       () => undefined,
     );
 
-    expect(encodeCalls).toBe(0);
-    expect(result.resumedSegmentCount).toBe(10);
-    expect(result.inputs).toHaveLength(10);
-    expect(result.inputs.every((input) => input.sourcePath === externalSegment)).toBe(true);
+    await expect(stages).rejects.toThrow(/encoded again/);
+    expect(encodeCalls).toBeGreaterThan(0);
     await expect(stat(externalSegment)).resolves.toMatchObject({ size: item.size });
   }, 30_000);
 
@@ -806,9 +812,8 @@ describe("concat preview filter plan", () => {
                 transitionStyle: "DISSOLVE",
               }),
               sourceDurationMs: 2_000,
-              line1TextFilePath: "one.txt",
-              line2TextFilePath: "two.txt",
-              fontFilePath: "font.ttc",
+              assFilePath: "C:\\Temp\\提示頁.ass",
+              assText: "",
             },
           }
         : {}),
@@ -832,6 +837,19 @@ describe("concat preview filter plan", () => {
     };
     expect(validateMainStartCardOptions(options)).toEqual(options);
     expect(() => validateMainStartCardOptions({ ...options, durationSeconds: 8 })).toThrow(/3–7 秒/);
+    const extended = {
+      ...options,
+      line3: "",
+      line4: "第四行",
+      line4FontSize1080p: 48,
+      lineFonts: [{ chinese: "KAI" as const }, { english: "SCRIPT" as const }],
+    };
+    expect(validateMainStartCardOptions(extended)).toEqual(extended);
+    expect(() => validateMainStartCardOptions({ ...options, line3: "字".repeat(81) })).toThrow(/第三、四行/);
+    expect(() => validateMainStartCardOptions({ ...options, line4FontSize1080p: 400 })).toThrow(/文字大小/);
+    expect(() => validateMainStartCardOptions({ ...options, lineFonts: [{ chinese: "COMIC" as never }] })).toThrow(
+      /字型/,
+    );
     const inputs = [
       { sourcePath: "intro.mp4", durationMs: 3_000, hasAudio: true },
       {
@@ -841,9 +859,8 @@ describe("concat preview filter plan", () => {
         mainStartCard: {
           ...options,
           sourceDurationMs: 4_000,
-          line1TextFilePath: "C:\\Temp\\第一行.txt",
-          line2TextFilePath: "C:\\Temp\\第二行.txt",
-          fontFilePath: "C:\\Windows\\Fonts\\msjh.ttc",
+          assFilePath: "C:\\Temp\\提示頁.ass",
+          assText: "",
         },
       },
       { sourcePath: "main.mp4", durationMs: 5_000, hasAudio: true },
@@ -1204,6 +1221,9 @@ describe("concat preview integration", () => {
       // Cancellation can occur after FFmpeg has encoded the last frame; a full-length
       // playable output is still correct when the cancellation was acknowledged.
       expect(result.plannedDurationMs).toBeGreaterThanOrEqual(result.expectedDurationMs);
+      const log = await readLatestRenderDiagnosticLog(store.getRenderStateRoot());
+      expect(log?.outcome).toBe("UNFINISHED");
+      expect(log?.events.at(-1)?.event).toBe("RENDER_CANCELLED");
       const info = await new MediaProbe().probe(cancelledOutput);
       expect(info).toMatchObject({ width: 640, height: 360, videoCodec: "h264", audioCodec: "aac" });
       expect(info.durationMs).toBeGreaterThanOrEqual(300);
@@ -1238,6 +1258,7 @@ describe("concat preview integration", () => {
       expect(info.width).toBe(1280);
       expect(info.height).toBe(720);
       expect(Math.abs(info.durationMs! - 1_500)).toBeLessThanOrEqual(120);
+      expect(await readLatestRenderDiagnosticLog(store.getRenderStateRoot())).toMatchObject({ outcome: "COMPLETED" });
     },
     30_000,
   );
@@ -1455,12 +1476,13 @@ describe("concat preview integration", () => {
       expect(filterGraphFromScript).toContain("xfade");
       expect(filterGraphFromScript).toContain("drawbox=x=0:y=0:w=iw:h=ih:color=black@0.62");
       expect(filterGraphFromScript).toContain("drawtext=fontfile=");
-      // Two Main-start text rows plus the two enabled watermarks; every drawtext must be literal.
-      expect(filterGraphFromScript.match(/drawtext=fontfile=/g)).toHaveLength(4);
-      expect(filterGraphFromScript.match(/:expansion=none/g)).toHaveLength(4);
+      expect(filterGraphFromScript.match(/ass=filename='[^']+\.main-start-card\.ass'/g)).toHaveLength(1);
+      // The two enabled watermarks; every drawtext must be literal.
+      expect(filterGraphFromScript.match(/drawtext=fontfile=/g)).toHaveLength(2);
+      expect(filterGraphFromScript.match(/:expansion=none/g)).toHaveLength(2);
       expect(filterGraphFromScript.length).toBeGreaterThan(500);
       expect((await readdir(root)).filter((name) => name.endsWith(".filtergraph.txt"))).toEqual([]);
-      expect((await readdir(root)).filter((name) => name.includes("main-start-line"))).toEqual([]);
+      expect((await readdir(root)).filter((name) => name.includes("main-start-card"))).toEqual([]);
       const inputPositions = ffmpegArgs
         .map((item, index) => (item === "-i" ? index : -1))
         .filter((index) => index >= 0);
@@ -1587,7 +1609,7 @@ describe("concat preview integration", () => {
   );
 
   it.runIf(requiresWindowsFonts)(
-    "renders the required 3-second Main-start prompt from a read-only source with two Chinese text rows",
+    "renders the required 3-second Main-start prompt from a read-only source with four mixed text rows",
     async () => {
       const asset = introStore.getProject().sources[0];
       const introClips = [
@@ -1617,8 +1639,11 @@ describe("concat preview integration", () => {
           prependIntro: true,
           mainStartCard: {
             durationSeconds: 3,
-            line1: "草漯沙丘",
+            line1: "草漯沙丘 Dunes",
             line2: "旅程開始",
+            line3: "第三天 Day 3",
+            line4: "It's {100%} \\N",
+            lineFonts: [{ chinese: "KAI", english: "GEORGIA" }, {}, { chinese: "MING" }],
             line1FontSize1080p: 114,
             line2FontSize1080p: 90,
             lineGap1080p: 122,
@@ -1634,7 +1659,7 @@ describe("concat preview integration", () => {
       expect(Math.abs(info.durationMs! - 13_600)).toBeLessThanOrEqual(150);
       expect(await sha256(asset.sourcePath)).toBe(before);
       expect(
-        (await readdir(root)).filter((name) => name.includes("main-start-line") || name.endsWith(".filtergraph.txt")),
+        (await readdir(root)).filter((name) => name.includes("main-start-card") || name.endsWith(".filtergraph.txt")),
       ).toEqual([]);
     },
     45_000,

@@ -276,6 +276,7 @@ export async function writeSubtitleAss(
   return { path: outputPath, cleanup: () => rm(outputPath, { force: true }) };
 }
 
+/** For use between single quotes in a filter graph. FFmpeg reads the text twice, so an apostrophe is escaped twice. */
 export function escapeFfmpegFilterPath(filePath: string): string {
-  return path.resolve(filePath).replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "'\\''");
+  return path.resolve(filePath).replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "'\\\\\\''");
 }

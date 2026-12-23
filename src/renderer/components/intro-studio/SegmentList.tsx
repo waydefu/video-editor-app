@@ -36,7 +36,7 @@ export function SegmentList({
   introThumbnails,
   moreMenuSegmentId,
   moveSuggestion,
-  mutateProject,
+  writeFromControl,
   onOpenMaterialAnalysis,
   outputSegmentMaxMs,
   persistSuggestionRange,
@@ -69,7 +69,7 @@ export function SegmentList({
   | "introThumbnails"
   | "moreMenuSegmentId"
   | "moveSuggestion"
-  | "mutateProject"
+  | "writeFromControl"
   | "onOpenMaterialAnalysis"
   | "outputSegmentMaxMs"
   | "persistSuggestionRange"
@@ -374,7 +374,7 @@ export function SegmentList({
                       value={item.insertionAudio}
                       onProjectUpdated={applyProject}
                       disabled={busy}
-                      onSave={(next) => mutateProject(() => window.sourceApp.setInsertionAudio("INTRO", item.id, next))}
+                      run={writeFromControl}
                       compact
                     />
                   )}

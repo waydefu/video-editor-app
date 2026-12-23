@@ -50,6 +50,7 @@ export function registerAppSettingsIpc(deps: AppSettingsIpcDeps): void {
   ipcMain.handle("app:get-info", () => ({ version: getPageVersion(app.getVersion()), productName: app.getName() }));
   ipcMain.handle("power-action:get-status", () => postSuccessPower.status());
   ipcMain.handle("power-action:cancel", () => postSuccessPower.cancel());
+  ipcMain.handle("power-action:dismiss", () => postSuccessPower.dismiss());
   ipcMain.handle("voice-model:get-status", () => voiceSeparation.status());
   ipcMain.handle("voice-model:install", () => voiceSeparation.install());
   ipcMain.handle("remote-control:get-status", () => remoteControl.status());

@@ -139,6 +139,15 @@ export class SourceService {
         ...(asset.sourcePath ? [normalizedPathIdentity(asset.sourcePath)] : []),
       ]),
     );
+    // A relinked or repeated clip has another id than its file; the original comes before its copies.
+    const assetIdByFile = new Map<string, string>();
+    for (const asset of project.sources) {
+      const file = asset.sourcePath ? normalizedPathIdentity(asset.sourcePath) : asset.id;
+      if (!assetIdByFile.has(file)) assetIdByFile.set(file, asset.id);
+    }
+    // The first location of a relinked clip still counts as that clip.
+    for (const asset of project.sources) if (!assetIdByFile.has(asset.id)) assetIdByFile.set(asset.id, asset.id);
+    const selectedIds = new Set<string>();
     const uniqueSelected = new Set<string>();
     const assets: SourceAsset[] = [];
     let duplicateCount = 0;
@@ -158,6 +167,8 @@ export class SourceService {
         const id = normalizedPathIdentity(canonicalPath);
         if (existingIds.has(id) || uniqueSelected.has(id)) {
           duplicateCount += 1;
+          const existingId = assetIdByFile.get(id);
+          if (existingId) selectedIds.add(existingId);
           continue;
         }
         const fileStat = await stat(canonicalPath);
@@ -194,6 +205,7 @@ export class SourceService {
           imageDurationMs: kind === "IMAGE" ? DEFAULT_IMAGE_DURATION_MS : undefined,
         });
         uniqueSelected.add(id);
+        selectedIds.add(id);
         nextOrder += 1;
       } catch (error) {
         errors.push(`${path.basename(sourcePath)}：${error instanceof Error ? error.message : String(error)}`);
@@ -216,6 +228,7 @@ export class SourceService {
       discovered: files.length,
       processed: files.length,
     });
+    const committedIds = new Set(committed.project.sources.map((asset) => asset.id));
     return {
       cancelled: false,
       addedCount: committed.addedAssetIds.length,
@@ -224,6 +237,7 @@ export class SourceService {
       errors: errors.slice(0, 25),
       project: committed.project,
       addedAssetIds: committed.addedAssetIds,
+      selectedAssetIds: [...selectedIds].filter((id) => committedIds.has(id)),
     };
   }
 

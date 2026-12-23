@@ -5,6 +5,7 @@ import {
   MAIN_START_CUE_FREQUENCIES_HZ,
   mainStartCueSpec,
 } from "../../shared/main-start-cue";
+import { soundAt } from "./source-sound";
 
 const MAX_CROSSFADE_REPEATS = 32;
 
@@ -262,11 +263,21 @@ export function buildInsertionAudioPostArguments(
       filters.push(
         `sine=frequency=${MAIN_START_CUE_FREQUENCIES_HZ[0]}:sample_rate=48000:duration=${number(cue.durationSeconds)},volume=${number(cueGain * MAIN_START_CUE_BASE_GAINS[0])},afade=t=out:st=${number(Math.max(0, cue.durationSeconds - cue.fadeOutSeconds))}:d=${number(cue.fadeOutSeconds)}[cue${index}a]`,
         `sine=frequency=${MAIN_START_CUE_FREQUENCIES_HZ[1]}:sample_rate=48000:duration=${number(cue.secondToneSeconds)},volume=${number(cueGain * MAIN_START_CUE_BASE_GAINS[1])},afade=t=out:st=${number(Math.max(0, cue.secondToneSeconds - cue.fadeOutSeconds))}:d=${number(cue.fadeOutSeconds)},adelay=${secondDelayMs}:all=1[cue${index}b]`,
-        `[cue${index}a][cue${index}b]amix=inputs=2:duration=longest:normalize=0,aformat=sample_rates=48000:channel_layouts=stereo,adelay=${Math.max(0, Math.round(event.timelineStartMs))}:all=1,apad,atrim=duration=${number(durationSeconds)}[${label}]`,
+        ...soundAt(
+          `[cue${index}a][cue${index}b]amix=inputs=2:duration=longest:normalize=0,aformat=sample_rates=48000:channel_layouts=stereo`,
+          event.timelineStartMs,
+          `apad,atrim=duration=${number(durationSeconds)}[${label}]`,
+          label,
+        ),
       );
     } else {
       filters.push(
-        `[${sfxOffset + packagedSfxIndex}:a:0]aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,volume=${number(event.volumePercent / 100)},adelay=${Math.max(0, Math.round(event.timelineStartMs))}:all=1,apad,atrim=duration=${number(durationSeconds)}[${label}]`,
+        ...soundAt(
+          `[${sfxOffset + packagedSfxIndex}:a:0]aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,volume=${number(event.volumePercent / 100)}`,
+          event.timelineStartMs,
+          `apad,atrim=duration=${number(durationSeconds)}[${label}]`,
+          label,
+        ),
       );
       packagedSfxIndex += 1;
     }

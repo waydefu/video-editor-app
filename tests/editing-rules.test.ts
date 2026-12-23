@@ -5,6 +5,7 @@ import {
   mainRenderSelections,
   normalizeMainExclusionRanges,
   retainedRangesForAsset,
+  syncBgmTimes,
   validateBgmTrack,
   validateImageDurationMs,
   validatePercent,
@@ -43,6 +44,35 @@ describe("editing validation rules", () => {
   it("validates BGM source/timeline spans and fades", () => {
     expect(() => validateBgmTrack({ ...bgm, timelineOutMs: 4_000 })).toThrow(/長度必須|長度必須/);
     expect(() => validateBgmTrack({ ...bgm, fadeInMs: 3_000, fadeOutMs: 3_000 })).toThrow(/淡入/);
+  });
+
+  it("changes the linked music times together, so that the edited track can be saved", () => {
+    const track = { ...bgm, sourceInMs: 1_000, sourceOutMs: 6_000, timelineInMs: 20_000, timelineOutMs: 25_000 };
+    const edits = [
+      [syncBgmTimes(track, "sourceInMs", 2_000), { sourceInMs: 2_000, timelineOutMs: 24_000 }],
+      [syncBgmTimes(track, "sourceOutMs", 9_000), { sourceOutMs: 9_000, timelineOutMs: 28_000 }],
+      [syncBgmTimes(track, "timelineInMs", 3_000), { timelineInMs: 3_000, timelineOutMs: 8_000 }],
+      [syncBgmTimes(track, "timelineOutMs", 23_000), { timelineOutMs: 23_000, sourceOutMs: 4_000 }],
+      // The song is 10 seconds long: 9 seconds are left after its IN point.
+      [syncBgmTimes(track, "timelineOutMs", 60_000), { timelineOutMs: 29_000, sourceOutMs: 10_000 }],
+    ] as const;
+    for (const [patch, expected] of edits) {
+      expect(patch).toEqual(expected);
+      expect(() => validateBgmTrack({ ...track, ...patch })).not.toThrow();
+    }
+  });
+
+  it("lets a half-typed music time pass without losing the other end", () => {
+    const track = { ...bgm, timelineInMs: 20_000, timelineOutMs: 25_000 };
+    const cleared = syncBgmTimes(track, "timelineOutMs", 2_000);
+    expect(cleared).toEqual({ timelineOutMs: 2_000 });
+    expect(syncBgmTimes({ ...track, ...cleared }, "timelineOutMs", 24_000)).toEqual({
+      timelineOutMs: 24_000,
+      sourceOutMs: 4_000,
+    });
+    const crossed = syncBgmTimes(track, "sourceInMs", 7_000);
+    expect(crossed).toEqual({ sourceInMs: 7_000, timelineOutMs: 20_000 });
+    expect(syncBgmTimes({ ...track, ...crossed }, "sourceOutMs", 9_000)).toMatchObject({ timelineOutMs: 22_000 });
   });
   it("sorts subtitle cues and rejects overlap or empty text", () => {
     const cues = validateSubtitleCues([

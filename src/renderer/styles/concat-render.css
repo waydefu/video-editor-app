@@ -50,73 +50,70 @@
   font-size: var(--fs-xs);
   line-height: 1.45;
 }
+/* Wide enough for the preview beside the settings, so it stays in view while they scroll. */
+.ui-modal.main-start-card-modal {
+  width: min(1180px, 100%);
+}
+.main-start-card-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-4);
+}
+.main-start-card-side {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+}
 .main-start-card-preview {
   position: relative;
-  width: min(680px, 100%);
   aspect-ratio: 16/9;
   overflow: hidden;
-  margin: 0 auto;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 12px;
-  background: #111;
+  outline: 1px solid rgba(255, 255, 255, 0.16);
+  background: #000;
 }
-.main-start-card-preview-image {
+.start-card {
+  position: absolute;
+  inset: 0;
+  container-type: size;
+}
+.start-card__media,
+.start-card__shade,
+.start-card__text {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.start-card__media {
+  object-fit: contain;
+}
+.start-card__shade {
+  background: #000;
+}
+.start-card__lines {
   position: absolute;
   inset: 0;
   display: grid;
-  place-items: end start;
-  padding: var(--space-4);
-  background: radial-gradient(circle at 72% 25%, #809f91 0, #496775 28%, #26404d 55%, #152832 100%);
-}
-.main-start-card-preview-image::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(145deg, transparent 45%, rgba(198, 243, 107, 0.18));
-}
-.main-start-card-preview-image span {
-  z-index: 1;
-  max-width: 80%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: rgba(255, 255, 255, 0.58);
-  font-size: var(--fs-xs);
-}
-.main-start-card-preview-shade {
-  position: absolute;
-  inset: 0;
-  background: #000;
-  pointer-events: none;
-}
-.main-start-card-preview-copy {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 8%;
-  text-align: center;
-  text-shadow: 0 3px 8px #000;
-  pointer-events: none;
-}
-.main-start-card-preview-copy strong,
-.main-start-card-preview-copy span {
-  max-width: 100%;
-  overflow: hidden;
+  align-content: center;
+  justify-items: center;
+  gap: 0.5em;
   color: #fff;
-  line-height: 1.15;
+  font-size: 7cqh;
 }
-.main-start-card-preview-copy strong {
-  font-weight: 800;
+.start-card__lines p {
+  margin: 0;
 }
-.main-start-card-preview-copy span {
-  font-weight: 650;
+.main-start-card-notes {
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+  color: #f1c96b;
+  font-size: var(--fs-xs);
+  line-height: 1.55;
 }
 .main-start-card-source-note {
-  max-width: 680px;
-  margin: 8px auto var(--space-4);
+  margin: var(--space-2) 0 0;
   color: #81939d;
   font-size: var(--fs-xs);
   line-height: 1.55;
@@ -126,7 +123,6 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-3);
 }
-.main-start-card-form > label,
 .main-start-card-form fieldset {
   display: grid;
   gap: var(--space-2);
@@ -143,14 +139,29 @@
   margin-bottom: var(--space-2);
   font-weight: 750;
 }
-.main-start-card-form > label input:where(:not([type="checkbox"], [type="radio"])),
+.main-start-line input,
+.main-start-line select,
 .main-start-card-numbers input {
+  width: 100%;
   min-width: 0;
-  padding: var(--space-2) var(--space-3);
+  padding-block: var(--space-2);
+  padding-left: var(--space-3);
   border: 1px solid var(--line);
   border-radius: 8px;
   color: #eef3f5;
-  background: #14222b;
+  /* Not the shorthand: that would remove the arrow of the select. */
+  background-color: #14222b;
+}
+.main-start-card-form fieldset.main-start-line {
+  grid-template-columns: 84px minmax(0, 1fr) minmax(0, 1fr);
+}
+.main-start-line label {
+  min-width: 0;
+  display: grid;
+  gap: var(--space-1);
+}
+.main-start-line .main-start-line__text {
+  grid-column: 1/-1;
 }
 .main-start-background-source label {
   display: grid;
@@ -208,23 +219,14 @@
 .main-start-card-numbers {
   grid-column: 1/-1;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 .main-start-card-numbers label {
   min-width: 0;
   display: grid;
-  grid-template-columns: 1fr auto;
   gap: var(--space-1);
   color: #9eafb7;
-  font-size: var(--fs-xs);
-}
-.main-start-card-numbers input {
-  grid-column: 1/-1;
-  width: 100%;
-}
-.main-start-card-numbers span {
-  color: #70828d;
   font-size: var(--fs-xs);
 }
 .main-start-card-summary {

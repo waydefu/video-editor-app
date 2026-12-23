@@ -15,7 +15,7 @@ import {
   INTRO_MAX_SEGMENTS,
   INTRO_MIN_SEGMENT_MS,
 } from "../../../shared/domain";
-import type { IntroPreviewMedia, IntroThumbnailState } from "./types";
+import type { IntroPreviewMedia, IntroThumbnailState, ManualAddResult } from "./types";
 import { useProjectOperationLifetime } from "../../project-operation-lifetime";
 import { introThumbnailSignature } from "./helpers";
 import { buildInsertionAudioPlan } from "../../../shared/insertion-audio-plan";
@@ -77,6 +77,8 @@ export function useIntroState(ctx: Pick<IntroStudioProps, "project">) {
   const [error, setError] = useState<string>();
 
   const [notice, setNotice] = useState<string>();
+
+  const [manualAddResult, setManualAddResult] = useState<ManualAddResult>();
 
   const [showOutput, setShowOutput] = useState(false);
 
@@ -326,6 +328,8 @@ export function useIntroState(ctx: Pick<IntroStudioProps, "project">) {
     setError,
     notice,
     setNotice,
+    manualAddResult,
+    setManualAddResult,
     showOutput,
     setShowOutput,
     showShorts,

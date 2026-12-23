@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { IntroStudio } from "../../src/renderer/components/IntroStudio";
 import type { ProjectManifest, SourceAsset } from "../../src/shared/domain";
@@ -134,7 +134,12 @@ describe("Intro multi-step settings workflow", () => {
         removeIntroSegment,
         setProjectColorSettings,
         setIntroSegments,
-        chooseIntroFiles: vi.fn(async () => ({ cancelled: false, project: initial, addedAssetIds: [newAsset.id] })),
+        chooseIntroFiles: vi.fn(async () => ({
+          cancelled: false,
+          project: initial,
+          addedAssetIds: [newAsset.id],
+          errors: [],
+        })),
       },
       initial,
     );
@@ -152,5 +157,41 @@ describe("Intro multi-step settings workflow", () => {
     view.unmount();
     await act(async () => finish(newAsset));
     expect(setIntroSegments).not.toHaveBeenCalled();
+  });
+
+  it("adds picked files that are already in the project and says beside the button what was left out", async () => {
+    const short = { ...video, id: "short", fileName: "short.mp4", mediaInfo: { durationMs: 1_000 } } as SourceAsset;
+    const updated = { ...project, sources: [video, short] } as ProjectManifest;
+    const setIntroSegments = vi.fn(async (introSegments) => ({ ...updated, introSegments }));
+    setup({
+      setIntroSegments,
+      ensureMetadata: vi.fn(async (id: string) => updated.sources.find((asset) => asset.id === id)),
+      chooseIntroFiles: vi.fn(async () => ({
+        cancelled: false,
+        project: updated,
+        errors: [],
+        addedAssetIds: [short.id],
+        selectedAssetIds: [short.id, video.id],
+      })),
+    });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: /從其他資料夾選擇/ })));
+    // The file that cannot be used does not stop the ones after it.
+    expect(setIntroSegments).toHaveBeenCalledWith([expect.objectContaining({ assetId: video.id })]);
+    const result = within(screen.getByRole("region", { name: "手動加入片頭素材" })).getByRole("status");
+    expect(result).toHaveTextContent("已加入 1 個片段");
+    expect(result).toHaveTextContent("short.mp4：「short.mp4」可用範圍少於 3 秒，不能加入片頭。");
+  });
+
+  it("changes nothing when no picked file can be used", async () => {
+    const setIntroSegments = vi.fn();
+    setup({
+      setIntroSegments,
+      chooseIntroFiles: vi.fn(async () => ({ cancelled: false, project, errors: [], addedAssetIds: [] })),
+    });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: /從其他資料夾選擇/ })));
+    expect(setIntroSegments).not.toHaveBeenCalled();
+    expect(within(screen.getByRole("region", { name: "手動加入片頭素材" })).getByRole("alert")).toHaveTextContent(
+      "沒有加入片段。",
+    );
   });
 });

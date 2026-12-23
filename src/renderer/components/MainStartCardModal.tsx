@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type CSSProperties } from "react";
 import type {
   IntroSuggestion,
   MainStartCardOptions,
@@ -9,11 +9,25 @@ import type {
 import { formatDuration } from "../format";
 import { Modal } from "../ui/Modal";
 import { playMainStartCue } from "../film/start-cue";
+import { StartCardPicture, useStartCardLayer } from "../film/StartCardPicture";
+import {
+  cleanMainStartLineFonts,
+  DEFAULT_MAIN_START_CHINESE_FONT,
+  DEFAULT_MAIN_START_ENGLISH_FONT,
+  MAIN_START_CHINESE_FONTS,
+  MAIN_START_ENGLISH_FONTS,
+  MAIN_START_EXTRA_LINE_SIZE,
+  MAIN_START_FONTS,
+  MAIN_START_LINE_COUNT,
+  MAIN_START_LINE_MAX_CHARS,
+  startCardShrinkNotes,
+} from "../../shared/main-start-card";
 
 interface MainStartCardModalProps {
   value: MainStartCardOptions;
   cue: MainStartCueSettings;
-  backgroundFileName?: string;
+  /** The clip that opens the main film; it is the background unless an intro clip is chosen. */
+  mainBackground?: { assetId: string; fileName: string; inMs: number };
   introClips: IntroSuggestion[];
   assets: SourceAsset[];
   /** X / Esc: only closes; the explicit 不加片頭 button uses onCancel. */
@@ -28,15 +42,87 @@ const TRANSITIONS: Array<{ value: MainStartCardTransition; label: string; detail
   { value: "HARD_CUT", label: "直接切換", detail: "不重疊畫面與聲音" },
 ];
 
-function clamp(value: string, minimum: number, maximum: number, fallback: number): number {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? Math.max(minimum, Math.min(maximum, Math.round(parsed))) : fallback;
+type LineFonts = NonNullable<MainStartCardOptions["lineFonts"]>[number];
+
+const LINES = [
+  { name: "第一行", text: "line1", size: "line1FontSize1080p", minimum: 36, maximum: 180, optional: false },
+  { name: "第二行", text: "line2", size: "line2FontSize1080p", minimum: 30, maximum: 160, optional: false },
+  { name: "第三行", text: "line3", size: "line3FontSize1080p", ...MAIN_START_EXTRA_LINE_SIZE, optional: true },
+  { name: "第四行", text: "line4", size: "line4FontSize1080p", ...MAIN_START_EXTRA_LINE_SIZE, optional: true },
+] as const;
+
+/** Shows a font by its own letters. */
+const fontSample = (id: keyof typeof MAIN_START_FONTS): CSSProperties => ({
+  fontFamily: `"${MAIN_START_FONTS[id].family}", sans-serif`,
+  fontWeight: MAIN_START_FONTS[id].bold ? 700 : 400,
+});
+
+/** A number that may be out of range while it is being typed; leaving the field brings it back into range. */
+function NumberField({
+  label,
+  value,
+  minimum,
+  maximum,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  minimum: number;
+  maximum: number;
+  onChange: (value: number) => void;
+}) {
+  const [typed, setTyped] = useState<string>();
+  return (
+    <input
+      type="number"
+      aria-label={label}
+      min={minimum}
+      max={maximum}
+      value={typed ?? value}
+      onChange={(event) => {
+        setTyped(event.target.value);
+        const parsed = Math.round(Number(event.target.value));
+        if (event.target.value && parsed >= minimum && parsed <= maximum) onChange(parsed);
+      }}
+      onBlur={() => {
+        if (typed) onChange(Math.max(minimum, Math.min(maximum, Math.round(Number(typed)))));
+        setTyped(undefined);
+      }}
+    />
+  );
+}
+
+function FontSelect<Id extends keyof typeof MAIN_START_FONTS>({
+  label,
+  options,
+  value,
+  onChange,
+}: {
+  label: string;
+  options: readonly Id[];
+  value: Id;
+  onChange: (value: Id) => void;
+}) {
+  return (
+    <select
+      aria-label={label}
+      style={fontSample(value)}
+      value={value}
+      onChange={(event) => onChange(event.target.value as Id)}
+    >
+      {options.map((id) => (
+        <option key={id} value={id} style={fontSample(id)}>
+          {MAIN_START_FONTS[id].label}
+        </option>
+      ))}
+    </select>
+  );
 }
 
 export function MainStartCardModal({
   value,
   cue,
-  backgroundFileName,
+  mainBackground,
   introClips,
   assets,
   onDismiss,
@@ -55,7 +141,29 @@ export function MainStartCardModal({
   const selectedIntroIndex = introClips.findIndex((clip) => clip.id === draft.backgroundIntroSegmentId);
   const selectedIntro = selectedIntroIndex >= 0 ? introClips[selectedIntroIndex] : undefined;
   const selectedAsset = selectedIntro ? assets.find((asset) => asset.id === selectedIntro.assetId) : undefined;
-  const selectedBackgroundName = selectedIntro?.fileName ?? backgroundFileName ?? "正片第一個素材";
+  const background = selectedIntro ?? mainBackground;
+  const backgroundAsset = assets.find((asset) => asset.id === background?.assetId);
+  const layer = useStartCardLayer(draft);
+  const notes = [...startCardShrinkNotes(draft), ...(layer.substituted ?? [])];
+  const setFont = (index: number, font: LineFonts) =>
+    patch({
+      lineFonts: Array.from({ length: MAIN_START_LINE_COUNT }, (_, position) => ({
+        ...draft.lineFonts?.[position],
+        ...(position === index && font),
+      })),
+    });
+  const save = () =>
+    onSave(
+      {
+        ...draft,
+        line1: draft.line1.trim(),
+        line2: draft.line2.trim(),
+        line3: draft.line3?.trim() || undefined,
+        line4: draft.line4?.trim() || undefined,
+        lineFonts: cleanMainStartLineFonts(draft.lineFonts),
+      },
+      cueDraft,
+    );
   const previewCue = () => {
     if (cueDraft.enabled) playMainStartCue(cueDraft.durationMs);
   };
@@ -63,6 +171,7 @@ export function MainStartCardModal({
   return (
     <Modal
       size="medium"
+      className="main-start-card-modal"
       nested
       ariaLabel="正片開始提示頁設定"
       title="設定「正片即將開始」提示頁"
@@ -73,35 +182,44 @@ export function MainStartCardModal({
           <button className="btn btn--secondary btn--md" type="button" onClick={onCancel}>
             不加片頭
           </button>
-          <button
-            className="btn btn--primary btn--md"
-            type="button"
-            disabled={!ready}
-            onClick={() => onSave({ ...draft, line1: draft.line1.trim(), line2: draft.line2.trim() }, cueDraft)}
-          >
+          <button className="btn btn--primary btn--md" type="button" disabled={!ready} onClick={save}>
             儲存提示頁設定
           </button>
         </>
       }
     >
       <div className="main-start-card-body">
-        <div className="main-start-card-preview" aria-label="16 比 9 提示頁預覽">
-          <div className="main-start-card-preview-image">
-            <span>{selectedBackgroundName}</span>
+        <div className="main-start-card-side">
+          <div className="main-start-card-preview" role="group" aria-label="16 比 9 提示頁預覽">
+            <StartCardPicture
+              card={draft}
+              layer={layer}
+              background={backgroundAsset}
+              backgroundMs={background?.inMs ?? 0}
+            />
           </div>
-          <div className="main-start-card-preview-shade" style={{ opacity: draft.overlayOpacityPercent / 100 }} />
-          <div className="main-start-card-preview-copy" style={{ gap: `${Math.max(12, draft.lineGap1080p / 8)}px` }}>
-            <strong style={{ fontSize: `${Math.max(18, draft.line1FontSize1080p / 4.5)}px` }}>
-              {draft.line1 || "第一行文字"}
-            </strong>
-            <span style={{ fontSize: `${Math.max(15, draft.line2FontSize1080p / 4.5)}px` }}>
-              {draft.line2 || "第二行文字"}
-            </span>
-          </div>
+          {!ready && (
+            <p className="inline-error" role="alert">
+              第一行和第二行都要填寫，才可串連提示頁。
+            </p>
+          )}
+          {layer.error && (
+            <p className="inline-error" role="alert">
+              文字預覽無法產生：{layer.error}
+            </p>
+          )}
+          {notes.length > 0 && (
+            <ul className="main-start-card-notes" role="status">
+              {notes.map((note) => (
+                <li key={note}>{note}</li>
+              ))}
+            </ul>
+          )}
+          <p className="main-start-card-source-note">
+            文字和暗色遮罩與輸出相同。背景在這裡是靜止畫面；輸出時會播放原始片段，並套用專案的色彩。
+            {backgroundAsset?.mediaInfo?.isPortrait && "直式素材的兩側，輸出時會補上模糊背景。"}
+          </p>
         </div>
-        <p className="main-start-card-source-note">
-          實際輸出會重新讀取所選片段的唯讀原始素材，不使用代理；再依本次 MP4 解析度等比顯示並加上半透明暗色遮罩。
-        </p>
 
         <div className="main-start-card-form">
           <fieldset className="main-start-background-source">
@@ -113,7 +231,7 @@ export function MainStartCardModal({
                 value={draft.backgroundIntroSegmentId ?? ""}
                 onChange={(event) => patch({ backgroundIntroSegmentId: event.target.value || undefined })}
               >
-                <option value="">正片第一個片段 · {backgroundFileName ?? "正片開場"}</option>
+                <option value="">正片第一個片段 · {mainBackground?.fileName ?? "正片開場"}</option>
                 {introClips.map((clip, index) => (
                   <option key={clip.id} value={clip.id}>
                     片頭第 {index + 1} 段 · {clip.fileName} · {formatDuration(clip.inMs)}–{formatDuration(clip.outMs)}
@@ -146,72 +264,66 @@ export function MainStartCardModal({
               ))}
             </div>
           </fieldset>
-          <label>
-            第一行文字
-            <input
-              maxLength={80}
-              value={draft.line1}
-              onChange={(event) => patch({ line1: event.target.value.replace(/[\r\n]+/g, " ") })}
-            />
-          </label>
-          <label>
-            第二行文字
-            <input
-              maxLength={80}
-              value={draft.line2}
-              onChange={(event) => patch({ line2: event.target.value.replace(/[\r\n]+/g, " ") })}
-            />
-          </label>
+          {LINES.map((line, index) => (
+            <fieldset key={line.text} className="main-start-line" aria-label={line.name}>
+              <label className="main-start-line__text">
+                {line.name}文字{line.optional && "（可留空）"}
+                <input
+                  maxLength={MAIN_START_LINE_MAX_CHARS}
+                  value={draft[line.text] ?? ""}
+                  onChange={(event) => patch({ [line.text]: event.target.value.replace(/[\r\n]+/g, " ") })}
+                />
+              </label>
+              <label>
+                <span>大小</span>
+                <NumberField
+                  label={`${line.name}大小`}
+                  minimum={line.minimum}
+                  maximum={line.maximum}
+                  value={draft[line.size] ?? MAIN_START_EXTRA_LINE_SIZE.fallback}
+                  onChange={(size) => patch({ [line.size]: size })}
+                />
+              </label>
+              <label>
+                <span>中文字型</span>
+                <FontSelect
+                  label={`${line.name}中文字型`}
+                  options={MAIN_START_CHINESE_FONTS}
+                  value={draft.lineFonts?.[index]?.chinese ?? DEFAULT_MAIN_START_CHINESE_FONT}
+                  onChange={(chinese) => setFont(index, { chinese })}
+                />
+              </label>
+              <label>
+                <span>英文字型</span>
+                <FontSelect
+                  label={`${line.name}英文字型`}
+                  options={MAIN_START_ENGLISH_FONTS}
+                  value={draft.lineFonts?.[index]?.english ?? DEFAULT_MAIN_START_ENGLISH_FONT}
+                  onChange={(english) => setFont(index, { english })}
+                />
+              </label>
+            </fieldset>
+          ))}
           <div className="main-start-card-numbers">
             <label>
-              第一行大小
-              <input
-                type="number"
-                min="36"
-                max="180"
-                value={draft.line1FontSize1080p}
-                onChange={(event) =>
-                  patch({ line1FontSize1080p: clamp(event.target.value, 36, 180, draft.line1FontSize1080p) })
-                }
-              />
-              <span>px（1080p）</span>
-            </label>
-            <label>
-              第二行大小
-              <input
-                type="number"
-                min="30"
-                max="160"
-                value={draft.line2FontSize1080p}
-                onChange={(event) =>
-                  patch({ line2FontSize1080p: clamp(event.target.value, 30, 160, draft.line2FontSize1080p) })
-                }
-              />
-              <span>px（1080p）</span>
-            </label>
-            <label>
-              兩行間距
-              <input
-                type="number"
-                min="50"
-                max="240"
+              <span>行距（1080p 的 px）</span>
+              <NumberField
+                label="行距"
+                minimum={50}
+                maximum={240}
                 value={draft.lineGap1080p}
-                onChange={(event) => patch({ lineGap1080p: clamp(event.target.value, 50, 240, draft.lineGap1080p) })}
+                onChange={(lineGap1080p) => patch({ lineGap1080p })}
               />
-              <span>px（1080p）</span>
             </label>
             <label>
-              暗色遮罩
-              <input
-                type="number"
-                min="30"
-                max="85"
+              <span>暗色遮罩（%）</span>
+              <NumberField
+                label="暗色遮罩"
+                minimum={30}
+                maximum={85}
                 value={draft.overlayOpacityPercent}
-                onChange={(event) =>
-                  patch({ overlayOpacityPercent: clamp(event.target.value, 30, 85, draft.overlayOpacityPercent) })
-                }
+                onChange={(overlayOpacityPercent) => patch({ overlayOpacityPercent })}
               />
-              <span>% 半透明</span>
             </label>
           </div>
           <fieldset>
@@ -271,11 +383,6 @@ export function MainStartCardModal({
             </button>
           </fieldset>
         </div>
-        {!ready && (
-          <p className="inline-error" role="alert">
-            兩行文字都要填寫，才可串連提示頁。
-          </p>
-        )}
       </div>
     </Modal>
   );

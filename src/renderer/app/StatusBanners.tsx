@@ -31,6 +31,15 @@ export function PowerActionBanner({ status }: { status: PostSuccessPowerStatus }
           取消自動電源動作
         </button>
       )}
+      {(status.state === "CANCELLED" || status.state === "FAILED") && (
+        <button
+          className="btn btn--secondary btn--sm"
+          type="button"
+          onClick={() => void window.sourceApp.dismissPostSuccessPower?.()}
+        >
+          關閉
+        </button>
+      )}
     </section>
   );
 }

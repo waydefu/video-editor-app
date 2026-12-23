@@ -7,7 +7,7 @@
 
 正片安插與片頭片段都把音訊選擇保存到該次出現的 `insertionAudio`，而不是 `SourceAsset`。照片預設啟用已核准的「相機快門效果音（SFX）」；影片預設不啟用 SFX。SFX 與 BGM 是兩個獨立選擇，可同時開啟或關閉。舊專案載入 schema 20 時，會把既有照片的明確關閉狀態保留下來；沒有 instance 欄位的照片按既有 `photoSoundEnabled` 補值，BGM 不憑空開啟。既有非安插靜音影片的 `dubWithBgm` 仍保留；安插素材只由新欄位控制，避免同一實例受到兩套規則重複配樂。
 
-`buildInsertionAudioPlan` 是 Main、Renderer Preview 與 Final Export Review 的共同單一資料來源。它先用實際素材時長與轉場重疊建立 Project Timeline，再產生每個插入實例、照片開始可見（xfade 起點）的獨立 SFX event，以及連續、相鄰、同 scope 且同 `bgmTrackId` 的合併 BGM range。
+`buildInsertionAudioPlan` 是 Main、Renderer Preview 與 Final Export Review 的共同單一資料來源。它先用實際素材時長與轉場重疊建立 Project Timeline，再產生每個插入實例、照片開始可見（xfade 起點，加上專案的拍照音效延後 `photoSoundDelayMs`）的獨立 SFX event，以及連續、相鄰、同 scope 且同 `bgmTrackId` 的合併 BGM range。
 
 同一來源可有多個 Main／Intro occurrence，各自保存 SFX／BGM，不互相覆蓋。若 A/B/C/D 的實際時長為 3/4/6/3 秒且轉場為 0，連續同曲 BGM range 為 16 秒；轉場為 0.3 秒時依三次 overlap 成為 15.1 秒。
 

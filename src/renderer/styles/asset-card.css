@@ -64,6 +64,10 @@
   width: 100%;
   height: 100%;
   display: block;
+  object-fit: contain;
+}
+/* 56x32: a portrait picture shown whole would be too small to recognise */
+.list-thumb img {
   object-fit: cover;
 }
 .sequence-number {

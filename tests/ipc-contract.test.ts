@@ -123,6 +123,7 @@ describe("validateIpcArgs", () => {
     );
     expect(() => validateIpcArgs("source:set-image-duration", ["a", Number.NaN])).toThrow(/第 2 個參數必須是數字/);
     expect(() => validateIpcArgs("source:set-photo-sound", ["a", "yes"])).toThrow(/第 2 個參數必須是布林值/);
+    expect(() => validateIpcArgs("project:set-photo-sound-delay", ["500"])).toThrow(/第 1 個參數必須是數字/);
     expect(() => validateIpcArgs("concat:start", [null])).toThrow(/第 1 個參數必須是物件/);
     expect(() => validateIpcArgs("concat:start", [[]])).toThrow(/第 1 個參數必須是物件/);
     expect(() => validateIpcArgs("subtitle:set-cues", [{}])).toThrow(/第 1 個參數必須是陣列/);

@@ -1,4 +1,4 @@
-# Current Product Spec — v0.92.0
+# Current Product Spec — v0.93.0
 
 ## 未發布：剪輯畫面
 
@@ -6,6 +6,61 @@
 - 換順序、剪頭尾、移動播放位置、加入檔案都能直接拖曳，並且都有按鈕或鍵盤替代方式。
 - 同一來源檔可以有多個片段，各自保留剪輯；來源檔維持唯讀。
 - 決策與預覽的限制見 `docs/adr/0073-film-preview-and-five-tabs.md`。
+- 配樂不變速，時間軸長度永遠等於來源 IN／OUT 長度。編輯任一時間時由 `syncBgmTimes` 一起調整：改來源 IN／OUT 或時間軸開始，會移動時間軸結束；改時間軸結束，會改來源 OUT，最多到歌曲結尾。輸入到一半的時間先保留，保存時才檢查。
+- 配樂頁仍只有一個整頁的「保存」。未保存的歌標示「此曲未保存」，保存失敗的原因顯示在該曲卡片上；同一時間只有一則錯誤。
+- 網頁權限只允許主視窗使用麥克風（不含攝影機）與全螢幕，其他一律拒絕。
+
+## v0.93.0 「正片即將開始」提示頁
+
+- 輸出片頭＋正片時，提示頁插在最後一段片頭與第一段正片之間，長 3–7 秒。
+- 文字最多四行，每行最多 80 字。第一、二行必填；第三、四行可留空，留空的行不佔位置，其餘各行仍垂直置中。
+- 每行可設定大小（第一行 36–180、第二行 30–160、第三與四行 24–160，預設 64，以 1080p 為準）、中文字型與英文字型。行距是相鄰兩行中心的距離（50–240）。
+- 中文字型：正黑體（粗，預設）、正黑體、標楷體、新細明體。英文字型：Segoe UI（預設）、Arial、Georgia、Times New Roman、Segoe Script，皆為粗體。英文字母（含越南文與帶重音的字母）、數字和空格用英文字型，其他字用中文字型。
+- 太長的行自動縮小到畫面寬度的 90% 以內，並在設定視窗顯示「已自動縮小 A → B」。
+- 電腦沒有所選字型時依固定順序替代（標楷體 → 正黑體粗；新細明體 → 宋體 → 正黑體粗；正黑體 → 微軟雅黑），並在設定視窗說明。
+- 文字只有一個來源：1920×1080 畫布的 ASS 檔。輸出用 FFmpeg 的 ass 濾鏡燒入；設定視窗與影片預覽顯示同一個 FFmpeg 依同一份 ASS 文字產生的透明 PNG，不用 CSS 模擬。
+- 預覽背景是所選片段入點的靜止畫面。輸出會播放原始片段、套用專案色彩，直式素材兩側補模糊背景。
+- 新欄位（line3、line4、line3FontSize1080p、line4FontSize1080p、lineFonts）都是選填，存在使用者偏好，不需要遷移；舊偏好可直接開啟。
+- 轉檔要求帶有提示頁文字的雜湊（startCardText）。文字、字型或替代字型改變時，不會沿用舊的畫面母檔。
+
+## v0.93.0 素材聲音對位
+
+- 片段原音一律以片段時間（IN 點為 0）對位：聲音晚開始、中途中斷或被 IN 點切到時補靜音，不把後面的聲音往前移。畫面影格同樣從 IN 點起算，畫面較晚開始時以第一格補滿。
+- 一般輸出、分段、單次處理、CLIP、INTRO、SHORTS 使用同一規則；「保持原始多聲道」直接複製音軌時也保留原來的時間差。
+- .mts、.m2ts、.ts、.mpg、.mpeg 只讀聲音時，FFmpeg 會從聲音開始處計時，因此必須一併使用畫面串流（只取一格、不寫檔），不可加 `-vn`。只取一格是為了避免 FFmpeg 預先讀入所有片段而占用大量記憶體。
+- AI 字幕取音、無聲判斷、音訊試聽與 AI 降低人聲使用同一規則（`src/main/services/source-sound.ts`）。
+- 基礎母帶、分段檔與單次處理的聲音檔，識別碼都包含 `SOUND_TIMING_VERSION`；改變聲音對位方式時必須提高版本。這些格式只讀畫面時，也必須同時讀取一點聲音（在濾鏡圖內，不可另開輸出，否則進度不會更新）；IN 點在 3 秒內的這類片段，單次處理畫面識別碼包含 `pictureTimingVersion`，其他畫面識別碼不變，已完成的畫面分段可繼續沿用。
+- v0.79～v0.88 的 v2 分段檔無法確認聲音時間，不再沿用，改為重新轉檔；原檔不刪除。
+- 配樂、拍照音效與插入素材音效的時間規則不變；預覽用的代理檔原本就正確，不需重建。
+
+## v0.93.0 輸出的色階
+
+- 每個片段進入串接前都轉成 limited range 並標示為 BT.709。照片與有標示色彩空間的影片會實際轉換；沒有標示的影片視為 BT.709，數值不變。分段之後直接接合、不重新編碼，任何一段不同都會讓顏色跳動或後面的片段顯示錯誤。
+- 用 Intel 顯示晶片輸出時，影片以 Windows D3D11（`-hwaccel d3d11va`）解碼，不用 QSV 解碼器：FFmpeg 8.1.2 的 QSV 解碼器在跳到片段開始位置後，畫面會慢 3–5 格。失敗時同樣改用 CPU。這取代下文 High Speed 的 QSV decode 與 `hwdownload`。
+- 輸出前讀取每支影片第一格的色彩空間；畫面沒有標示時才用檔案外層的標示（FFmpeg 不會把它傳給 HEVC／VP9 的畫面），RGB 影片一律視為 `gbr`。
+- 顯示晶片解碼時加上 `-max_error_rate 0`：任何一格解不出來，就整段改用 CPU 重做，不讓前一格重複頂替。
+- 單次處理的畫面分段識別碼包含 `colorVersion`。
+
+## v0.93.0 片頭頁與左右欄
+
+- 片段清單縮圖固定 16:9 黑底，一律完整顯示原圖，不裁切。
+- 預覽框依素材的顯示比例，同時以可用寬度與高度計算大小；4:3、3:2、直式素材都完整顯示，並隨右欄變寬而放大，高度不超過視窗。
+- 左欄變窄時，片段卡片改用小縮圖，工具列自動換行，裁切與聲音設定使用整張卡片的寬度。
+- 「從其他資料夾選擇影片／照片」：依選取順序加入片頭，包含已在專案內的檔案（不重複建立素材）。少於 3 秒、超過片頭最長時間或段數上限的檔案會略過，其餘繼續加入。結果與略過原因顯示在「加入片段」區塊內，最多列 5 筆原因。
+- 左右欄分隔線：片頭（清單｜預覽）、剪輯（素材｜預覽）、字幕（字幕清單｜預覽，以及 AI 設定側欄）、成品（清單｜詳細資料）可拖曳調整寬度。
+- 操作：滑鼠拖曳；取得焦點後用左右方向鍵每次調整 2%，Home／End 到最窄／最寬；按兩下恢復預設寬度。
+- 每頁各自記住左欄所佔比例，只存在這台電腦，不寫入專案；改變視窗大小或介面縮放時依比例調整。兩側都有最小寬度。
+- AI 設定側欄改為浮動顯示時（視窗較窄），不顯示它的分隔線。
+- 從未拖曳過的頁面，欄寬與先前版本相同。
+- 大卡片縮圖完整顯示原圖；清單模式的 56×32 小縮圖維持填滿裁切，方便辨識。
+
+## v0.93 轉檔診斷紀錄
+
+- 成品頁最下方，以及輸出視窗有錯誤且沒有在轉檔時，顯示預設收合的「最近一次轉檔診斷紀錄」。展開或按「重新讀取」才讀檔，不輪詢；只能看，不會改動任何檔案，也不開放給 AI 助手指令或手機遠端。
+- 資料來源是 render-state 資料夾中最近更新的 `*.diagnostics.ndjson`。逐行讀取，略過寫到一半的行；先濾掉 `RUNTIME_RESOURCE`、`DISK_USAGE`、`ADAPTIVE_PAUSED`、`WAITING_FOR_MEMORY`，再取最新 200 筆，並顯示略過的筆數。只有監測紀錄的檔案不算一次轉檔。
+- 結果依最後一個決定性事件判斷：已完成、失敗、磁碟空間不足已暫停、尚未完成（進行中、已取消或中斷）。
+- 轉檔完成時寫入 `RENDER_COMPLETED`；使用者取消但仍輸出已轉好的開頭、且沒有可續轉的完成片段時，寫入 `RENDER_CANCELLED`。之後紀錄改名為 `<checkpointId>.completed.diagnostics.ndjson`，只留最新 10 份。失敗或暫停工作的紀錄不改名、不自動刪除；「捨棄舊進度」仍會刪除該工作的紀錄。保留紀錄失敗時，不得讓已完成的輸出變成失敗。
+- 隱私：不傳回紀錄檔的完整路徑，不顯示 FFmpeg 參數；內容中的 Windows 與網路路徑只留最後的名稱，不顯示 Windows 帳號資料夾名稱。
 
 ## v0.88 Continuous Subtitle Review Contract
 
@@ -66,6 +121,7 @@
 - Main-start cue 是獨立的全域 MAIN SFX event，預設 ON／650 ms，可設 100–3000 ms；不受 clip SFX gate 影響。Preview 與 Final 共同使用 `mainStartCueSpec`。
 - picture/base master 不包含 global/insertion BGM、SFX、track gates 或 final DSP；post-audio 以 `-c:v copy` 套 source gate、BGM gate、SFX、cue 與 Audio Processing。只有 final audio signature 改變，Resume 不重編 video。
 - schema 21 migration：所有既有 clips 的四軌 gate 補為 ON，保留 schema 20 `InsertionAudioSettings`，Main-start cue 補為 ON／650 ms。
+- 剪輯播放器與輸出一致：正片照片的 SFX gate 關閉時不播拍照聲。
 
 ## v0.74 插入素材 Audio Plan
 
@@ -85,6 +141,7 @@
 - 成功后电源动作采用显式 opt-in，旧版或新安装预设关闭。触发事件仅为已验证 render success 或 YouTube 官方 API 完整 success；失败、取消、暂停、浏览器交接、partial完成均不属于成功。
 - 动作固定为 Windows shutdown、Hibernate 或 Sleep。Main process 维护60秒倒数与实际执行，Renderer只能选择固定枚举或取消，不可传入 executable／argument／script。
 - 转档和上传期间必须持有同一防睡眠 guard。新工作开始、资源仍 busy 或倒数期间出现新工作时，必须取消旧电源动作。关闭 UI 不得让倒数静默消失。
+- 電源動作取消或失敗後的提示可由使用者關閉（`power-action:dismiss`，只把 CANCELLED／FAILED 改回 IDLE）；倒數中與執行中不受影響。
 
 ## v0.72 影片方向單一來源規格
 
@@ -255,6 +312,9 @@ Windows-first read-only source organizer. The first visible workflow remains sou
 - Photos of older projects are measured again in the background. Finished pictures and unfinished exports stay usable when the film does not contain a photo that changed; a film with a transparent photo is rendered again, because older versions showed the colour hidden under it.
 - A photo that cannot be read is refused at import with a reason, and never reaches the export. TIFF with JPEG compression inside is refused because FFmpeg decodes it wrongly. A JPG that was cut off halfway is still accepted.
 - One camera sound is used for all photos. The user may choose an audio file; the app keeps its own copy, checks it by SHA-256 and can go back to the original. Without any sound file, previews and exports go on without it and say so before and after.
+- 拍照音效延後：`ProjectManifest.photoSoundDelayMs`（0–1500 ms，0 時不存這個欄位，manifest schema 維持 21），整個專案共用一個值，從照片開始出現（轉場起點）算到音檔開始播放。讀取專案時超出範圍的值會夾回範圍內，格式錯誤的值視為 0；設定時超出範圍會拒絕。實際延後不超過「照片長度 − 轉場長度」，所以只會影響很短的片頭照片。
+- 延後只移動 `PACKAGED_SHUTTER` 事件；BGM、正片開始提示音、片長與字幕時間都不變。它不屬於 picture/base master 的 key，改了只重做聲音，也不會讓已確認的字幕退回重新確認。片頭字幕預覽的快取 key 包含延後時間。
+- 剪輯播放器依影片時間觸發（暫停、等待載入與跳轉都正確）；片頭預覽與照片試聽用可取消的計時器。音效檔本身的試聽只播原檔，不含延後。代理指令為 `photo_sound_set_delay`，手機不提供。
 
 ## v0.54.0 local audio protection and scoped BGM
 
@@ -295,8 +355,13 @@ Windows-first read-only source organizer. The first visible workflow remains sou
 - Subtitle review computes overlap pairs live within each Main/Intro scope. Both sides of every active overlap receive a red outline until their ranges no longer intersect. A still-overlapping cue cannot be confirmed individually or by batch; draft overlap is allowed as a temporary editing state, while two confirmed cues remain invalid.
 - AI subtitle generation accepts a user-selected target of 1–300 cues, default 100. Sampling density is distributed within retained clips with a minimum readable slot; confirmed existing cues, short clips and unavailable timeline space may reduce the result. Higher values explicitly cost more analysis time and AI usage.
 - Every user-facing Main, Intro, Clip and Shorts render requests a preflight estimate for output bytes, render time, current free bytes and estimated free bytes after completion. Main process repeats the disk-space check immediately before launching FFmpeg. A render is denied when its estimated output would leave less than the mandatory 1 GiB reserve.
-- Shorts explicitly requests `H265_QSV` and uses the same preflight contract. Estimate numbers are guidance rather than promises because scene complexity, filters, subtitles, BGM, watermarking and system load affect actual output.
+- Shorts 預設使用 `H265_QSV`，並走相同的轉檔前檢查；對話框可改用 H.265 CPU（`H265`）。預設編碼器未通過實測時不會自動切換，只在按鈕旁說明並提供「改用 H.265 CPU（較慢）」。預估數字僅供參考，實際結果受場景複雜度、濾鏡、字幕、配樂、浮水印與系統負載影響。
 - Shorts BGM (issue #72): Shorts are a reordered subset, so the BGM page's Main-timeline placement is never applied to them. The Shorts dialog picks "不加背景配樂" or one BGM-page track (default: the first usable track) plus a volume (default: that track's volume); the request carries `shortsBgm: { trackId, volumePercent }`, validated at the IPC boundary (unknown track or volume outside 0–300 is rejected). With a track, it plays from 0 for the whole output as one looped bed (default 180 ms fades, 120 ms loop crossfade) and replaces per-occurrence insertion BGM (no two songs at once); SFX and source audio are unchanged and silent-clip auto-dub never applies to Shorts. Choosing none sends `includeBgm: false` (no BGM at all). A request with neither field keeps per-occurrence insertion BGM and SFX as before, but still no page BGM. CONCAT/INTRO/CLIP are unchanged.
+- Shorts 畫面範圍（v0.93）：整支 Shorts 共用一個 9:16 框，存在專案根層 `shortsFraming: { mode: "FIT_BLUR" | "CROP", centerXPercent: 0–100, centerYPercent: 0–100, sizePercent: 20–100 }`，與 v0.91 的欄位相同，manifest schema 維持 21。沒有設定過就沒有這個欄位，等同 `FIT_BLUR / 50 / 50 / 100`；在看不出差別的片段上調整時，保留已存的框中心。無效值在開啟專案時改成可用的值。`sizePercent` 相對於該素材能容納的最大 9:16 矩形，中心是素材轉正後寬高的百分比，框不會超出畫面。
+- `CROP` 的處理順序：轉正 → 裁切 → 縮放到輸出尺寸 → 調色 → 局部放大 → 轉場 → 字幕與浮水印；因此局部放大的中心是相對於 9:16 畫面。`FIT_BLUR` 維持完整畫面加同源模糊背景。
+- 輸出以轉檔要求中的 `shortsFraming` 為準，不讀專案目前的值，續轉的工作會維持開始時的框；`FIT_BLUR` 不寫入要求。移動 Shorts 的框不會讓正片已完成的畫面失效，也不會讓字幕需要重新檢查。每次拖曳結束算一次儲存與一個復原步驟。
+- Shorts 不限制長度；超過 3 分鐘只提醒。舊要求中的 `shortsMaxDurationSec` 會被忽略。
+- Shorts 不能輸出時，按鈕旁只顯示一個原因，依序為：沒有片段、拿不到輸出位置（可重試）、來源讀不到、照片不在 3～7 秒、片段短於轉場所需、編碼器不可用（可重試）、資源檢查未通過（可重試）。輸出失敗的訊息保留到下一次開始輸出為止。
 
 ## Canonical project state
 

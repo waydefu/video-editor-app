@@ -18,7 +18,8 @@ interface Props {
   onProjectUpdated(project: ProjectManifest): void;
   compact?: boolean;
   disabled?: boolean;
-  onSave?(next: InsertionAudioSettings): Promise<void>;
+  /** Runs a project write in the caller's own operation; without it the result goes to onProjectUpdated. */
+  run?(write: () => Promise<ProjectManifest>): Promise<void>;
 }
 
 export function InsertionAudioControls({
@@ -30,7 +31,7 @@ export function InsertionAudioControls({
   onProjectUpdated,
   compact = false,
   disabled = false,
-  onSave,
+  run = async (write) => onProjectUpdated(await write()),
 }: Props) {
   const trackIds = useMemo(() => new Set(project.bgmTracks.map((track) => track.id)), [project.bgmTracks]);
   const settings = normalizeInsertionAudioSettings(value, asset.kind, trackIds, asset.photoSoundEnabled !== false);
@@ -42,8 +43,7 @@ export function InsertionAudioControls({
     setBusy(true);
     setError(undefined);
     try {
-      if (onSave) await onSave(next);
-      else onProjectUpdated(await window.sourceApp.setInsertionAudio(scope, instanceId, next));
+      await run(() => window.sourceApp.setInsertionAudio(scope, instanceId, next));
     } catch (reason) {
       setError(userErrorMessage(reason));
     } finally {
@@ -155,7 +155,14 @@ export function InsertionAudioControls({
         </label>
       </div>
       <small>SFX 與 BGM 可同時啟用；SFX 不會停止、重啟或靜音 BGM。</small>
-      {asset.kind === "IMAGE" && settings.sfxEnabled && <PhotoSoundPicker />}
+      {asset.kind === "IMAGE" && settings.sfxEnabled && (
+        <PhotoSoundPicker
+          delay={{
+            valueMs: project.photoSoundDelayMs,
+            save: (delayMs) => run(() => window.sourceApp.setPhotoSoundDelay(delayMs)),
+          }}
+        />
+      )}
       {error && <small className="inline-error">{error}</small>}
     </fieldset>
   );

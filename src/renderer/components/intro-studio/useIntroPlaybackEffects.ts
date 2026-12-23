@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import type { useIntroState } from "./useIntroState";
 import type { useIntroPlayback } from "./useIntroPlayback";
+import { useDelayedStart } from "../../film/delayed-start";
 
 type FromIntroState = ReturnType<typeof useIntroState>;
 type FromIntroPlayback = ReturnType<typeof useIntroPlayback>;
@@ -39,6 +40,7 @@ export function useIntroPlaybackEffects(
     selectedInsertionBgm,
     suggestions,
   } = ctx;
+  const delayedSfx = useDelayedStart();
   useEffect(() => {
     if (!selected || selectedAsset?.kind !== "IMAGE" || preview?.mode !== "IMAGE" || !previewPlaying) return;
     const timer = setTimeout(() => advanceIntroPlayback(), Math.max(100, selected.outMs - selected.inMs));
@@ -63,9 +65,19 @@ export function useIntroPlaybackEffects(
     if (!previewPlaying || !selectedInsertionAudio?.sfxEnabled) return;
     const volume = selected?.insertionAudio?.sfxVolumePercent ?? 70;
     sfx.volume = Math.max(0, Math.min(1, volume / 100));
-    sfx.currentTime = 0;
-    void sfx.play().catch(() => undefined);
-  }, [selected?.id, selectedInsertionAudio?.sfxEnabled, previewPlaying, imageLoopCycle, preview?.url]);
+    delayedSfx.start(() => {
+      sfx.currentTime = 0;
+      void sfx.play().catch(() => undefined);
+    }, selectedInsertionAudio.sfxDelayMs);
+    return delayedSfx.cancel;
+  }, [
+    selected?.id,
+    selectedInsertionAudio?.sfxEnabled,
+    selectedInsertionAudio?.sfxDelayMs,
+    previewPlaying,
+    imageLoopCycle,
+    preview?.url,
+  ]);
 
   useEffect(() => {
     const bgm = insertionBgmRef.current;

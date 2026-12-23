@@ -20,10 +20,10 @@ afterEach(async () => {
   controls.run.mockReset();
 });
 
-async function fixture() {
+async function fixture(extension = "mp4") {
   const root = await mkdtemp(path.join(os.tmpdir(), "audio-preview-safety-"));
   roots.push(root);
-  const source = path.join(root, "source.mp4");
+  const source = path.join(root, `source.${extension}`);
   await writeFile(source, "four");
   const assetId = "a".repeat(64);
   let generation = 0;
@@ -84,4 +84,22 @@ it("does not publish audio from a project reopened with the same source ID durin
     return { stdout: "", stderr: "" };
   });
   await expect(service.create(request)).rejects.toThrow(/專案/);
+});
+
+it("puts a late sound at its own time, and reads the picture along where the sound alone hides it", async () => {
+  for (const [extension, readsPicture] of [
+    ["mp4", false],
+    ["mts", true],
+  ] as const) {
+    controls.run.mockReset();
+    const { service, request } = await fixture(extension);
+    controls.run.mockImplementation(async (_executable: string, args: string[]) => {
+      await Promise.all(args.filter((value) => value.endsWith(".m4a")).map((file) => writeFile(file, "audio")));
+      return { stdout: "", stderr: "" };
+    });
+    await service.create(request);
+    const args: string[] = controls.run.mock.calls[0][1];
+    expect(args[args.indexOf("-af") + 1]).toMatch(/^aresample=48000:async=1:first_pts=0,/);
+    expect(args.includes("0:v:0?"), extension).toBe(readsPicture);
+  }
 });

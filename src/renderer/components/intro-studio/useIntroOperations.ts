@@ -18,6 +18,7 @@ export function useIntroOperations(
       | "setAssets"
       | "setBusy"
       | "setError"
+      | "setManualAddResult"
       | "setManualAssetId"
       | "setNotice"
       | "setSegmentMaxSecondsText"
@@ -34,6 +35,7 @@ export function useIntroOperations(
     setAssets,
     setBusy,
     setError,
+    setManualAddResult,
     setManualAssetId,
     setNotice,
     setSegmentMaxSecondsText,
@@ -74,6 +76,7 @@ export function useIntroOperations(
     const isCurrent = captureOperation();
     busyRef.current = true;
     setBusy(true);
+    setManualAddResult(undefined);
     return {
       isCurrent,
       finish: () => {
@@ -107,9 +110,29 @@ export function useIntroOperations(
     }
   };
 
+  /** Like mutateProject, but the caller shows the error next to its own control. */
+  const writeFromControl = async (write: () => Promise<ProjectManifest>) => {
+    const operation = beginOperation();
+    if (!operation) return;
+    try {
+      const updated = await write();
+      if (operation.isCurrent()) applyProject(updated);
+    } finally {
+      operation.finish();
+    }
+  };
+
   const removeSuggestion = (id: string) => mutateProject(() => window.sourceApp.removeIntroSegment(id));
 
   const restoreSuggestion = (id: string) => mutateProject(() => window.sourceApp.restoreIntroSegment(id));
 
-  return { applyProject, beginOperation, persistSuggestions, mutateProject, removeSuggestion, restoreSuggestion };
+  return {
+    applyProject,
+    beginOperation,
+    persistSuggestions,
+    mutateProject,
+    writeFromControl,
+    removeSuggestion,
+    restoreSuggestion,
+  };
 }

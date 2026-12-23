@@ -29,6 +29,7 @@ import { RenderBenchmarkService } from "../services/render-benchmark";
 import { resourceProfileFromLegacy } from "../../shared/render-resource";
 import { AudioPreviewService } from "../services/audio-preview";
 import { RenderCommandState } from "../services/render-command-state";
+import { readLatestRenderDiagnosticLog } from "../services/render-diagnostic-log";
 import { validateRenderTemporaryFolder } from "../services/render-disk-space";
 import { evaluateRenderTempPreflight, probeRenderTempLocations } from "../services/render-temp-scheduler";
 import { describeRenderTempLocation } from "../services/render-temp-scheduler";
@@ -629,6 +630,7 @@ export function registerRenderIpc(deps: RenderIpcDeps): RenderIpcStatus {
   });
   ipcMain.handle("remote-control:clear-prepared-render", () => renderCommands.clearPrepared());
   ipcMain.handleProject("concat:resume-offer", () => concatRenderer.getResumeOffer());
+  ipcMain.handle("concat:latest-diagnostic-log", () => readLatestRenderDiagnosticLog(store.getRenderStateRoot()));
   ipcMain.handleProject("concat:analyze-resume", async (_event, checkpointId: string) => {
     if (typeof checkpointId !== "string" || !/^[a-f0-9-]{8,80}$/i.test(checkpointId))
       throw new Error("續轉識別碼無效。");

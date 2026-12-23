@@ -7,6 +7,7 @@ import {
   DEFAULT_MAIN_START_CUE_SETTINGS,
   DUNES_SHUTTER_EFFECT_ID,
   MAIN_START_CUE_SFX_ID,
+  MAX_PHOTO_SOUND_DELAY_MS,
   type AudioTrackGates,
   type InsertionAudioPlan,
   type InsertionAudioScope,
@@ -150,6 +151,19 @@ interface PlannedOccurrence {
   mainStartCue?: boolean;
 }
 
+export function normalizePhotoSoundDelayMs(value: unknown): number | undefined {
+  return (typeof value === "number" && numberInRange(value, 0, 0, MAX_PHOTO_SOUND_DELAY_MS)) || undefined;
+}
+
+/** The project's delay for one photo, but never later than the moment that photo starts to fade out. */
+export function photoSoundDelayMs(
+  project: Pick<ProjectManifest, "photoSoundDelayMs">,
+  durationMs: number,
+  transitionMs: number,
+): number {
+  return Math.min(normalizePhotoSoundDelayMs(project.photoSoundDelayMs) ?? 0, Math.max(0, durationMs - transitionMs));
+}
+
 function occurrenceStartTimes(occurrences: PlannedOccurrence[], transitionMs: number): number[] {
   if (!occurrences.length) return [];
   const starts = [0];
@@ -179,7 +193,8 @@ export function usesPhotoSound(plan: Pick<InsertionAudioPlan, "sfxEvents">): boo
 
 /**
  * Builds the one canonical SFX/BGM plan consumed by Final Render, proxy preview and export review UI.
- * A photo SFX event starts when that occurrence first becomes visible (the xfade start when applicable).
+ * A photo SFX event starts when that occurrence first becomes visible (the xfade start when applicable), plus the
+ * project's photo sound delay.
  */
 export function buildInsertionAudioPlan(
   project: ProjectManifest,
@@ -293,6 +308,7 @@ export function buildInsertionAudioPlan(
           : undefined;
     if (options.includeBgm !== false && !shortsTrack && settings.bgmTrackId && !track)
       warnings.push(`「${asset.fileName}」指定的背景音樂已不存在，這次按不使用背景音樂處理。`);
+    const sfxDelayMs = photoSoundDelayMs(project, occurrence.durationMs, transitionMs);
     const trackIndex = track ? project.bgmTracks.findIndex((item) => item.id === track.id) + 1 : undefined;
     return [
       {
@@ -313,6 +329,7 @@ export function buildInsertionAudioPlan(
           ? {
               sfxName: project.photoSoundEffect.displayName,
               sfxVolumePercent: settings.sfxVolumePercent,
+              ...(sfxDelayMs ? { sfxDelayMs } : {}),
             }
           : {}),
         bgmEnabled: Boolean(track) && normalizeAudioTrackGates(settings.trackGates).bgm,
@@ -448,7 +465,7 @@ export function buildInsertionAudioPlan(
       {
         instanceId: item.instanceId,
         scope: item.scope,
-        timelineStartMs: item.timelineStartMs,
+        timelineStartMs: item.timelineStartMs + (item.sfxDelayMs ?? 0),
         sfxId: DUNES_SHUTTER_EFFECT_ID,
         displayName: project.photoSoundEffect.displayName,
         volumePercent: settings.sfxVolumePercent,

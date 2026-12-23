@@ -1,4 +1,5 @@
 import type { IntroAnalysisProgress, IntroSuggestion, SourceAsset } from "../../../shared/domain";
+import type { ManualAddResult } from "./types";
 import {
   DEFAULT_IMAGE_DURATION_MS,
   INTRO_MAX_SEGMENT_MS,
@@ -51,6 +52,18 @@ export function manualSuggestion(asset: SourceAsset, maxSegmentDurationMs: numbe
     origin: "MANUAL",
     analysisMode: "LOCAL_SIGNAL_ONLY",
   };
+}
+
+/** "已加入 N 個片段。" plus one line per file that was left out. */
+export function manualAddSummary(addedCount: number, skipped: string[], newFileCount: number): ManualAddResult {
+  const lines = [
+    addedCount
+      ? `已加入 ${addedCount} 個片段，原有片段沒有變動。${newFileCount ? "新檔案也放在專案的待決定區。" : ""}`
+      : "沒有加入片段。",
+    ...skipped.slice(0, 5),
+    ...(skipped.length > 5 ? [`另外還有 ${skipped.length - 5} 個檔案沒有加入。`] : []),
+  ];
+  return { tone: !addedCount ? "error" : skipped.length ? "warning" : "success", text: lines.join("\n") };
 }
 
 /** Swaps the segment at `index` with its neighbour; undefined when the target is out of range. */

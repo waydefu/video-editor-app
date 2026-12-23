@@ -31,6 +31,7 @@ import { YoutubeSettingsModal } from "./YoutubeSettingsModal";
 import { YoutubeUploadModal } from "./YoutubeUploadModal";
 import { MainStartCardModal } from "./MainStartCardModal";
 import { OutputLibrary } from "./OutputLibrary";
+import { RenderDiagnosticLogPanel } from "./RenderDiagnosticLogPanel";
 import { AudioProtectionSettings } from "./AudioProtectionSettings";
 import { AudioProcessingSettings } from "./AudioProcessingSettings";
 import { buildInsertionAudioPlan } from "../../shared/insertion-audio-plan";
@@ -839,6 +840,7 @@ export function ConcatRenderModal({
                 displayedCumulativeElapsedMs={displayedCumulativeElapsedMs}
                 backgroundNotice={backgroundNotice}
               />
+              {error && !rendering && <RenderDiagnosticLogPanel />}
               {rendering && (
                 <RenderProgressPanel
                   progress={progress}
@@ -892,7 +894,7 @@ export function ConcatRenderModal({
         <MainStartCardModal
           value={mainStartCard}
           cue={mainStartCue}
-          backgroundFileName={renderItems.find((item) => item.section === "MAIN")?.fileName}
+          mainBackground={renderItems.find((item) => item.section === "MAIN")}
           introClips={effectiveIntroClips}
           assets={assets}
           onDismiss={() => setShowMainStartCard(false)}

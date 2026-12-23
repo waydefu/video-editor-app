@@ -106,7 +106,7 @@ export function RenderOrderAside({
                           ? "關閉"
                           : photoSound?.kind === "NONE"
                             ? "找不到音效檔，沒有聲音"
-                            : `${photoSound?.name ?? item.sfxName} · ${item.sfxVolumePercent}%`}
+                            : `${photoSound?.name ?? item.sfxName} · ${item.sfxVolumePercent}%${item.sfxDelayMs ? ` · 延後 ${(item.sfxDelayMs / 1000).toFixed(2)} 秒` : ""}`}
                       </span>
                       <span>
                         BGM：

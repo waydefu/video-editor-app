@@ -858,8 +858,10 @@
   flex: 1 1 0;
   min-height: 240px;
   display: grid;
-  grid-template-columns: minmax(360px, 30%) minmax(0, 1fr);
-  gap: 8px;
+  grid-template-columns: minmax(360px, 30%) 8px minmax(0, 1fr);
+}
+.subtitle-review-layout[data-split] {
+  grid-template-columns: clamp(360px, var(--split), calc(100% - 8px - 400px)) 8px minmax(0, 1fr);
 }
 .subtitle-cue-list {
   min-width: 0;
@@ -1659,14 +1661,19 @@
 
 /* drawer: beside the content from 1200px up, floating over it below that */
 @media (min-width: 1200px) {
-  .subtitle-page .ws-page__main--aside {
-    grid-template-columns: minmax(0, 1fr) 300px;
+  .subtitle-page .ws-page__main--split {
+    --aside-width: 300px;
+    --split-min-start: min(780px, 72%);
+    --split-min-end: 280px;
   }
 }
 @media (max-width: 1199px) {
   .subtitle-page .ws-page__main--aside {
     position: relative;
     grid-template-columns: minmax(0, 1fr);
+  }
+  .subtitle-page .ws-page__main--split > .column-divider {
+    display: none;
   }
   .subtitle-page .ws-page__aside {
     position: absolute;
@@ -1721,5 +1728,9 @@
     display: flex;
     flex-wrap: wrap;
     justify-content: space-between;
+  }
+  /* on its own line it stays right, so its 300px popover opens inside the column */
+  .subtitle-time-scrubber__right {
+    margin-left: auto;
   }
 }

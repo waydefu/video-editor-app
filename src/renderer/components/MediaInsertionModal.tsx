@@ -13,6 +13,7 @@ import { MinuteSecondFields } from "./MinuteSecondFields";
 import { ClipRangeControl } from "./ClipRangeControl";
 import { InsertionAudioControls } from "./InsertionAudioControls";
 import { userErrorMessage } from "../user-error";
+import { useDelayedStart } from "../film/delayed-start";
 import { useSoundUrls } from "../film/sound-urls";
 
 interface Props {
@@ -49,6 +50,8 @@ function InsertionMediaPreview({
   const [playing, setPlaying] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
   const sfxRef = useRef<HTMLAudioElement>(null);
+  const delayedSfx = useDelayedStart();
+  useEffect(() => delayedSfx.cancel, [delayedSfx, audioItem?.sfxEnabled]);
   const bgmRef = useRef<HTMLAudioElement>(null);
   const bgmTrack = audioItem?.bgmTrackId
     ? project?.bgmTracks.find((track) => track.id === audioItem.bgmTrackId)
@@ -61,12 +64,16 @@ function InsertionMediaPreview({
       if (shouldPlay) void bgmPlayer.play().catch(() => undefined);
       else bgmPlayer.pause();
     }
+    if (!shouldPlay) delayedSfx.cancel();
     const sfxPlayer = sfxRef.current;
     if (sfxPlayer && audioItem?.sfxEnabled) {
       sfxPlayer.volume = Math.max(0, Math.min(1, (audioItem.sfxVolumePercent ?? 70) / 100));
       if (shouldPlay && restart) {
-        sfxPlayer.currentTime = 0;
-        void sfxPlayer.play().catch(() => undefined);
+        sfxPlayer.pause();
+        delayedSfx.start(() => {
+          sfxPlayer.currentTime = 0;
+          void sfxPlayer.play().catch(() => undefined);
+        }, audioItem.sfxDelayMs);
       } else if (!shouldPlay) sfxPlayer.pause();
     }
   };

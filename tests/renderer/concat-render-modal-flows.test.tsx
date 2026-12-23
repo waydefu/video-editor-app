@@ -58,6 +58,7 @@ function okEstimate() {
 function makeApi(overrides: Record<string, unknown> = {}) {
   return {
     onConcatProgress: vi.fn(() => () => undefined),
+    ensurePreview: vi.fn(async () => ({ url: "preview-media://cache/x" })),
     prepareConcatOutput: vi.fn(async () => ({ token: "t", displayPath: "C:/out.mp4", automatic: true })),
     chooseConcatOutput: vi.fn(async () => ({ token: "t2", displayPath: "D:/picked.mp4", automatic: false })),
     getUserPreferences: vi.fn(async () => ({

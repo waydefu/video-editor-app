@@ -28,11 +28,12 @@ export function TimecodeInput({ valueMs, maxMs, onChange, label, disabled }: Pro
           : minutes * 60_000 + seconds * 1_000 + Math.min(999, number);
     onChange(Math.min(maxMs ?? Number.MAX_SAFE_INTEGER, next));
   };
-  useEffect(() => {
+  const show = () => {
     if (minuteRef.current) minuteRef.current.value = String(minutes);
     if (secondRef.current) secondRef.current.value = String(seconds).padStart(2, "0");
     if (milliRef.current) milliRef.current.value = String(millis).padStart(3, "0");
-  }, [minutes, seconds, millis]);
+  };
+  useEffect(show, [minutes, seconds, millis]);
   const advance = (event: KeyboardEvent<HTMLInputElement>, next: RefObject<HTMLInputElement | null>) => {
     if (event.key === "Enter") {
       event.preventDefault();
@@ -41,7 +42,8 @@ export function TimecodeInput({ valueMs, maxMs, onChange, label, disabled }: Pro
     }
   };
   return (
-    <span className="timecode-input" aria-label={label}>
+    // Also on leaving: a time that was cut back to its limit may be the one already shown before typing.
+    <span className="timecode-input" aria-label={label} onBlur={show}>
       <input
         ref={minuteRef}
         aria-label={`${label} 分`}

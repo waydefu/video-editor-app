@@ -6,6 +6,7 @@ import path from "node:path";
 import { voiceModelProblem, type VoiceModelStatus } from "../../shared/domain";
 import { ProcessFailure, runProcess } from "./process-runner";
 import { isEnospcError } from "./render-disk-space";
+import { needsPictureRead, pictureReadArguments, soundOnClipTime } from "./source-sound";
 import { SEPARATION_SAMPLE_RATE, type VoiceSeparationJob } from "./voice-separation-worker";
 
 /** Part of every key of a saved file with AI-lowered voices: raise it when the model or the mixing changes. */
@@ -191,11 +192,9 @@ export class VoiceSeparation {
       const seconds = (clip.durationMs / 1000).toFixed(6);
       const range = ["-ss", (clip.startMs / 1000).toFixed(6), "-t", seconds];
       // Raw samples have no timestamps: silence stands in where the sound starts late, pauses or ends early.
-      const wholeClip = `aresample=${SEPARATION_SAMPLE_RATE}:async=1:first_pts=0,apad,atrim=duration=${seconds}`;
-      // In a transport stream FFmpeg counts from the first stream in use, so the picture has to be read along.
-      const readPicture = /\.(?:mts|m2ts|ts)$/i.test(clip.sourcePath);
-      const picture = readPicture ? ["-map", "0:v:0?", "-c", "copy", "-f", "null", "-"] : [];
-      const input = [...range, ...(readPicture ? [] : ["-vn"]), "-i", clip.sourcePath];
+      const wholeClip = `${soundOnClipTime(SEPARATION_SAMPLE_RATE)},apad,atrim=duration=${seconds}`;
+      const input = [...range, ...(needsPictureRead(clip.sourcePath) ? [] : ["-vn"]), "-i", clip.sourcePath];
+      const picture = pictureReadArguments(clip.sourcePath);
       await runProcess(
         ffmpeg,
         [...common, ...input, "-map", "0:a:0", "-af", wholeClip, ...raw, inputPath, ...picture],

@@ -337,6 +337,7 @@ function mockApi(initialProject: ProjectManifest = project): AppApi {
       ...structuredClone(initialProject),
       watermarkSettings,
     })),
+    setShortsFraming: vi.fn(async (shortsFraming) => ({ ...structuredClone(initialProject), shortsFraming })),
     removeIntroSegment: vi.fn(async (segmentId) => ({
       ...structuredClone(initialProject),
       introSegments: initialProject.introSegments.filter((item) => item.id !== segmentId),
@@ -374,6 +375,10 @@ function mockApi(initialProject: ProjectManifest = project): AppApi {
         item.id === assetId ? { ...structuredClone(item), photoSoundEnabled: enabled } : structuredClone(item),
       ),
       timelineRevision: initialProject.timelineRevision + 1,
+    })),
+    setPhotoSoundDelay: vi.fn(async (delayMs) => ({
+      ...structuredClone(initialProject),
+      photoSoundDelayMs: delayMs || undefined,
     })),
     setDubWithBgm: vi.fn(async (assetId, enabled) => ({
       ...structuredClone(initialProject),

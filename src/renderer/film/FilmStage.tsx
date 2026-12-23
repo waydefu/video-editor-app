@@ -7,7 +7,7 @@ import {
   type SubtitleCue,
   type SubtitlePreviewStyle,
 } from "../../shared/domain";
-import { buildInsertionAudioPlan } from "../../shared/insertion-audio-plan";
+import { buildInsertionAudioPlan, photoSoundDelayMs } from "../../shared/insertion-audio-plan";
 import { resolveCueSubtitleWrapLimit, resolveSubtitleCuePosition, wrapSubtitleText } from "../../shared/subtitle-text";
 import { buildOverlayStyle } from "../components/subtitle-studio/cue-operations";
 import { DEFAULT_STYLE } from "../components/subtitle-studio/helpers";
@@ -16,6 +16,7 @@ import { clipIndexAt, type FilmClip, type OverviewBlock, type TimelineOverviewMo
 import { FrameAt } from "./FrameAt";
 import { useProxyUrl, useThumbnailUrl } from "./media-urls";
 import { playMainStartCue } from "./start-cue";
+import { StartCardPicture, useStartCardLayer } from "./StartCardPicture";
 import { useSoundUrls } from "./sound-urls";
 
 const clampVolume = (percent: number) => Math.max(0, Math.min(1, percent / 100));
@@ -43,15 +44,19 @@ interface Layer {
 /** One clip's picture. The clip on screen and the next one are both mounted, so the cut does not wait for loading. */
 function ClipLayer({
   layer,
+  cardBackground,
   current,
   onError,
 }: {
   layer: Layer;
+  /** The source behind the text when this is the start card. */
+  cardBackground?: SourceAsset;
   current: boolean;
   onError(message: string | undefined): void;
 }) {
   const { url, error } = useProxyUrl(layer.asset);
   const poster = useThumbnailUrl(url ? undefined : layer.asset);
+  const cardLayer = useStartCardLayer(layer.clip.card?.options);
   layer.failed = Boolean(error) || !layer.asset;
   useEffect(() => {
     onError(error);
@@ -59,12 +64,15 @@ function ClipLayer({
   const register = (element: HTMLElement | null) => {
     layer.element = element ?? undefined;
   };
-  if (layer.clip.textLines)
+  if (layer.clip.card)
     return (
-      <div ref={register} className="film-layer film-start-card">
-        {layer.clip.textLines.map((line, index) => (
-          <p key={index}>{line}</p>
-        ))}
+      <div ref={register} className="film-layer">
+        <StartCardPicture
+          card={layer.clip.card.options}
+          layer={cardLayer}
+          background={cardBackground}
+          backgroundMs={layer.clip.card.background?.atMs ?? 0}
+        />
       </div>
     );
   if (!layer.asset || (!url && !current)) return null;
@@ -328,11 +336,25 @@ export function FilmStage({ project, film, clips, clock }: FilmStageProps) {
     };
   }, [clock, playing, film.totalMs]);
 
-  // The shutter belongs to the moment a photo appears, not to every redraw.
+  const soundAtMs = (() => {
+    const clip = clips[index];
+    if (!clip) return 0;
+    const delayMs = activeAudio
+      ? (activeAudio.sfxDelayMs ?? 0)
+      : photoSoundDelayMs(project, clip.endMs - clip.startMs, project.timelineTransitionSeconds * 1000);
+    // The next clip takes over the moment this one starts to fade out, so the latest sound starts just before it.
+    const next = clips[index + 1];
+    return delayMs ? Math.min(clip.startMs + delayMs, next ? next.startMs - 50 : Infinity) : 0;
+  })();
+  const soundDue = useFilm(clock, ({ timeMs }) => timeMs >= soundAtMs);
+  // The shutter belongs to the moment a photo appears (plus the chosen delay), not to every redraw.
   const photoSoundKey = (() => {
     const clip = clips[index];
-    if (!playing || !clip || assets.get(clip.sourceId)?.kind !== "IMAGE") return undefined;
-    const enabled = activeAudio ? activeAudio.sfxEnabled : assets.get(clip.sourceId)?.photoSoundEnabled !== false;
+    const asset = clip && assets.get(clip.sourceId);
+    if (!playing || !soundDue || asset?.kind !== "IMAGE") return undefined;
+    const enabled = activeAudio
+      ? activeAudio.sfxEnabled
+      : asset.photoSoundEnabled !== false && asset.mainAudioGates?.sfx !== false;
     return enabled ? clip.key : undefined;
   })();
   useEffect(() => {
@@ -365,6 +387,7 @@ export function FilmStage({ project, film, clips, clock }: FilmStageProps) {
           <ClipLayer
             key={layer.clip.key}
             layer={layer}
+            cardBackground={assets.get(layer.clip.card?.background?.assetId ?? "")}
             current={!peek && layer.clip === clips[index]}
             onError={(message) => setErrors((known) => ({ ...known, [layer.clip.key]: message }))}
           />

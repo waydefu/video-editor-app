@@ -134,6 +134,29 @@ describe("IntroStudio characterization", () => {
       expect(removeIntroSegment).toHaveBeenCalledTimes(2);
     });
 
+    it("shows a failed photo sound delay beside its slider", async () => {
+      const photo = { id: "photo", kind: "IMAGE", fileName: "p.jpg", previewCacheKey: "key-p" } as SourceAsset;
+      const insertionAudio = { sfxEnabled: true, sfxVolumePercent: 70 } as IntroSuggestion["insertionAudio"];
+      setup(
+        {
+          ...makeProject([{ ...segment("s1", photo), insertionAudio }]),
+          sources: [photo, videoA],
+          photoSoundEffect: { displayName: "快門" },
+        } as ProjectManifest,
+        {
+          getPhotoSoundState: vi.fn(async () => ({ kind: "DEFAULT", defaultAvailable: true })),
+          setPhotoSoundDelay: vi.fn().mockRejectedValue(new Error("專案檔無法寫入")),
+        },
+      );
+      fireEvent.click(screen.getByRole("button", { name: /展開|裁切|聲音|詳細/ }));
+      const slider = await screen.findByRole("slider", { name: /拍照音效延後/ });
+      fireEvent.change(slider, { target: { value: "0.5" } });
+      fireEvent.pointerUp(slider);
+      expect(await screen.findByText("專案檔無法寫入")).toBe(
+        within(screen.getByRole("group", { name: "拍照音效檔" })).getByRole("alert"),
+      );
+    });
+
     it("reorders with the move menu and persists the new order", async () => {
       const { api } = setup(makeProject([segment("s1", videoA), segment("s2", videoB)]));
       fireEvent.click(screen.getByRole("button", { name: "片頭第 1 段更多設定" }));

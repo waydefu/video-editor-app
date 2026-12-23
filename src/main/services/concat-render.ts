@@ -11,6 +11,7 @@ import type {
   ConcatRenderRequest,
   ConcatRenderResult,
   PreviewResolution,
+  ShortsFraming,
   SourceAsset,
   TransitionDurationSec,
   VolumeSegment,
@@ -72,6 +73,8 @@ import {
 import type { SubtitleTranslationService } from "./subtitle-translation";
 import { normalizeWatermarkSettings, watermarkAppliesToPurpose, watermarkRenderedText } from "../../shared/watermark";
 import { sanitizeAudioProtectionOptions, sanitizeBgmScopeSelection } from "./user-preferences";
+import { readColorSpace } from "./source-color";
+import { needsPictureRead, pictureReadArguments, soundAt, soundOnClipTime } from "./source-sound";
 import { AI_VOICE_VERSION, type VoiceSeparation } from "./voice-separation";
 import { ClipSilenceDetector, type SilenceDetector } from "./silence-detection";
 import { usesBlurredCanvas } from "../../shared/output-canvas";
@@ -99,6 +102,15 @@ import {
   resolveShortsMainSelections,
 } from "../../shared/insertion-audio-plan";
 import { validateShortsBgm } from "../../shared/shorts-bgm";
+import { normalizeShortsFraming } from "../../shared/shorts-framing";
+import {
+  MAIN_START_CHINESE_FONTS,
+  MAIN_START_ENGLISH_FONTS,
+  MAIN_START_EXTRA_LINE_SIZE,
+  MAIN_START_LINE_COUNT,
+  MAIN_START_LINE_MAX_CHARS,
+} from "../../shared/main-start-card";
+import { buildStartCardAss, writeStartCardAss } from "./start-card";
 import { buildInsertionAudioPostArguments } from "./insertion-audio-render";
 import { DECODED_COPY_VERSION } from "./photo-decoder";
 import { photoSoundKey, type PhotoSoundFile, type PhotoSoundSource } from "./photo-sound";
@@ -139,9 +151,6 @@ export interface ConcatInput {
     audioChannels?: number;
     audioChannelLayout?: string;
   };
-  /** v0.79-v0.81 recovery evidence; never used for new v3 identity. */
-  legacyCheckpointKey?: string;
-  sourceStatMatchesManifest?: boolean;
   /** Local filesystem continuity evidence; deliberately excluded from path-independent keys. */
   observedSourceVersion?: FileVersion;
   assetId?: string;
@@ -162,11 +171,15 @@ export interface ConcatInput {
   volumeSegments?: VolumeSegment[];
   colorFilters?: string[];
   zoomSegments?: ZoomSegment[];
+  /** The colour space the video names. Set after the checkpoint keys, which do not contain it. */
+  colorSpace?: string;
+  /** Set only for Shorts that cut a 9:16 frame out of the picture. */
+  shortsFraming?: ShortsFraming;
   mainStartCard?: MainStartCardOptions & {
     sourceDurationMs: number;
-    line1TextFilePath: string;
-    line2TextFilePath: string;
-    fontFilePath: string;
+    /** Subtitle file with the card's text, and its content. */
+    assFilePath: string;
+    assText: string;
   };
   /** Stable identity used only for persistent intermediate checkpoint reuse. */
   checkpointKey?: string;
@@ -205,13 +218,11 @@ export interface ConcatFilterBuildOptions {
   timedSfxInputs?: InsertionSfxEvent[];
   /** Build only the picture or only the sound chain; the other output label is "". */
   streams?: "VIDEO" | "AUDIO";
-  /** Anchor the output frame grid at each input's seek point, so a mid-clip seek lands on the same frames. */
-  fpsStartTimeZero?: boolean;
   /** The first input starts this much after its timeline position; transitions move earlier by the same amount. */
   firstInputLagSeconds?: number;
 }
 
-type HardwareDecodeBackend = "QSV" | "CUDA";
+type HardwareDecodeBackend = "D3D11" | "CUDA";
 
 export interface WatermarkRenderResources {
   chineseTextFilePath: string;
@@ -236,6 +247,8 @@ const SINGLE_PASS_SEGMENT_LEVEL = 100;
 const SINGLE_PASS_PIPELINE_VERSION = 1;
 /** Part of every key of a saved file with ducked sound: raise it when the voice ducking filters change. */
 const VOICE_DUCKING_VERSION = 2;
+/** Part of every key of a saved file with clip sound: raise it when the time of that sound in the clip changes. */
+const SOUND_TIMING_VERSION = 1;
 /** The band that voice ducking may lower, in Hz. The level of anything outside it never changes. */
 const VOICE_BAND_SPLIT_HZ = "180 8000";
 
@@ -285,28 +298,32 @@ export function validateAudioProtectionOptions(raw?: AudioProtectionOptions): Au
   return sanitized;
 }
 
-/** Key fields for saved files that hold ducked sound; empty when the sound does not depend on the ducking filters. */
-function voiceDuckingKey(audioProtection: AudioProtectionOptions): {
+/** Key fields for saved files that hold clip sound; the ducking fields only when the ducking filters are used. */
+function soundKey(audioProtection: AudioProtectionOptions): {
+  soundTimingVersion: number;
   voiceDuckingVersion?: number;
   voiceDucking?: AudioProtectionOptions;
   aiVoiceVersion?: number;
 } {
-  return audioProtection.enabled && audioProtection.autoDuckVoiceAndSuddenSounds
-    ? {
-        voiceDuckingVersion: VOICE_DUCKING_VERSION,
-        voiceDucking: audioProtection,
-        ...(audioProtection.aiVoiceSeparation ? { aiVoiceVersion: AI_VOICE_VERSION } : {}),
-      }
-    : {};
+  return {
+    soundTimingVersion: SOUND_TIMING_VERSION,
+    ...(audioProtection.enabled && audioProtection.autoDuckVoiceAndSuddenSounds
+      ? {
+          voiceDuckingVersion: VOICE_DUCKING_VERSION,
+          voiceDucking: audioProtection,
+          ...(audioProtection.aiVoiceSeparation ? { aiVoiceVersion: AI_VOICE_VERSION } : {}),
+        }
+      : {}),
+  };
 }
 
-/** Staged files hold picture and sound together, so one with sound from other ducking filters has to be made again. */
+/** Staged files hold picture and sound together, so one with older sound has to be made again. */
 function hasOutdatedSound(segment: RenderCheckpointSegment, audioProtection: AudioProtectionOptions): boolean {
-  const { voiceDuckingVersion } = voiceDuckingKey(audioProtection);
+  const { voiceDuckingVersion } = soundKey(audioProtection);
   return (
-    voiceDuckingVersion !== undefined &&
     segment.level !== SINGLE_PASS_SEGMENT_LEVEL &&
-    segment.voiceDuckingVersion !== voiceDuckingVersion
+    (segment.soundTimingVersion !== SOUND_TIMING_VERSION ||
+      (voiceDuckingVersion !== undefined && segment.voiceDuckingVersion !== voiceDuckingVersion))
   );
 }
 
@@ -317,13 +334,11 @@ function reducedVoiceArguments(inputs: ConcatInput[]): string[] {
 
 /**
  * The saved master holds picture and clip sound. `pictureBaseRenderSignature` stays as it is, so a job from an older
- * version keeps its finished picture segments, but a master with sound from older ducking filters is not found.
+ * version keeps its finished picture segments, but a master with sound from an older version is not found.
  */
 export function baseMasterKey(pictureBaseSignature: string, audioProtection: AudioProtectionOptions): string {
-  const ducking = voiceDuckingKey(audioProtection);
-  if (!("voiceDuckingVersion" in ducking)) return pictureBaseSignature;
   return createHash("sha256")
-    .update(canonicalSerialize({ pictureBaseSignature, ...ducking }))
+    .update(canonicalSerialize({ pictureBaseSignature, ...soundKey(audioProtection) }))
     .digest("hex")
     .toUpperCase();
 }
@@ -361,7 +376,30 @@ export function validateMainStartCardOptions(raw: MainStartCardOptions): MainSta
     throw new Error("提示頁第二行文字須為 1–80 個字且不可換行。");
   if (!integerInRange(raw.line1FontSize1080p, 36, 180) || !integerInRange(raw.line2FontSize1080p, 30, 160))
     throw new Error("提示頁文字大小設定無效。");
-  if (!integerInRange(raw.lineGap1080p, 50, 240)) throw new Error("提示頁兩行文字間距設定無效。");
+  if (!integerInRange(raw.lineGap1080p, 50, 240)) throw new Error("提示頁行距設定無效。");
+  for (const text of [raw.line3, raw.line4])
+    if (
+      text !== undefined &&
+      (typeof text !== "string" || text.length > MAIN_START_LINE_MAX_CHARS || /[\r\n]/.test(text))
+    )
+      throw new Error("提示頁第三、四行文字最多 80 個字且不可換行。");
+  for (const size of [raw.line3FontSize1080p, raw.line4FontSize1080p])
+    if (
+      size !== undefined &&
+      !integerInRange(size, MAIN_START_EXTRA_LINE_SIZE.minimum, MAIN_START_EXTRA_LINE_SIZE.maximum)
+    )
+      throw new Error("提示頁文字大小設定無效。");
+  if (
+    raw.lineFonts !== undefined &&
+    (!Array.isArray(raw.lineFonts) ||
+      raw.lineFonts.length > MAIN_START_LINE_COUNT ||
+      raw.lineFonts.some(
+        (fonts) =>
+          (fonts?.chinese !== undefined && !MAIN_START_CHINESE_FONTS.includes(fonts.chinese)) ||
+          (fonts?.english !== undefined && !MAIN_START_ENGLISH_FONTS.includes(fonts.english)),
+      ))
+  )
+    throw new Error("提示頁字型設定無效。");
   if (!integerInRange(raw.overlayOpacityPercent, 30, 85)) throw new Error("半透明遮罩須為 30%–85%。");
   if (!MAIN_START_TRANSITIONS.has(raw.transitionStyle)) throw new Error("正片開始提示頁轉場選項無效。");
   if (
@@ -379,14 +417,6 @@ export function validateMainStartCardOptions(raw: MainStartCardOptions): MainSta
     line2: raw.line2.trim(),
     backgroundIntroSegmentId: raw.backgroundIntroSegmentId?.trim() || undefined,
   };
-}
-
-function resolveMainStartCardFont(): string {
-  const windowsRoot = process.env.WINDIR || "C:\\Windows";
-  const candidates = ["msjh.ttc", "msyh.ttc", "arial.ttf"].map((name) => path.join(windowsRoot, "Fonts", name));
-  const selected = candidates.find(existsSync);
-  if (!selected) throw new Error("找不到可用的 Windows 標題字型，無法產生正片開始提示頁。");
-  return selected;
 }
 
 function resolveWatermarkFonts(): { chinese: string; english: string } {
@@ -550,6 +580,34 @@ function zoomExpression(
   );
 }
 
+/**
+ * True when a picture-only read would start counting at the first picture instead of the start of the file. Reading a
+ * little sound along prevents that. It is part of the graph, as a second output would stop FFmpeg's progress report.
+ */
+const pictureHidesItsStart = (input: ConcatInput) =>
+  !input.isImage &&
+  input.hasAudio &&
+  (input.startMs ?? 0) < LATEST_PICTURE_START_MS &&
+  needsPictureRead(input.sourcePath);
+const ONE_SAMPLE_OF_SOUND = "atrim=end_sample=1,anullsink";
+/**
+ * A clip that starts later than this is past its first picture. Reading its sound too would only cost memory: FFmpeg
+ * keeps every decoded picture until the sound delivers something, which never happens where the sound has ended.
+ */
+const LATEST_PICTURE_START_MS = 3_000;
+
+/** Cuts the shared Shorts frame out of the upright picture: the same rectangle as shortsCropRect(), on even pixels. */
+export function shortsCropFilter(framing: ShortsFraming): string {
+  const { sizePercent, centerXPercent, centerYPercent } = normalizeShortsFraming(framing);
+  const width = `min(iw\\,ih*9/16)*${ffmpegNumber(sizePercent / 100)}`;
+  return [
+    `crop=w=2*trunc(${width}/2)`,
+    `h=2*trunc(${width}*16/9/2)`,
+    `x=max(0\\,min(iw-ow\\,iw*${ffmpegNumber(centerXPercent / 100)}-ow/2))`,
+    `y=max(0\\,min(ih-oh\\,ih*${ffmpegNumber(centerYPercent / 100)}-oh/2))`,
+  ].join(":");
+}
+
 export function buildConcatFilterGraph(
   inputs: ConcatInput[],
   transitionSeconds: TransitionDurationSec,
@@ -581,15 +639,22 @@ export function buildConcatFilterGraph(
   const filters: string[] = [];
   const wantVideo = options.streams !== "AUDIO";
   const wantAudio = options.streams !== "VIDEO";
-  const fps = options.fpsStartTimeZero ? "fps=30000/1001:start_time=0" : "fps=30000/1001";
+  // Frames count from the clip's IN point like its sound, also when the picture itself starts later.
+  const fps = "fps=30000/1001:start_time=0";
   inputs.forEach((input, index) => {
     if (wantVideo) {
+      // Segments are joined without re-encoding, and FFmpeg would match each one to the clips it happens to hold. So
+      // every clip ends in one range and colour space. A video that names no colour space is taken as BT.709.
+      const range = `scale=out_range=tv${input.isImage || input.colorSpace ? ":out_color_matrix=bt709" : ""},setparams=colorspace=bt709`;
       const colorChain = !inputsAreNormalized && input.colorFilters?.length ? `,${input.colorFilters.join(",")}` : "";
       const zooms = inputsAreNormalized || input.isImage || input.mainStartCard ? [] : localZoomSegments(input);
       const baseVideoLabel = zooms.length || input.mainStartCard ? `vbase${index}` : `v${index}`;
       const hardwareDecoded = options.hardwareDecodedInputIndexes?.has(index) === true;
-      let sourceVideoLabel = hardwareDecoded ? `vdownload${index}` : `${index}:v:0`;
-      if (hardwareDecoded) filters.push(`[${index}:v:0]hwdownload,format=nv12[${sourceVideoLabel}]`);
+      let sourceVideoLabel = `${index}:v:0`;
+      if (!inputsAreNormalized && input.colorSpace) {
+        filters.push(`[${sourceVideoLabel}]setparams=colorspace=${input.colorSpace}[vnamed${index}]`);
+        sourceVideoLabel = `vnamed${index}`;
+      }
       const orientationFilter =
         !inputsAreNormalized && !input.isImage
           ? orientationNormalizationFilter(input.orientationRotationDegrees)
@@ -599,7 +664,7 @@ export function buildConcatFilterGraph(
         filters.push(`[${sourceVideoLabel}]${orientationFilter}[${orientedLabel}]`);
         sourceVideoLabel = orientedLabel;
       }
-      // QSV downloads NV12 (semi-planar chroma). Convert once to the canonical
+      // Hardware decoders deliver NV12 (semi-planar chroma). Convert once to the canonical
       // planar CPU format before split/scale/boxblur. This prevents a successful
       // hardware decode from leaking a corrupt UV surface into only one blurred
       // background branch while the centered foreground still looks valid.
@@ -612,6 +677,10 @@ export function buildConcatFilterGraph(
         // Leaf stages already produced exact output resolution/FPS/SAR/pixel format.
         // Repeating scale/fps/pad on every reduction level wastes CPU and buffer memory.
         filters.push(`[${sourceVideoLabel}]setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[${baseVideoLabel}]`);
+      } else if (portrait && input.shortsFraming?.mode === "CROP" && !input.mainStartCard) {
+        filters.push(
+          `[${sourceVideoLabel}]${fps},${shortsCropFilter(input.shortsFraming)},scale=${width}:${height}${colorChain},${range},setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[${baseVideoLabel}]`,
+        );
       } else if (
         !inputsAreNormalized &&
         usesBlurredCanvas(Boolean(input.isPortrait), portrait ? "PORTRAIT_9_16" : "LANDSCAPE_16_9")
@@ -624,11 +693,11 @@ export function buildConcatFilterGraph(
           `[pfg${index}]scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2[front${index}]`,
         );
         filters.push(
-          `[blur${index}][front${index}]overlay=(W-w)/2:(H-h)/2${colorChain},setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[${baseVideoLabel}]`,
+          `[blur${index}][front${index}]overlay=(W-w)/2:(H-h)/2${colorChain},${range},setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[${baseVideoLabel}]`,
         );
       } else {
         filters.push(
-          `[${sourceVideoLabel}]${fps},scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:black${colorChain},setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[${baseVideoLabel}]`,
+          `[${sourceVideoLabel}]${fps},scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:black${colorChain},${range},setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[${baseVideoLabel}]`,
         );
       }
       if (zooms.length) {
@@ -672,19 +741,13 @@ export function buildConcatFilterGraph(
       }
       if (input.mainStartCard) {
         const card = input.mainStartCard;
-        const scale = height / 1080;
-        const line1Size = Math.max(18, Math.round(card.line1FontSize1080p * scale));
-        const line2Size = Math.max(16, Math.round(card.line2FontSize1080p * scale));
-        const lineGap = Math.max(25, Math.round(card.lineGap1080p * scale));
-        const shadow = Math.max(2, Math.round(4 * scale));
-        const fontPath = escapeFfmpegFilterPath(card.fontFilePath);
-        const line1Path = escapeFfmpegFilterPath(card.line1TextFilePath);
-        const line2Path = escapeFfmpegFilterPath(card.line2TextFilePath);
         filters.push(
-          `[${baseVideoLabel}]tpad=stop_mode=clone:stop_duration=7,trim=duration=${ffmpegNumber(input.durationMs / 1000)},drawbox=x=0:y=0:w=iw:h=ih:color=black@${ffmpegNumber(card.overlayOpacityPercent / 100)}:t=fill,drawtext=fontfile='${fontPath}':textfile='${line1Path}':expansion=none:fontcolor=white:fontsize=${line1Size}:x=(w-text_w)/2:y=(h-text_h)/2-${Math.round(lineGap / 2)}:shadowcolor=black@0.85:shadowx=${shadow}:shadowy=${shadow},drawtext=fontfile='${fontPath}':textfile='${line2Path}':expansion=none:fontcolor=white:fontsize=${line2Size}:x=(w-text_w)/2:y=(h-text_h)/2+${Math.round(lineGap / 2)}:shadowcolor=black@0.85:shadowx=${shadow}:shadowy=${shadow},setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v${index}]`,
+          `[${baseVideoLabel}]tpad=stop_mode=clone:stop_duration=7,trim=duration=${ffmpegNumber(input.durationMs / 1000)},drawbox=x=0:y=0:w=iw:h=ih:color=black@${ffmpegNumber(card.overlayOpacityPercent / 100)}:t=fill,ass=filename='${escapeFfmpegFilterPath(card.assFilePath)}',setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v${index}]`,
         );
       }
     }
+    if (wantVideo && (!wantAudio || input.reducedVoicePath) && pictureHidesItsStart(input))
+      filters.push(`[${index}:a:0]${ONE_SAMPLE_OF_SOUND}`);
     if (!wantAudio) return;
     if (input.isImage && input.photoSoundEnabled && input.photoSoundInputIndex !== undefined) {
       filters.push(
@@ -716,7 +779,7 @@ export function buildConcatFilterGraph(
       filters.push(
         inputsAreNormalized
           ? `[${index}:a:0]apad,atrim=duration=${ffmpegNumber(input.durationMs / 1000)},asetpts=PTS-STARTPTS[${initialAudioLabel}]`
-          : `[${audioInputIndex}:a:0]aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,volume='${volumeExpression}':eval=frame,apad,atrim=duration=${ffmpegNumber(input.durationMs / 1000)},asetpts=PTS-STARTPTS[${initialAudioLabel}]`,
+          : `[${audioInputIndex}:a:0]${soundOnClipTime()},aformat=sample_rates=48000:channel_layouts=stereo,volume='${volumeExpression}':eval=frame,apad,atrim=duration=${ffmpegNumber(input.durationMs / 1000)},asetpts=PTS-STARTPTS[${initialAudioLabel}]`,
       );
       if (applyPerInputProtection) {
         let protectedLabel = initialAudioLabel;
@@ -836,7 +899,12 @@ export function buildConcatFilterGraph(
     const inputIndex = inputs.length + shutterInputCount + bgmInputs.length + eventIndex;
     const label = `sfx${eventIndex}`;
     filters.push(
-      `[${inputIndex}:a:0]aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,volume=${ffmpegNumber(event.volumePercent / 100)},adelay=${Math.round(event.timelineStartMs)}:all=1,apad,atrim=duration=${ffmpegNumber(expectedDurationMs / 1000)}[${label}]`,
+      ...soundAt(
+        `[${inputIndex}:a:0]aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,volume=${ffmpegNumber(event.volumePercent / 100)}`,
+        event.timelineStartMs,
+        `apad,atrim=duration=${ffmpegNumber(expectedDurationMs / 1000)}[${label}]`,
+        label,
+      ),
     );
     sfxLabels.push(label);
   });
@@ -962,7 +1030,6 @@ export function buildSegmentFilterGraph(
   const plan = buildConcatFilterGraph(members, transitionSeconds, resolution, [], 100, portrait, undefined, {
     ...(hardwareDecodedInputIndexes?.size ? { hardwareDecodedInputIndexes } : {}),
     streams: "VIDEO",
-    fpsStartTimeZero: true,
     firstInputLagSeconds: segment.firstClipLagSeconds,
   });
   const chain = [
@@ -978,18 +1045,20 @@ export function buildSegmentFilterGraph(
   };
 }
 
+const audioPassReadsSource = (input: ConcatInput) => !input.isImage && input.hasAudio && !input.reducedVoicePath;
+
 /** Inputs of the timeline audio pass: video streams are skipped and silent/photo clips open no file. */
 function buildAudioPassInputArguments(inputs: ConcatInput[], photoSoundPath: string | undefined): string[] {
   return [
     ...inputs.flatMap((input) =>
-      input.isImage || !input.hasAudio || input.reducedVoicePath
+      !audioPassReadsSource(input)
         ? ["-f", "lavfi", "-t", "0.1", "-i", "anullsrc=r=48000:cl=stereo"]
         : [
             "-ss",
             ffmpegNumber((input.startMs ?? 0) / 1000),
             "-t",
             ffmpegNumber(Math.min(input.durationMs, input.mainStartCard?.sourceDurationMs ?? input.durationMs) / 1000),
-            "-vn",
+            ...(needsPictureRead(input.sourcePath) ? [] : ["-vn"]),
             "-i",
             input.sourcePath,
           ],
@@ -1340,18 +1409,18 @@ export function hardwareDecodeIndexes(inputs: ConcatInput[], enabled: boolean, o
 
 function hardwareDecodeBackendFor(videoCodec: RenderVideoCodec): HardwareDecodeBackend | undefined {
   if (videoCodec.endsWith("_NVENC")) return "CUDA";
-  if (videoCodec.endsWith("_QSV")) return "QSV";
+  if (videoCodec.endsWith("_QSV")) return "D3D11";
   return undefined;
 }
 
 function decoderName(indexes: ReadonlySet<number>, backend?: HardwareDecodeBackend): string {
   if (!indexes.size || !backend) return "CPU software decode";
-  return backend === "CUDA" ? "NVIDIA CUDA/NVDEC（失敗自動回退 CPU）" : "Intel QSV（失敗自動回退 CPU）";
+  return backend === "CUDA" ? "NVIDIA CUDA/NVDEC（失敗自動回退 CPU）" : "Windows D3D11（失敗自動回退 CPU）";
 }
 
 function isHardwareDecodeFailure(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
-  return /qsv|mfx|cuda|nvdec|cuvid|hwaccel|hwdownload|hardware device|device creation|unsupported.*device/i.test(
+  return /qsv|mfx|d3d11|dxva|cuda|nvdec|cuvid|hwaccel|hwdownload|hardware device|hardware accelerator failed|decode error rate|device creation|unsupported.*device/i.test(
     message,
   );
 }
@@ -1370,9 +1439,11 @@ export function buildInputArguments(
   bgmInputs: BgmRenderInput[],
   timedSfxInputs: InsertionSfxEvent[] = [],
   hardwareDecodeIndexes: ReadonlySet<number> = new Set(),
-  hardwareDecodeBackend: HardwareDecodeBackend = "QSV",
+  hardwareDecodeBackend: HardwareDecodeBackend = "D3D11",
 ) {
   return [
+    // One picture that the hardware could not decode would be replaced by the one before it, without an error.
+    ...(hardwareDecodeIndexes.size ? ["-max_error_rate", "0"] : []),
     ...inputs.flatMap((input, inputIndex) =>
       input.isImage
         ? [
@@ -1387,12 +1458,8 @@ export function buildInputArguments(
           ]
         : [
             ...(hardwareDecodeIndexes.has(inputIndex)
-              ? [
-                  "-hwaccel",
-                  hardwareDecodeBackend === "CUDA" ? "cuda" : "qsv",
-                  "-hwaccel_output_format",
-                  hardwareDecodeBackend === "CUDA" ? "cuda" : "qsv",
-                ]
+              ? // Not "qsv": its decoder gives frames after a seek a time that is a few frames too late.
+                ["-hwaccel", hardwareDecodeBackend === "CUDA" ? "cuda" : "d3d11va"]
               : []),
             "-ss",
             ffmpegNumber((input.startMs ?? 0) / 1000),
@@ -1426,9 +1493,8 @@ function legacyInputCheckpointKey(input: ConcatInput, index: number): string {
     mainStartCard: card,
     checkpointKey: _newCheckpointKey,
     sourceRenderIdentity: _newSourceIdentity,
-    sourceStatMatchesManifest: _sourceEvidence,
+    colorSpace: _colorSpace,
     observedSourceVersion: _sourceVersion,
-    legacyCheckpointKey: _legacyKey,
     ...legacyStableInput
   } = input;
   return checkpointKey({
@@ -1446,6 +1512,8 @@ function legacyInputCheckpointKey(input: ConcatInput, index: number): string {
             overlayOpacityPercent: card.overlayOpacityPercent,
             transitionStyle: card.transitionStyle,
             sourceDurationMs: card.sourceDurationMs,
+            // Older versions knew two lines and one font; anything more never matches their segments.
+            ...(card.line3 || card.line4 || card.lineFonts ? { text: card.assText } : {}),
           },
         }
       : {}),
@@ -1510,9 +1578,8 @@ function legacyLevelOneIdsForProject(
       mainStartCard: {
         ...mainStartCard,
         sourceDurationMs: background.durationMs,
-        line1TextFilePath: "",
-        line2TextFilePath: "",
-        fontFilePath: "",
+        assFilePath: "",
+        assText: "",
       },
     });
   }
@@ -1597,6 +1664,9 @@ function projectWithoutInsertionAudio(project: ProjectManifest, request: ConcatR
     introTimelineRevision: _introTimelineRevision,
     mainSubtitleReviewRevision: _mainSubtitleReviewRevision,
     introSubtitleReviewRevision: _introSubtitleReviewRevision,
+    photoSoundDelayMs: _photoSoundDelayMs,
+    // Only Shorts use the frame, and their request carries it.
+    shortsFraming: _shortsFraming,
     ...stable
   } = structuredClone(project);
   const mutable = stable as unknown as Record<string, any>;
@@ -1820,6 +1890,21 @@ export class ConcatRenderService {
     this.checkpoints = checkpointStore ?? new RenderCheckpointStore(store.getRenderStateRoot());
   }
 
+  /** The colour space each video names. */
+  private async colorSpaces(assets: SourceAsset[], signal?: AbortSignal): Promise<Map<string, string | undefined>> {
+    const found = new Map<string, string | undefined>();
+    const waiting = assets.filter((asset) => asset.kind === "VIDEO");
+    const worker = async () => {
+      for (let asset = waiting.shift(); asset; asset = waiting.shift()) {
+        signal?.throwIfAborted();
+        // A file that cannot be read here fails later, with its own message.
+        found.set(asset.id, await readColorSpace(asset.sourcePath, signal).catch(() => undefined));
+      }
+    };
+    await Promise.all([worker(), worker(), worker(), worker()]);
+    return found;
+  }
+
   /** Makes the files with AI-lowered voices for these clips. The caller deletes `files` once the sound is rendered. */
   private async withReducedVoices(
     inputs: ConcatInput[],
@@ -1979,7 +2064,7 @@ export class ConcatRenderService {
         ? {
             ...renderDomain("Base audio"),
             status: "CHANGED" as const,
-            reason: "Voice ducking changed; files that hold picture and sound together are rendered again.",
+            reason: "Clip sound changed; files that hold picture and sound together are rendered again.",
           }
         : renderDomain("Base audio"),
       storage: {
@@ -2566,7 +2651,7 @@ export class ConcatRenderService {
         transitionSeconds: job.transitionSeconds,
         sourceAudioVolumePercent: job.sourceAudioVolumePercent,
         audioProtection: job.audioProtection,
-        ...voiceDuckingKey(job.audioProtection),
+        ...soundKey(job.audioProtection),
       });
       const finishedAudio = await reusable(audioId);
       const audio =
@@ -2612,6 +2697,9 @@ export class ConcatRenderService {
             "pipe:1",
             "-nostats",
             audioPartial,
+            ...reduced.inputs.flatMap((input, index) =>
+              audioPassReadsSource(input) ? pictureReadArguments(input.sourcePath, index) : [],
+            ),
           ],
           audioPartial,
           audioPlan.expectedDurationMs,
@@ -2636,6 +2724,10 @@ export class ConcatRenderService {
           portrait: job.portrait,
           videoCodec: job.videoCodec,
           overlays: job.overlayKey,
+          ...(segmentRenderInputs(job.inputs, plan, segment).some(pictureHidesItsStart)
+            ? { pictureTimingVersion: 1 }
+            : {}),
+          colorVersion: 1,
         }),
       );
       const segmentPaths = new Array<string>(segmentCount);
@@ -2739,7 +2831,7 @@ export class ConcatRenderService {
             await this.checkpoints.appendDiagnostic(checkpoint, {
               event: "HARDWARE_DECODE_FALLBACK",
               segmentId: record.id,
-              decoder: decodeBackend === "CUDA" ? "NVIDIA CUDA/NVDEC" : "Intel QSV",
+              decoder: decodeBackend === "CUDA" ? "NVIDIA CUDA/NVDEC" : "Windows D3D11",
               fallback: "CPU software decode",
               error: error instanceof Error ? error.message : String(error),
             });
@@ -2938,10 +3030,9 @@ export class ConcatRenderService {
     onProgress: (progress: ConcatRenderProgress) => void,
   ): Promise<{ inputs: ConcatInput[]; stageCount: number; resumedSegmentCount: number }> {
     await mkdir(checkpoint.workRoot, { recursive: true });
-    // Stage files hold the clip sound too. Legacy (v2) keys never said how it was ducked.
-    const ducking = voiceDuckingKey(audioProtection);
-    const duckingKey = ducking.voiceDuckingVersion === undefined ? {} : { ...ducking, sourceAudioVolumePercent };
-    const legacySoundMatches = !("voiceDuckingVersion" in duckingKey);
+    // Stage files hold the clip sound too. Legacy (v2) keys never said how it was made, so those files are not reused.
+    const sound = soundKey(audioProtection);
+    const stageSoundKey = { ...sound, sourceAudioVolumePercent };
     let current = originalInputs;
     let level = 0;
     let completedJobs = 0;
@@ -2966,18 +3057,13 @@ export class ConcatRenderService {
     );
     const expectedByLevel: number[] = [];
     const expectedIdsByLevel: string[][] = [];
-    const expectedLegacyIdsByLevel: string[][] = [];
     let expectedCount = originalInputs.length;
     let expectedInputKeys: unknown[] = originalInputs.map((input) => input.checkpointKey);
-    let expectedLegacyInputKeys: unknown[] = originalInputs.map((input) => input.legacyCheckpointKey);
     let expectedLevel = 0;
     while (expectedCount > maximumInputs) {
       const groupedKeys: unknown[][] = [];
-      const groupedLegacyKeys: unknown[][] = [];
       for (let index = 0; index < expectedInputKeys.length; index += maximumInputs)
         groupedKeys.push(expectedInputKeys.slice(index, index + maximumInputs));
-      for (let index = 0; index < expectedLegacyInputKeys.length; index += maximumInputs)
-        groupedLegacyKeys.push(expectedLegacyInputKeys.slice(index, index + maximumInputs));
       const expectedIds = groupedKeys.map((inputs) =>
         checkpointKey({
           segmentPipelineVersion: 3,
@@ -2986,25 +3072,13 @@ export class ConcatRenderService {
           transitionSeconds,
           resolution,
           portrait,
-          ...duckingKey,
-        }),
-      );
-      const expectedLegacyIds = groupedLegacyKeys.map((inputs) =>
-        checkpointKey({
-          segmentPipelineVersion: 2,
-          level: expectedLevel,
-          inputs,
-          transitionSeconds,
-          resolution,
-          portrait,
+          ...stageSoundKey,
         }),
       );
       expectedInputKeys = expectedIds;
-      expectedLegacyInputKeys = expectedLegacyIds;
       expectedCount = expectedInputKeys.length;
       expectedByLevel.push(expectedCount);
       expectedIdsByLevel.push(expectedIds);
-      expectedLegacyIdsByLevel.push(expectedLegacyIds);
       expectedLevel += 1;
     }
     for (let candidateLevel = expectedByLevel.length; candidateLevel >= 1; candidateLevel -= 1) {
@@ -3017,20 +3091,7 @@ export class ConcatRenderService {
       // accepting a whole completed level from a legacy checkpoint.
       const expectedIds = expectedIdsByLevel[candidateLevel - 1];
       const v3KeysMatch = sourceContinuity && candidates.every((segment, index) => segment.id === expectedIds[index]);
-      const legacySourceEvidenceValid =
-        legacySoundMatches &&
-        sourceContinuity &&
-        (checkpoint.checkpointProducer !== "v0.82" || Boolean(checkpoint.recoveryMigration)) &&
-        originalInputs.every(
-          (input) =>
-            input.sourceStatMatchesManifest === true &&
-            Boolean(input.sourceRenderIdentity?.modifiedAt) &&
-            Date.parse(input.sourceRenderIdentity!.modifiedAt) <= Date.parse(checkpoint.createdAt),
-        );
-      const legacyIds = expectedLegacyIdsByLevel[candidateLevel - 1];
-      const legacyKeysMatch =
-        legacySourceEvidenceValid && candidates.every((segment, index) => segment.id === legacyIds[index]);
-      if (!v3KeysMatch && !legacyKeysMatch) continue;
+      if (!v3KeysMatch) continue;
       const validity = await Promise.all(candidates.map((segment) => this.checkpoints.validateSegment(segment)));
       if (!validity.every(Boolean)) continue;
       current = candidates.map((segment) => ({
@@ -3066,7 +3127,7 @@ export class ConcatRenderService {
         let stageInputs = withLocalPhotoSoundIndexes(groups[groupIndex]);
         let reducedVoiceFiles: string[] = [];
         const decodeBackend = hardwareDecodeBackendFor(videoCodec);
-        let qsvIndexes = hardwareDecodeIndexes(stageInputs, Boolean(decodeBackend), portrait);
+        let decodedByHardware = hardwareDecodeIndexes(stageInputs, Boolean(decodeBackend), portrait);
         const stagePlanFor = (decodeIndexes: ReadonlySet<number>) =>
           buildConcatFilterGraph(
             stageInputs,
@@ -3082,7 +3143,7 @@ export class ConcatRenderService {
               hardwareDecodedInputIndexes: decodeIndexes,
             },
           );
-        let stagePlan = stagePlanFor(qsvIndexes);
+        let stagePlan = stagePlanFor(decodedByHardware);
         const stem = `level-${level + 1}-part-${String(groupIndex + 1).padStart(3, "0")}`;
         const segmentId = checkpointKey({
           segmentPipelineVersion: 3,
@@ -3091,7 +3152,7 @@ export class ConcatRenderService {
           transitionSeconds,
           resolution,
           portrait,
-          ...duckingKey,
+          ...stageSoundKey,
         });
         let preserveStagePartial = false;
         let segment = checkpoint.segments.find((item) => item.id === segmentId);
@@ -3201,7 +3262,8 @@ export class ConcatRenderService {
             fps: "30000/1001",
             pixelFormat: "yuv420p",
             audioFormat: INTERMEDIATE_AUDIO_FORMAT,
-            ...(ducking.voiceDuckingVersion === undefined ? {} : { voiceDuckingVersion: ducking.voiceDuckingVersion }),
+            soundTimingVersion: sound.soundTimingVersion,
+            ...(sound.voiceDuckingVersion === undefined ? {} : { voiceDuckingVersion: sound.voiceDuckingVersion }),
           };
           checkpoint.segments.push(segment);
         } else {
@@ -3236,7 +3298,7 @@ export class ConcatRenderService {
             );
             stageInputs = reduced.inputs;
             reducedVoiceFiles = reduced.files;
-            stagePlan = stagePlanFor(qsvIndexes);
+            stagePlan = stagePlanFor(decodedByHardware);
           }
           await writeFile(filterScriptPath, stagePlan.filterGraph, { encoding: "utf8", flag: "wx" });
           const runStage = async () =>
@@ -3247,7 +3309,7 @@ export class ConcatRenderService {
                 "-loglevel",
                 "error",
                 "-y",
-                ...buildInputArguments(stageInputs, this.photoSoundPath, [], [], qsvIndexes, decodeBackend),
+                ...buildInputArguments(stageInputs, this.photoSoundPath, [], [], decodedByHardware, decodeBackend),
                 "-filter_complex_threads",
                 String(filterComplexThreads),
                 "-/filter_complex",
@@ -3311,7 +3373,7 @@ export class ConcatRenderService {
                 onProcessFinished: (pid) => activeFfmpegPids.delete(pid),
                 getActiveProcessIds: () => [...activeFfmpegPids],
                 encoderName: encoderName(videoCodec, true),
-                decoderName: decoderName(qsvIndexes, decodeBackend),
+                decoderName: decoderName(decodedByHardware, decodeBackend),
                 onResourceSnapshot: async (snapshot) => {
                   checkpoint.latestResources = snapshot;
                   wavePeakResources = peakSystemResources(wavePeakResources, snapshot);
@@ -3352,16 +3414,16 @@ export class ConcatRenderService {
           try {
             runResult = await runStage();
           } catch (error) {
-            if (!qsvIndexes.size || !isHardwareDecodeFailure(error)) throw error;
+            if (!decodedByHardware.size || !isHardwareDecodeFailure(error)) throw error;
             await this.checkpoints.appendDiagnostic(checkpoint, {
               event: "HARDWARE_DECODE_FALLBACK",
               segmentId,
-              decoder: decodeBackend === "CUDA" ? "NVIDIA CUDA/NVDEC" : "Intel QSV",
+              decoder: decodeBackend === "CUDA" ? "NVIDIA CUDA/NVDEC" : "Windows D3D11",
               fallback: "CPU software decode",
               error: error instanceof Error ? error.message : String(error),
             });
-            qsvIndexes = new Set();
-            stagePlan = stagePlanFor(qsvIndexes);
+            decodedByHardware = new Set();
+            stagePlan = stagePlanFor(decodedByHardware);
             await rm(partialStagePath, { force: true });
             await rm(filterScriptPath, { force: true });
             await writeFile(filterScriptPath, stagePlan.filterGraph, { encoding: "utf8", flag: "wx" });
@@ -3732,8 +3794,6 @@ export class ConcatRenderService {
       if (request.prependIntro || request.subtitleBurnIn?.enabled) throw new Error("固定時間段輸出不串接片頭或字幕。");
     } else {
       if (!request.shortsPortrait) throw new Error("Shorts 必須使用 9:16 直式輸出。");
-      if (request.shortsMaxDurationSec !== 60 && request.shortsMaxDurationSec !== 180)
-        throw new Error("Shorts 長度上限只支援 60 或 180 秒。");
       if (request.shortsSource !== undefined && request.shortsSource !== "INTRO" && request.shortsSource !== "MAIN")
         throw new Error("Shorts 片段來源無效。");
       const requested = request.clipSelections;
@@ -3757,18 +3817,20 @@ export class ConcatRenderService {
         if (!sameTimeline) throw new Error("刪減或重新排序的 Shorts 尚未支援對應字幕；請關閉字幕嵌入後輸出。");
       }
     }
+    // The default look leaves no trace in the request, so finished segments of unframed Shorts stay reusable.
+    const shortsFraming = purpose === "SHORTS" ? normalizeShortsFraming(request.shortsFraming) : undefined;
+    if (shortsFraming?.mode === "CROP") request.shortsFraming = shortsFraming;
+    else delete request.shortsFraming;
     const mainStartCard =
       purpose === "CONCAT" && request.prependIntro
         ? validateMainStartCardOptions(request.mainStartCard ?? DEFAULT_MAIN_START_CARD_OPTIONS)
         : undefined;
     const parsed = path.parse(outputPath);
     const renderId = randomUUID();
-    const mainStartTextPaths = mainStartCard
-      ? {
-          line1: path.join(parsed.dir, `.${parsed.name}.${renderId}.main-start-line1.txt`),
-          line2: path.join(parsed.dir, `.${parsed.name}.${renderId}.main-start-line2.txt`),
-        }
-      : undefined;
+    const startCardText = mainStartCard ? buildStartCardAss(mainStartCard).content : "";
+    const startCardAssPath = mainStartCard
+      ? path.join(parsed.dir, `.${parsed.name}.${renderId}.main-start-card.ass`)
+      : "";
     const watermarkSettings = normalizeWatermarkSettings(project.watermarkSettings);
     const watermarkActive = request.includeWatermark !== false && watermarkAppliesToPurpose(watermarkSettings, purpose);
     const watermarkTextPaths = watermarkActive
@@ -3882,7 +3944,6 @@ export class ConcatRenderService {
           audioChannels: asset.mediaInfo?.audioChannels,
           audioChannelLayout: asset.mediaInfo?.audioChannelLayout,
         },
-        sourceStatMatchesManifest: sourceStatMatchesManifest.get(asset.id) === true,
         observedSourceVersion: observedSourceVersions.get(asset.id),
         assetId: asset.id,
         startMs,
@@ -3903,10 +3964,11 @@ export class ConcatRenderService {
             : {}),
         volumeSegments: asset.volumeSegments ?? [],
         zoomSegments: asset.zoomSegments ?? [],
+        ...(request.shortsFraming ? { shortsFraming: request.shortsFraming } : {}),
         colorFilters: applyColor ? [...selectedColorPreset.ffmpegFilters] : [],
       };
     });
-    if (mainStartCard && mainStartTextPaths) {
+    if (mainStartCard) {
       const firstMainInput = inputs[outputIntroSegments.length];
       if (!firstMainInput) throw new Error("找不到正片開場素材，無法建立正片開始提示頁。");
       const selectedIntroIndex = mainStartCard.backgroundIntroSegmentId
@@ -3928,9 +3990,8 @@ export class ConcatRenderService {
         mainStartCard: {
           ...mainStartCard,
           sourceDurationMs: backgroundSourceDurationMs,
-          line1TextFilePath: mainStartTextPaths.line1,
-          line2TextFilePath: mainStartTextPaths.line2,
-          fontFilePath: resolveMainStartCardFont(),
+          assFilePath: startCardAssPath,
+          assText: startCardText,
         },
       });
     }
@@ -3962,6 +4023,8 @@ export class ConcatRenderService {
     // The keys identify the original photo, and say so when FFmpeg has to read a copy instead.
     const readablePaths = new Map<ConcatInput, string>();
     delete request.photoCopyVersion;
+    delete request.startCardText;
+    if (startCardText) request.startCardText = createHash("sha256").update(startCardText).digest("hex");
     for (const input of inputs) {
       if (!input.isImage) continue;
       const readable = await this.sources.readablePath(assetsById.get(input.assetId!)!, signal);
@@ -3974,8 +4037,6 @@ export class ConcatRenderService {
         mainStartCard: card,
         sourcePath: _artifactLocation,
         assetId: _pathDerivedAssetId,
-        legacyCheckpointKey: _legacyCheckpointKey,
-        sourceStatMatchesManifest: _sourceStatEvidence,
         observedSourceVersion: _sourceVersion,
         ...stableInput
       } = input;
@@ -3986,11 +4047,7 @@ export class ConcatRenderService {
           ? {
               mainStartCard: {
                 durationSeconds: card.durationSeconds,
-                line1: card.line1,
-                line2: card.line2,
-                line1FontSize1080p: card.line1FontSize1080p,
-                line2FontSize1080p: card.line2FontSize1080p,
-                lineGap1080p: card.lineGap1080p,
+                text: card.assText,
                 overlayOpacityPercent: card.overlayOpacityPercent,
                 transitionStyle: card.transitionStyle,
                 sourceDurationMs: card.sourceDurationMs,
@@ -3998,9 +4055,10 @@ export class ConcatRenderService {
             }
           : {}),
       });
-      input.legacyCheckpointKey = legacyInputCheckpointKey(input, index);
     });
     for (const [input, readable] of readablePaths) input.sourcePath = readable;
+    const colorSpaces = await this.colorSpaces([...assetsById.values()], signal);
+    for (const input of inputs) input.colorSpace = colorSpaces.get(input.assetId!);
     const requestedBgmScopes = validateBgmScopeSelection(request.bgmScopes);
     const bgmScopesApplied: BgmScopeSelection =
       purpose === "CLIP" || request.includeBgm === false
@@ -4153,10 +4211,6 @@ export class ConcatRenderService {
       purpose === "SHORTS",
       audioProtection,
     );
-    if (purpose === "SHORTS" && basePlan.expectedDurationMs > (request.shortsMaxDurationSec ?? 60) * 1000)
-      throw new Error(
-        `Shorts 總長 ${Math.ceil(basePlan.expectedDurationMs / 1000)} 秒超過目前 ${request.shortsMaxDurationSec ?? 60} 秒上限。`,
-      );
     const activePostBgmTracks = postBgmTracks.filter((track) => track.timelineInMs < basePlan.expectedDurationMs);
     onProgress({
       phase: "PREPARING",
@@ -4596,12 +4650,7 @@ export class ConcatRenderService {
       await rm(filterScriptPath, { force: true });
       await rm(audioPartialPath, { force: true });
       await rm(audioFilterScriptPath, { force: true });
-      if (mainStartCard && mainStartTextPaths) {
-        await Promise.all([
-          writeFile(mainStartTextPaths.line1, mainStartCard.line1, { encoding: "utf8", flag: "wx" }),
-          writeFile(mainStartTextPaths.line2, mainStartCard.line2, { encoding: "utf8", flag: "wx" }),
-        ]);
-      }
+      if (startCardAssPath) await writeStartCardAss(startCardAssPath, startCardText);
       if (watermarkTextPaths) {
         await Promise.all([
           writeFile(watermarkTextPaths.chinese, watermarkRenderedText(watermarkSettings.chinese), {
@@ -4958,6 +5007,7 @@ export class ConcatRenderService {
           "+faststart",
           "-shortest",
           audioPartialPath,
+          ...pictureReadArguments(preserveNativeAsset.sourcePath, 1),
         ];
         await this.ffmpegRunner(
           this.ffmpegExecutable,
@@ -5192,9 +5242,11 @@ export class ConcatRenderService {
           console.warn("已取消輸出，但無法更新續轉資料。", error);
         });
       } else if (checkpoint)
-        await this.checkpoints.complete(currentProject.id, checkpoint.checkpointId).catch((error: unknown) => {
-          console.warn("影片已完成，但無法清理續轉資料。", error);
-        });
+        await this.checkpoints
+          .complete(currentProject.id, checkpoint.checkpointId, cancelled ? "CANCELLED" : "COMPLETED")
+          .catch((error: unknown) => {
+            console.warn("影片已完成，但無法清理續轉資料。", error);
+          });
       emitProgress({
         phase: "FINALIZING",
         percent: 100,
@@ -5326,7 +5378,7 @@ export class ConcatRenderService {
       await Promise.all(reducedVoiceFiles.map((file) => cleanup(file)));
       if (!preserveAudioPartial) await cleanup(audioPartialPath);
       await cleanup(audioFilterScriptPath);
-      if (mainStartTextPaths) await Promise.all([cleanup(mainStartTextPaths.line1), cleanup(mainStartTextPaths.line2)]);
+      await cleanup(startCardAssPath);
       if (watermarkTextPaths)
         await Promise.all([cleanup(watermarkTextPaths.chinese), cleanup(watermarkTextPaths.english)]);
       await subtitleCleanup?.().catch((error: unknown) => console.warn("無法清理本次字幕暫存檔案。", error));

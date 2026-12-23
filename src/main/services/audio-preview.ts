@@ -7,6 +7,7 @@ import { buildAudioProcessingFilter, parseEbur128Summary, sanitizeAudioProcessin
 import { scaledJobTimeoutMs } from "./job-timeout";
 import { asBackgroundChild } from "./child-registry";
 import { runProcess } from "./process-runner";
+import { pictureReadArguments, soundOnClipTime } from "./source-sound";
 import { StaleProjectContextError, type ProjectStore } from "./project-store";
 import { MediaProbe } from "./media-probe";
 import { fileVersion, sameFileVersion } from "./file-version";
@@ -15,7 +16,7 @@ import { fileVersion, sameFileVersion } from "./file-version";
 const runPreviewProcess: typeof runProcess = (...args) => asBackgroundChild(() => runProcess(...args));
 
 const MAX_PREVIEW_MS = 30_000;
-const PREVIEW_CACHE_VERSION = 2;
+const PREVIEW_CACHE_VERSION = 3;
 const MAX_CACHE_BYTES = 2 * 1024 ** 3;
 const CACHE_TTL_MS = 7 * 24 * 60 * 60_000;
 
@@ -117,7 +118,7 @@ export class AudioPreviewService {
               "-i",
               asset.sourcePath,
               "-filter_complex",
-              plan.filter!,
+              `${soundOnClipTime()},${plan.filter!}`,
               "-map",
               "[aout]",
               "-c:a",
@@ -129,6 +130,7 @@ export class AudioPreviewService {
               "-ac",
               "6",
               partialSurroundPath,
+              ...pictureReadArguments(asset.sourcePath),
             ],
             signal,
             { timeoutMs },
@@ -162,11 +164,12 @@ export class AudioPreviewService {
       if (options.mode === "VIRTUAL_SURROUND_5_1") {
         args.push("-map", "0:a:0", "-af", plan.monitoringFilter!);
       } else if (options.mode === "ENHANCED_STEREO") {
-        args.push("-map", "0:a:0", "-af", plan.filter ?? "anull");
+        args.push("-map", "0:a:0", "-af", `${soundOnClipTime()},${plan.filter ?? "anull"}`);
       } else {
-        args.push("-map", "0:a:0", "-af", "aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo");
+        args.push("-map", "0:a:0", "-af", `${soundOnClipTime()},aformat=sample_rates=48000:channel_layouts=stereo`);
       }
       args.push("-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", partialPath);
+      if (options.mode !== "VIRTUAL_SURROUND_5_1") args.push(...pictureReadArguments(asset.sourcePath));
       try {
         await runPreviewProcess(this.ffmpeg, args, signal, { timeoutMs });
         await assertSourceUnchanged();

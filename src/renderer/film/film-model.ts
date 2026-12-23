@@ -1,10 +1,12 @@
 import { selectBgmTracksForScopes } from "../../shared/bgm-placement";
 import {
   DEFAULT_MAIN_START_CARD_OPTIONS,
+  type MainStartCardOptions,
   type ProjectManifest,
   type SubtitleCueReviewStatus,
   type UserPreferences,
 } from "../../shared/domain";
+import { mainStartCardLines } from "../../shared/main-start-card";
 import { buildTimelinePlan, placeMainStartCard } from "../../shared/timeline-plan";
 
 export interface OverviewBlock {
@@ -28,6 +30,8 @@ export interface FilmClip extends OverviewBlock {
   audioInstanceId?: string;
   /** Generated page with these lines instead of footage. */
   textLines?: string[];
+  /** The page's settings and the moment of a source behind its text. */
+  card?: { options: MainStartCardOptions; background?: { assetId: string; atMs: number } };
 }
 
 export interface TimelineOverviewModel {
@@ -94,6 +98,8 @@ export function buildTimelineOverview(
     };
   };
   const blocks = plan.clips.map((clip, i) => [clip.scope, clipBlock(clip, i)] as const);
+  const cardBackground =
+    plan.clips.find((clip) => clip.scope === "INTRO" && clip.segmentId === card.backgroundIntroSegmentId) ?? firstMain;
   const musicScopes = { intro: true, main: true, ...output?.mainBgmScopes };
   const cues = project.subtitleCues.filter((cue) => introEndMs || cue.timelineScope !== "INTRO");
   return {
@@ -109,7 +115,11 @@ export function buildTimelineOverview(
         label: "即將開始提示頁",
         sourceId: "",
         sourceInMs: 0,
-        textLines: [card.line1, card.line2],
+        textLines: mainStartCardLines(card).map((line) => line.text),
+        card: {
+          options: card,
+          background: cardBackground && { assetId: cardBackground.assetId, atMs: cardBackground.inMs },
+        },
       },
     }),
     bgm: selectBgmTracksForScopes(

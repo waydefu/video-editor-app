@@ -1,4 +1,5 @@
 import { useId, type ReactNode } from "react";
+import { ColumnDivider } from "../ui/ColumnDivider";
 
 export interface WorkspacePageProps {
   /** Page title (h1, also the region's accessible name). */
@@ -10,6 +11,8 @@ export interface WorkspacePageProps {
   /** Optional right drawer / inspector column. */
   aside?: ReactNode;
   asideLabel?: string;
+  /** Lets the user drag the boundary between body and aside; the width is remembered under this id. */
+  asideDivider?: { id: string; label: string };
   className?: string;
   children: ReactNode;
 }
@@ -25,6 +28,7 @@ export function WorkspacePage({
   actions,
   aside,
   asideLabel = "側欄",
+  asideDivider,
   className,
   children,
 }: WorkspacePageProps) {
@@ -38,8 +42,11 @@ export function WorkspacePage({
         </div>
         {actions && <div className="ws-page__actions">{actions}</div>}
       </header>
-      <div className={`ws-page__main${aside ? " ws-page__main--aside" : ""}`}>
+      <div
+        className={`ws-page__main${aside ? " ws-page__main--aside" : ""}${aside && asideDivider ? " ws-page__main--split" : ""}`}
+      >
         <div className="ws-page__body">{children}</div>
+        {aside && asideDivider && <ColumnDivider {...asideDivider} />}
         {aside && (
           <aside className="ws-page__aside" aria-label={asideLabel}>
             {aside}

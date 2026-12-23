@@ -237,6 +237,12 @@ export const COMMANDS = {
     phone: true,
     params: { clipId, durationMs: ms("3000–7000 毫秒"), expectedVersion },
   },
+  photo_sound_set_delay: {
+    title: "設定拍照音效延後時間",
+    description: "照片開始出現後，隔多久才播放拍照音效。",
+    effect: "EDIT",
+    params: { delayMs: ms("0–1500 毫秒，從照片開始出現算起；所有照片共用"), expectedVersion },
+  },
   transition_set: {
     title: "設定轉場長度",
     description: "所有片段之間的交叉淡化秒數。",

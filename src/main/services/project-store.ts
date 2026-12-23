@@ -19,6 +19,7 @@ import {
   INTRO_MIN_SEGMENT_MS,
   MANIFEST_SCHEMA_VERSION,
   MAX_MIX_VOLUME_PERCENT,
+  MAX_PHOTO_SOUND_DELAY_MS,
   PREVIEWER_VERSION,
   type AiPublishAssets,
   type AiStoryContext,
@@ -49,6 +50,7 @@ import {
   type RemovedIntroSegment,
   type ClipCopyResult,
   type RemovedMainAsset,
+  type ShortsFraming,
   type SortMode,
   type SourceAsset,
   type SubtitleCue,
@@ -83,6 +85,7 @@ import { syncSubtitlesToTimeline, type MovedSource } from "../../shared/subtitle
 import { projectSubtitleSnapshotToken } from "../../shared/subtitle-snapshot-token";
 export { projectSubtitleSnapshotToken } from "../../shared/subtitle-snapshot-token";
 import { isValidYoutubeChapterSet, youtubeTextLength } from "../../shared/publish-rules";
+import { normalizeShortsFraming } from "../../shared/shorts-framing";
 import { DEFAULT_WATERMARK_SETTINGS, normalizeWatermarkSettings } from "../../shared/watermark";
 import { finalizePartialOutput } from "./atomic-output";
 import { isFileVersion, sameFileContent, sameFileVersion } from "./file-version";
@@ -94,6 +97,7 @@ import {
   defaultInsertionAudioSettings,
   normalizeAudioTrackGates,
   normalizeInsertionAudioSettings,
+  normalizePhotoSoundDelayMs,
 } from "../../shared/insertion-audio-plan";
 
 function clone<T>(value: T): T {
@@ -593,6 +597,7 @@ function migrateProject(raw: Record<string, unknown>): ProjectManifest {
     introSegmentMaxDurationMs,
     colorSettings: normalizeProjectColorSettings(raw.colorSettings),
     watermarkSettings: normalizeWatermarkSettings(raw.watermarkSettings),
+    shortsFraming: raw.shortsFraming === undefined ? undefined : normalizeShortsFraming(raw.shortsFraming),
     introExcludedSegmentIds,
     recentIntroRemovals,
     placementDecisions: Array.isArray(raw.placementDecisions)
@@ -612,6 +617,8 @@ function migrateProject(raw: Record<string, unknown>): ProjectManifest {
       ),
     },
     photoSoundEffect: defaultPhotoSoundEffect(),
+    // Explicit key so a malformed value from ...raw is dropped rather than kept.
+    photoSoundDelayMs: normalizePhotoSoundDelayMs(raw.photoSoundDelayMs),
     bgmTracks,
     recentBgmRemovals: Array.isArray(raw.recentBgmRemovals)
       ? (raw.recentBgmRemovals as RemovedBgmTrack[]).filter(
@@ -1555,6 +1562,12 @@ export class ProjectStore {
     });
   }
 
+  async setShortsFraming(framing: ShortsFraming): Promise<ProjectManifest> {
+    return this.mutate((project) => {
+      project.shortsFraming = normalizeShortsFraming(framing);
+    });
+  }
+
   async removeIntroSegment(segmentId: string): Promise<ProjectManifest> {
     return this.mutate((project) => {
       const previous = clone(project);
@@ -1707,6 +1720,17 @@ export class ProjectStore {
         enabled: settings.enabled,
         durationMs: Math.max(100, Math.min(3_000, Math.round(settings.durationMs))),
       };
+    });
+  }
+
+  /** Sound only: the timeline revision stays, so confirmed subtitles do not go back for review. */
+  async setPhotoSoundDelay(delayMs: number): Promise<ProjectManifest> {
+    return this.mutate((project) => {
+      if (!Number.isFinite(delayMs) || delayMs < 0 || delayMs > MAX_PHOTO_SOUND_DELAY_MS)
+        throw new Error("拍照音效的延後時間須為 0–1.5 秒。");
+      const rounded = Math.round(delayMs);
+      if (rounded) project.photoSoundDelayMs = rounded;
+      else delete project.photoSoundDelayMs;
     });
   }
 
@@ -2534,7 +2558,10 @@ export class ProjectStore {
         ["subtitleCues", "subtitleTimelineRevision", "mainSubtitleReviewRevision", "introSubtitleReviewRevision"],
       ],
       ["AI_CONTEXT", ["aiStoryContext", "introAnalysisResult", "aiPublishAssets"]],
-      ["SETTINGS", ["colorSettings", "watermarkSettings", "audioMixPolicy", "mainStartCue"]],
+      [
+        "SETTINGS",
+        ["colorSettings", "watermarkSettings", "shortsFraming", "audioMixPolicy", "mainStartCue", "photoSoundDelayMs"],
+      ],
       ["OUTPUTS", []],
     ];
     const sections =

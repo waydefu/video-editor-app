@@ -46,6 +46,19 @@ describe("selected-range silence detection", () => {
     expect(await detector.isSilent(video("aac"), 1_250, 2_500)).toBe(true);
     expect(await detector.isSilent(video("aac"), 4_000, 1_000)).toBe(false);
     expect(runner).toHaveBeenCalledTimes(2);
-    expect(runner.mock.calls[0][1]).toEqual(expect.arrayContaining(["1.250", "2.500", "0:a:0", "volumedetect"]));
+    const args: string[] = runner.mock.calls[0][1];
+    expect(args.slice(args.indexOf("-ss"), args.indexOf("-i"))).toEqual(["-ss", "1.250", "-t", "2.500"]);
+    expect(args).toEqual(
+      expect.arrayContaining(["0:a:0", "aresample=48000:async=1:first_pts=0,apad,atrim=duration=2.500,volumedetect"]),
+    );
+    expect(args).not.toContain("0:v:0?");
+  });
+
+  it("reads the picture along for a transport stream, which hides how late its sound starts", async () => {
+    const runner = vi.fn(async (_command: string, _args: string[]) => ({ stdout: "", stderr: "max_volume: -91.0 dB" }));
+    await new ClipSilenceDetector("ffmpeg", runner).isSilent({ ...video("ac3"), sourcePath: "clip.MTS" }, 0, 2_000);
+    const args = runner.mock.calls[0][1];
+    expect(args).not.toContain("-vn");
+    expect(args.slice(args.indexOf("0:v:0?"))).toEqual(["0:v:0?", "-c", "copy", "-frames:v", "1", "-f", "null", "-"]);
   });
 });

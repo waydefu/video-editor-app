@@ -6,6 +6,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { BgmStudio } from "../../src/renderer/components/BgmStudio";
 import { AiPublishStudio } from "../../src/renderer/components/AiPublishStudio";
 import { ShortsStudio } from "../../src/renderer/components/ShortsStudio";
+import { ConfirmProvider } from "../../src/renderer/ui/ConfirmProvider";
+import { LeaveGuardContext } from "../../src/renderer/workspace/leave-guard";
+import type { LeaveGuard } from "../../src/renderer/workspace/types";
 import type { AiPublishAssets, BgmTrack, OutputSelection, ProjectManifest } from "../../src/shared/domain";
 
 afterEach(cleanup);
@@ -69,6 +72,81 @@ describe("studio workflow regression", () => {
     await waitFor(() => expect(screen.queryByText("未保存")).toBeNull());
   });
 
+  it("keeps a song's place in the film as long as the part of it that plays", async () => {
+    const updateBgmTrack = vi.fn(async (changed: BgmTrack) => project([changed]));
+    install({ getUserPreferences: bgmPrefs, updateBgmTrack });
+    render(<BgmStudio project={project([track("one")])} timelineDurationMs={60_000} onProjectUpdated={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText("one.mp3 在時間軸的開始 秒"), { target: { value: "5" } });
+    // Typed digit by digit, so the end is before the start for a moment.
+    for (const value of ["1", "11"])
+      fireEvent.change(screen.getByLabelText("one.mp3 在時間軸的結束 秒"), { target: { value } });
+    fireEvent.change(screen.getByLabelText("one.mp3 來源入點 IN 秒"), { target: { value: "2" } });
+    expect(screen.getByLabelText("one.mp3 在時間軸的結束 秒")).toHaveValue(9);
+    const end = screen.getByLabelText("one.mp3 在時間軸的結束 秒");
+    for (let round = 0; round < 2; round += 1) {
+      fireEvent.change(end, { target: { value: "30" } });
+      fireEvent.blur(end);
+      expect(end).toHaveValue(13);
+    }
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(updateBgmTrack).toHaveBeenCalled());
+    expect(updateBgmTrack.mock.calls[0][0]).toMatchObject({
+      ...{ timelineInMs: 5_000, timelineOutMs: 13_000, sourceInMs: 2_000, sourceOutMs: 10_000 },
+    });
+  });
+
+  it("marks the unsaved song and shows why it was not saved on its own card", async () => {
+    const tracks = [track("one"), track("two"), track("three")];
+    const updateBgmTrack = vi.fn(async (changed: BgmTrack) => {
+      if (changed.id === "two") throw new Error("淡入太長");
+      return project(tracks.map((item) => (item.id === changed.id ? changed : item)));
+    });
+    install({ getUserPreferences: bgmPrefs, updateBgmTrack });
+    render(<BgmStudio project={project(tracks)} timelineDurationMs={60_000} onProjectUpdated={vi.fn()} />);
+    const card = (name: string) => screen.getByText(name).closest("article")!;
+    expect(screen.queryByText("此曲未保存")).toBeNull();
+    for (const name of ["01 · one.mp3", "02 · two.mp3"])
+      fireEvent.change(within(card(name)).getAllByRole("spinbutton").at(-1)!, { target: { value: "50" } });
+    expect(screen.getAllByText("此曲未保存")).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("這首沒有保存：淡入太長");
+    expect(card("02 · two.mp3")).toContainElement(alert);
+    expect(within(card("01 · one.mp3")).queryByText("此曲未保存")).toBeNull();
+    expect(within(card("02 · two.mp3")).getByText("此曲未保存")).toBeInTheDocument();
+    fireEvent.change(within(card("02 · two.mp3")).getAllByRole("spinbutton").at(-1)!, { target: { value: "60" } });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("does not keep telling about an unsaved song after its changes were dropped", async () => {
+    const updateBgmTrack = vi.fn(async (changed: BgmTrack) => project([changed]));
+    install({ getUserPreferences: bgmPrefs, updateBgmTrack });
+    let leave: LeaveGuard | undefined;
+    render(
+      <LeaveGuardContext.Provider value={(guard) => (leave = guard)}>
+        <ConfirmProvider>
+          <BgmStudio project={project([track("one")])} timelineDurationMs={60_000} onProjectUpdated={vi.fn()} />
+        </ConfirmProvider>
+      </LeaveGuardContext.Provider>,
+    );
+    const save = (volume: string) => {
+      fireEvent.change(screen.getAllByRole("spinbutton").at(-1)!, { target: { value: volume } });
+      fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    };
+    save("50");
+    await screen.findByText(/設定已保存/);
+    updateBgmTrack.mockRejectedValueOnce(new Error("淡入太長"));
+    save("60");
+    expect(await screen.findByRole("alert")).toHaveTextContent("這首沒有保存");
+    expect(screen.queryByText(/設定已保存/)).toBeNull();
+    // Undo asks this too, and then stays on the page.
+    const left = Promise.resolve(leave!());
+    fireEvent.click(await screen.findByRole("button", { name: "放棄並繼續" }));
+    expect(await left).toBe(true);
+    await waitFor(() => expect(screen.queryByText("此曲未保存")).toBeNull());
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("protects source volume edits from background changes and saves only dirty ready tracks", async () => {
     const pending = { ...track("pending"), resolutionStatus: "NEEDS_LOCAL_FILE" as const };
     const initial = project([track("one"), pending]);
@@ -92,26 +170,27 @@ describe("studio workflow regression", () => {
     expect(updateBgmTrack).not.toHaveBeenCalled();
   });
 
-  it("uses the newest Shorts output preparation instead of a late old length response", async () => {
+  it("ignores a late output location for a Shorts dialog that was closed and opened again", async () => {
     let resolveOld!: (o: OutputSelection) => void;
-    const old = new Promise<OutputSelection>((r) => {
-      resolveOld = r;
-    });
-    const prepareConcatOutput = vi.fn((name: string) =>
-      name.includes("60s") ? old : Promise.resolve({ token: "new", displayPath: "new.mp4" }),
-    );
+    const prepareConcatOutput = vi
+      .fn()
+      .mockReturnValueOnce(new Promise<OutputSelection>((r) => (resolveOld = r)))
+      .mockResolvedValue({ token: "new", displayPath: "new.mp4" });
     const startConcatRender = vi.fn(async () => ({ jobId: "done", outputPath: "new.mp4", sizeBytes: 10 }));
     install({ prepareConcatOutput, startConcatRender, getUserPreferences: async () => ({ renderDefaults: {} }) });
-    render(<ShortsStudio project={project([])} onClose={vi.fn()} onProjectUpdated={vi.fn()} />);
-    fireEvent.change(screen.getByRole("combobox", { name: "長度上限" }), { target: { value: "180" } });
+    const dialog = (key: string) => (
+      <ShortsStudio key={key} project={project([])} onClose={vi.fn()} onProjectUpdated={vi.fn()} />
+    );
+    const view = render(dialog("first"));
+    view.rerender(dialog("second"));
     await waitFor(() => expect(screen.getByRole("button", { name: /輸出 Shorts/ })).toBeEnabled());
     await act(async () => resolveOld({ token: "old", displayPath: "old.mp4" }));
     fireEvent.click(screen.getByRole("button", { name: /輸出 Shorts/ }));
-    await waitFor(() =>
-      expect(startConcatRender).toHaveBeenCalledWith(
-        expect.objectContaining({ outputToken: "new", shortsMaxDurationSec: 180 }),
-      ),
-    );
+    await waitFor(() => expect(startConcatRender).toHaveBeenCalledTimes(1));
+    const request = (startConcatRender.mock.calls[0] as unknown[])[0] as Record<string, unknown>;
+    expect(request.outputToken).toBe("new");
+    expect("shortsMaxDurationSec" in request).toBe(false);
+    expect(prepareConcatOutput).toHaveBeenCalledWith("SceneryWalker_Shorts.mp4");
   });
 
   it("Shorts offers one BGM-page track (default: first) with its volume, or none, and sends it as shortsBgm", async () => {

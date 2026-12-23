@@ -5,6 +5,7 @@ import type {
   UserPreferences,
 } from "../../../shared/domain";
 import type { Dispatch, SetStateAction } from "react";
+import { mainStartCardLines } from "../../../shared/main-start-card";
 
 export interface PrimaryOutputSettingProps {
   introClips: IntroSuggestion[] | undefined;
@@ -67,8 +68,10 @@ export function PrimaryOutputSetting({
         <div className="main-start-card-summary">
           <span>
             {mainStartCardConfirmed ? "✓ 已確認" : "尚未確認"} · {mainStartCard.durationSeconds} 秒 · 「
-            {mainStartCard.line1}／{mainStartCard.line2}」 · 正片 SFX{" "}
-            {mainStartCue.enabled ? `${(mainStartCue.durationMs / 1000).toFixed(2)} 秒` : "關閉"}
+            {mainStartCardLines(mainStartCard)
+              .map((line) => line.text)
+              .join("／")}
+            」 · 正片 SFX {mainStartCue.enabled ? `${(mainStartCue.durationMs / 1000).toFixed(2)} 秒` : "關閉"}
           </span>
           <button
             className="secondary-button"

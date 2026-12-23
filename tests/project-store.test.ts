@@ -1725,4 +1725,34 @@ describe("ProjectStore", () => {
     expect(reopened.sources[0].mainAudioGates).toEqual({ original: false, voice: true, bgm: false, sfx: true });
     expect(reopened.mainStartCue).toEqual({ enabled: false, durationMs: 1_250 });
   });
+
+  it("keeps the photo sound delay in the project without sending subtitles back for review", async () => {
+    const root = await tempRoot();
+    const data = path.join(root, "app-data");
+    const store = new ProjectStore(data);
+    await store.initialize();
+    await store.addAssets([photo(path.join(root, "a.jpg"))]);
+    await store.setSubtitleCues([{ id: "cue", startMs: 0, endMs: 1_000, text: "字幕", reviewStatus: "CONFIRMED" }]);
+    const { timelineRevision } = store.getProject();
+    const events: string[][] = [];
+    store.subscribe((event) => events.push(event.changedSections));
+
+    expect((await store.setPhotoSoundDelay(349.6)).photoSoundDelayMs).toBe(350);
+    expect(events).toEqual([["SETTINGS"]]);
+    expect(store.getProject().timelineRevision).toBe(timelineRevision);
+    for (const bad of [-1, 1_501, Number.NaN, "500" as unknown as number])
+      await expect(store.setPhotoSoundDelay(bad)).rejects.toThrow("拍照音效的延後時間須為 0–1.5 秒。");
+
+    const reopened = await new ProjectStore(data).initialize();
+    expect(reopened.photoSoundDelayMs).toBe(350);
+    expect(reopened.subtitleCues[0].reviewStatus).toBe("CONFIRMED");
+
+    expect(await store.setPhotoSoundDelay(0)).not.toHaveProperty("photoSoundDelayMs");
+    await store.undo();
+    expect(store.getProject().photoSoundDelayMs).toBe(350);
+
+    const saved = JSON.parse(await readFile(store.manifestPath, "utf8"));
+    await writeFile(store.manifestPath, JSON.stringify({ ...saved, photoSoundDelayMs: "soon" }));
+    expect((await new ProjectStore(data).initialize()).photoSoundDelayMs).toBeUndefined();
+  });
 });

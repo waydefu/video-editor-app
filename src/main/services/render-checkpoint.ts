@@ -15,6 +15,7 @@ import type {
 } from "../../shared/domain";
 import { MediaProbe } from "./media-probe";
 import { finalizePartialOutput } from "./atomic-output";
+import { keepFinishedDiagnosticLog } from "./render-diagnostic-log";
 import { hardSafetyLimitBytes, sameVolume } from "./render-disk-space";
 import { outputDimensions } from "../../shared/render-profile";
 import { fileVersion, sameFileVersion, type FileVersion } from "./file-version";
@@ -40,6 +41,8 @@ export interface RenderCheckpointSegment {
   audioOnly?: boolean;
   /** The voice ducking filters whose sound is in this picture-and-sound file. */
   voiceDuckingVersion?: number;
+  /** How the clip sound in this picture-and-sound file was put on the clip's time. */
+  soundTimingVersion?: number;
   sizeBytes?: number;
   sha256?: string;
   completedAt?: string;
@@ -1455,7 +1458,12 @@ export class RenderCheckpointStore {
     await rm(this.recordPathFor(record), { force: true });
   }
 
-  async complete(projectId: string, checkpointId: string): Promise<void> {
+  /** `outcome` is CANCELLED when the user stopped the job and only a playable beginning was published. */
+  async complete(
+    projectId: string,
+    checkpointId: string,
+    outcome: "COMPLETED" | "CANCELLED" = "COMPLETED",
+  ): Promise<void> {
     const record = await this.load(projectId);
     if (!record || record.checkpointId !== checkpointId) return;
     await mkdir(this.root, { recursive: true });
@@ -1485,6 +1493,11 @@ export class RenderCheckpointStore {
     // resurrecting this job. Do not call discard(), which uses load() and
     // would now see no checkpoint; clean all app-owned TEMP volumes directly.
     // Older recovery records are immutable and deliberately left on disk.
-    if (record.checkpointProducer === "v0.82") await this.discardRecord(record);
+    if (record.checkpointProducer !== "v0.82") return;
+    // The video is finished: a log that cannot be kept is only deleted with the rest of the job.
+    await keepFinishedDiagnosticLog(this.root, record.diagnosticLogPath, record.checkpointId, outcome).catch(
+      (error: unknown) => console.warn("無法保留本次轉檔的診斷紀錄。", error),
+    );
+    await this.discardRecord(record);
   }
 }

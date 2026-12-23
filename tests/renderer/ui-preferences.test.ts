@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  applyColumnSplit,
   applyGridOutputIncludeIntro,
   applyGridOutputTimesVisible,
+  readColumnSplit,
   readGridOutputIncludeIntro,
   readGridOutputTimesVisible,
   migrateLegacyUiZoom,
@@ -15,6 +17,9 @@ function memoryStorage(initial: Record<string, string> = {}) {
     getItem: (key: string) => values.get(key) ?? null,
     setItem: (key: string, value: string) => {
       values.set(key, value);
+    },
+    removeItem: (key: string) => {
+      values.delete(key);
     },
   };
 }
@@ -70,5 +75,21 @@ describe("overall UI zoom migration", () => {
 
   it("prefers the new key over legacy keys", () => {
     expect(readUiZoom(memoryStorage({ [UI_ZOOM_STORAGE_KEY]: "90", "scenerywalker.ui-text-size.v1": "26" }))).toBe(90);
+  });
+});
+
+describe("column widths", () => {
+  it("remembers each page on its own and forgets on reset", () => {
+    const storage = memoryStorage();
+    applyColumnSplit("intro", 0.42, storage);
+    expect(readColumnSplit("intro", storage)).toBe(0.42);
+    expect(readColumnSplit("outputs", storage)).toBeUndefined();
+    applyColumnSplit("intro", undefined, storage);
+    expect(readColumnSplit("intro", storage)).toBeUndefined();
+  });
+
+  it("falls back to the default widths for damaged values", () => {
+    for (const value of ["", "abc", "0", "1", "42"])
+      expect(readColumnSplit("intro", memoryStorage({ "scenerywalker.column-split.v1.intro": value }))).toBeUndefined();
   });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   DEFAULT_SOURCE_AUDIO_VOLUME_PERCENT,
   MAX_MIX_VOLUME_PERCENT,
@@ -7,6 +7,7 @@ import {
   type MusicSuggestionResult,
   type ProjectManifest,
 } from "../../shared/domain";
+import { syncBgmTimes } from "../../shared/editing-rules";
 import { formatDuration, musicImportSummary } from "../format";
 import { useProjectOperationLifetime } from "../project-operation-lifetime";
 import { TimecodeInput } from "./TimecodeInput";
@@ -23,6 +24,7 @@ interface Props {
 
 type EditableTrackField =
   "sourceInMs" | "sourceOutMs" | "timelineInMs" | "timelineOutMs" | "fadeInMs" | "fadeOutMs" | "volumePercent";
+type LinkedTimeField = "sourceInMs" | "sourceOutMs" | "timelineInMs" | "timelineOutMs";
 type TrackPatch = Partial<Pick<BgmTrack, EditableTrackField>>;
 
 export function BgmStudio({ project, timelineDurationMs, onProjectUpdated }: Props) {
@@ -44,7 +46,11 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated }: Pro
   );
   const [suggesting, setSuggesting] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
+  // One message at a time: on the card of the song it is about, otherwise under the list.
+  const [{ error, errorTrackId }, showError] = useState<{ error?: string; errorTrackId?: string }>({});
+  const setError = (error?: string, errorTrackId?: string) => showError({ error, errorTrackId });
+  const trackErrorRef = useRef<HTMLDivElement>(null);
+  const errorOnCard = drafts.some((track) => track.id === errorTrackId);
   const [notice, setNotice] = useState<string>();
 
   useEffect(() => {
@@ -59,16 +65,23 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated }: Pro
       })
       .catch(() => undefined);
   }, []);
-  const patchTrackField = (id: string, field: EditableTrackField, value: number) => {
+  useEffect(() => {
+    if (error && errorOnCard) trackErrorRef.current?.scrollIntoView?.({ block: "center" });
+  }, [error, errorOnCard, errorTrackId]);
+  const patchTrackField = (id: string, patch: (draft: BgmTrack) => TrackPatch) => {
+    if (errorTrackId === id) setError(undefined);
+    const track = project.bgmTracks.find((item) => item.id === id);
+    if (!track) return;
     setTrackPatches((current) => {
-      const next = new Map(current);
-      next.set(id, { ...next.get(id), [field]: value });
-      return next;
+      const edited = current.get(id);
+      return new Map(current).set(id, { ...edited, ...patch({ ...track, ...edited }) });
     });
   };
-  const patchTrack = (id: string, field: EditableTrackField, value: number) =>
-    patchTrackField(id, field, Math.round(value * 1000));
-  const patchPercent = (id: string, value: number) => patchTrackField(id, "volumePercent", value);
+  const patchFade = (id: string, field: "fadeInMs" | "fadeOutMs", valueMs: number) =>
+    patchTrackField(id, () => ({ [field]: Math.round(valueMs) }));
+  const patchTime = (id: string, field: LinkedTimeField, valueMs: number) =>
+    patchTrackField(id, (draft) => syncBgmTimes(draft, field, Math.round(valueMs)));
+  const patchPercent = (id: string, value: number) => patchTrackField(id, () => ({ volumePercent: value }));
   const clearTrackDraft = (id: string) => {
     setTrackPatches((current) => {
       const next = new Map(current);
@@ -187,6 +200,7 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated }: Pro
     if (choice === "alternate") return saveAll();
     setTrackPatches(new Map());
     setSourceVolumeDraft(undefined);
+    setError(undefined);
     return true;
   });
   /** Saves every draft; resolves false (staying on the page, error shown) when anything fails. */
@@ -194,6 +208,7 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated }: Pro
     const isCurrent = captureOperation();
     setBusy(true);
     setError(undefined);
+    setNotice(undefined);
     try {
       let latest = project;
       for (const [id, patch] of trackPatches) {
@@ -201,7 +216,12 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated }: Pro
           (track) => track.id === id && track.resolutionStatus !== "NEEDS_LOCAL_FILE",
         );
         if (!current) throw new Error("未保存的配樂已不存在或不再可編輯，請確認專案後再離開。");
-        latest = await window.sourceApp.updateBgmTrack({ ...current, ...patch });
+        try {
+          latest = await window.sourceApp.updateBgmTrack({ ...current, ...patch });
+        } catch (reason) {
+          if (isCurrent()) setError(`這首沒有保存：${userErrorMessage(reason)}`, id);
+          return false;
+        }
         if (!isCurrent()) return false;
         onProjectUpdated(latest);
         clearTrackDraft(id);
@@ -506,6 +526,7 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated }: Pro
                   <strong>
                     {String(index + 1).padStart(2, "0")} · {track.fileName}
                   </strong>
+                  {trackPatches.has(track.id) && <b className="ws-unsaved bgm-track__unsaved">此曲未保存</b>}
                   <small title={track.sourcePath || track.sourceUrl}>{track.sourcePath || track.sourceUrl}</small>
                   <span>
                     {track.resolutionStatus === "NEEDS_LOCAL_FILE"
@@ -575,7 +596,7 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated }: Pro
                       disabled={busy}
                       valueMs={track.timelineInMs}
                       maxMs={timelineDurationMs}
-                      onChange={(value) => patchTrack(track.id, "timelineInMs", value / 1000)}
+                      onChange={(value) => patchTime(track.id, "timelineInMs", value)}
                     />
                   </label>
                   <label>
@@ -585,7 +606,7 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated }: Pro
                       disabled={busy}
                       valueMs={track.timelineOutMs}
                       maxMs={timelineDurationMs}
-                      onChange={(value) => patchTrack(track.id, "timelineOutMs", value / 1000)}
+                      onChange={(value) => patchTime(track.id, "timelineOutMs", value)}
                     />
                   </label>
                   <label>
@@ -595,7 +616,7 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated }: Pro
                       disabled={busy}
                       valueMs={track.sourceInMs}
                       maxMs={track.durationMs}
-                      onChange={(value) => patchTrack(track.id, "sourceInMs", value / 1000)}
+                      onChange={(value) => patchTime(track.id, "sourceInMs", value)}
                     />
                   </label>
                   <label>
@@ -605,7 +626,7 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated }: Pro
                       disabled={busy}
                       valueMs={track.sourceOutMs}
                       maxMs={track.durationMs}
-                      onChange={(value) => patchTrack(track.id, "sourceOutMs", value / 1000)}
+                      onChange={(value) => patchTime(track.id, "sourceOutMs", value)}
                     />
                   </label>
                   <label>
@@ -615,7 +636,7 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated }: Pro
                       disabled={busy}
                       valueMs={track.fadeInMs}
                       maxMs={track.durationMs}
-                      onChange={(value) => patchTrack(track.id, "fadeInMs", value / 1000)}
+                      onChange={(value) => patchFade(track.id, "fadeInMs", value)}
                     />
                   </label>
                   <label>
@@ -625,7 +646,7 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated }: Pro
                       disabled={busy}
                       valueMs={track.fadeOutMs}
                       maxMs={track.durationMs}
-                      onChange={(value) => patchTrack(track.id, "fadeOutMs", value / 1000)}
+                      onChange={(value) => patchFade(track.id, "fadeOutMs", value)}
                     />
                   </label>
                   <label>
@@ -642,12 +663,17 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated }: Pro
                   </label>
                 </div>
               )}
+              {error && errorTrackId === track.id && (
+                <div className="notice error bgm-track__error" role="alert" ref={trackErrorRef}>
+                  {error}
+                </div>
+              )}
             </article>
           ))}
         </div>
       )}
       {notice && <div className="notice success">{notice}</div>}
-      {error && (
+      {error && !errorOnCard && (
         <div className="notice error" role="alert">
           {error}
         </div>

@@ -131,10 +131,15 @@ describe("voice suppression keys", () => {
     expect(key).not.toBe(signature);
     expect(key).toMatch(/^[0-9A-F]{64}$/);
     expect(baseMasterKey(signature, { ...DEFAULT_AUDIO_PROTECTION_OPTIONS })).toBe(key);
-    // Sound that never went through the ducking filters is still valid.
-    expect(baseMasterKey(signature, { ...DEFAULT_AUDIO_PROTECTION_OPTIONS, enabled: false })).toBe(signature);
+    // The key of v0.92, whose sound could be early.
+    expect(key).not.toBe("26E244A0F123F0136741D038F7BF0D938F1E4FC54EEEA9B62B009FB13D3306BB");
+    // Without ducking v0.92 saved the master under the plain signature.
+    const off = { ...DEFAULT_AUDIO_PROTECTION_OPTIONS, enabled: false };
+    expect(baseMasterKey(signature, off)).toMatch(/^[0-9A-F]{64}$/);
+    expect(baseMasterKey(signature, off)).not.toBe(signature);
+    expect(baseMasterKey(signature, off)).not.toBe(key);
     expect(baseMasterKey(signature, { ...DEFAULT_AUDIO_PROTECTION_OPTIONS, autoDuckVoiceAndSuddenSounds: false })).toBe(
-      signature,
+      baseMasterKey(signature, off),
     );
   });
 
@@ -286,6 +291,7 @@ describe.runIf(requiresFfmpeg7)("AI-lowered sound", () => {
       ["late", await make("late.mkv", 6, 10), 8],
       ["paused", await make("paused.mkv", 0, 10, "aselect='not(between(t,3,5))'"), 8],
       ["late-ts", await make("late.mts", 6, 10, "anull", "ac3"), 8],
+      ["late-ps", await make("late.mpg", 6, 10, "anull", "mp2"), 8],
       ["early", await make("early.mkv", 0, 4), undefined],
     ];
     for (const [name, sourcePath, beepAt] of cases)

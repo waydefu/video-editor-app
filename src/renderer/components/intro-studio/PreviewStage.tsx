@@ -128,12 +128,8 @@ export function PreviewStage({
       )}
       {selected && selectedAsset && preview && (
         <div
-          className={`intro-preview-aspect-frame ${selectedDisplayWidth >= selectedDisplayHeight ? "is-landscape" : "is-portrait"}`}
-          style={
-            {
-              "--preview-aspect": `${selectedDisplayWidth} / ${selectedDisplayHeight}`,
-            } as React.CSSProperties
-          }
+          className="intro-preview-aspect-frame"
+          style={{ "--preview-ratio": selectedDisplayWidth / selectedDisplayHeight } as React.CSSProperties}
         >
           {selectedInsertionAudio?.sfxEnabled && selectedAsset.kind === "IMAGE" && (
             <audio ref={insertionSfxRef} src={sounds.photo} preload="auto" />

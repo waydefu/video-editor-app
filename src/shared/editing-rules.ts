@@ -353,6 +353,29 @@ export function validateBgmTrack(track: BgmTrack): BgmTrack {
   };
 }
 
+/**
+ * Music is never sped up or slowed down, so its place in the film is always as long as the part of the song it plays.
+ * Returns every time that changes when one of them is edited. An end before its own start is left as typed: it is
+ * usually a number that is only half entered, and `validateBgmTrack` refuses it when it is saved.
+ */
+export function syncBgmTimes(
+  track: Pick<BgmTrack, "durationMs" | "sourceInMs" | "sourceOutMs" | "timelineInMs" | "timelineOutMs">,
+  field: "sourceInMs" | "sourceOutMs" | "timelineInMs" | "timelineOutMs",
+  ms: number,
+): Partial<Pick<BgmTrack, "sourceOutMs" | "sourceInMs" | "timelineInMs" | "timelineOutMs">> {
+  const next = { ...track, [field]: Math.max(0, ms) };
+  if (field === "timelineOutMs") {
+    const wantedMs = next.timelineOutMs - next.timelineInMs;
+    if (wantedMs <= 0) return { timelineOutMs: next.timelineOutMs };
+    const sourceOutMs = Math.min(next.durationMs, next.sourceInMs + wantedMs);
+    return { sourceOutMs, timelineOutMs: next.timelineInMs + Math.max(0, sourceOutMs - next.sourceInMs) };
+  }
+  return {
+    [field]: next[field],
+    timelineOutMs: next.timelineInMs + Math.max(0, next.sourceOutMs - next.sourceInMs),
+  };
+}
+
 export function validateSubtitleCues(cues: SubtitleCue[]): SubtitleCue[] {
   if (!Array.isArray(cues)) throw new Error("字幕格式無效。");
   const cueIds = new Set<string>();

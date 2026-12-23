@@ -8,11 +8,19 @@ export function ManualAddPanel({
   busy,
   chooseIntroFiles,
   importing,
+  manualAddResult,
   manualAssetId,
   setManualAssetId,
 }: Pick<
   IntroStudioModel,
-  "addExistingAsset" | "assets" | "busy" | "chooseIntroFiles" | "importing" | "manualAssetId" | "setManualAssetId"
+  | "addExistingAsset"
+  | "assets"
+  | "busy"
+  | "chooseIntroFiles"
+  | "importing"
+  | "manualAddResult"
+  | "manualAssetId"
+  | "setManualAssetId"
 >) {
   return (
     <section
@@ -46,6 +54,11 @@ export function ManualAddPanel({
       <button className="btn btn--quiet btn--md" type="button" disabled={busy} onClick={() => void chooseIntroFiles()}>
         <IconFolderOpen /> {importing ? "正在加入…" : "從其他資料夾選擇影片／照片…"}
       </button>
+      {manualAddResult && (
+        <p className={`is-${manualAddResult.tone}`} role={manualAddResult.tone === "error" ? "alert" : "status"}>
+          {manualAddResult.text}
+        </p>
+      )}
     </section>
   );
 }

@@ -7,6 +7,7 @@ import {
   DUNES_SHUTTER_EFFECT_ID,
   type ProjectManifest,
 } from "./domain";
+import { DEFAULT_SHORTS_FRAMING } from "./shorts-framing";
 import { DEFAULT_WATERMARK_SETTINGS } from "./watermark";
 
 /**
@@ -42,11 +43,13 @@ function editableFields(project: ProjectManifest) {
     },
     colorSettings: project.colorSettings,
     watermarkSettings: project.watermarkSettings ?? DEFAULT_WATERMARK_SETTINGS,
+    shortsFraming: project.shortsFraming ?? DEFAULT_SHORTS_FRAMING,
     mainStartCue: project.mainStartCue,
     photoSoundEffect: {
       id: project.photoSoundEffect.id,
       volumePercent: project.photoSoundEffect.volumePercent,
     },
+    photoSoundDelayMs: project.photoSoundDelayMs ?? 0,
   };
 }
 
@@ -77,8 +80,10 @@ const FRESH_PROJECT_FIELDS: ReturnType<typeof editableFields> = {
   },
   colorSettings: DEFAULT_PROJECT_COLOR_SETTINGS,
   watermarkSettings: DEFAULT_WATERMARK_SETTINGS,
+  shortsFraming: DEFAULT_SHORTS_FRAMING,
   mainStartCue: DEFAULT_MAIN_START_CUE_SETTINGS,
   photoSoundEffect: { id: DUNES_SHUTTER_EFFECT_ID, volumePercent: 70 },
+  photoSoundDelayMs: 0,
 };
 
 function sameValue(left: unknown, right: unknown): boolean {

@@ -66,10 +66,11 @@ export function IntroStudio(props: IntroStudioProps) {
     introThumbnails,
     keepWithinSelected,
     loopMode,
+    manualAddResult,
     manualAssetId,
     moreMenuSegmentId,
     moveSuggestion,
-    mutateProject,
+    writeFromControl,
     notice,
     onOpenMaterialAnalysis,
     outputSegmentMaxMs,
@@ -247,6 +248,7 @@ export function IntroStudio(props: IntroStudioProps) {
           )
         }
         asideLabel="片頭預覽與色彩"
+        asideDivider={{ id: "intro", label: "調整片段清單與預覽的寬度" }}
       >
         {analysis?.cloudFallbackReason && (
           <div className="intro-callout is-warning" role="status">
@@ -329,7 +331,7 @@ export function IntroStudio(props: IntroStudioProps) {
                 introThumbnails={introThumbnails}
                 moreMenuSegmentId={moreMenuSegmentId}
                 moveSuggestion={moveSuggestion}
-                mutateProject={mutateProject}
+                writeFromControl={writeFromControl}
                 onOpenMaterialAnalysis={onOpenMaterialAnalysis}
                 outputSegmentMaxMs={outputSegmentMaxMs}
                 persistSuggestionRange={persistSuggestionRange}
@@ -353,6 +355,7 @@ export function IntroStudio(props: IntroStudioProps) {
                 busy={busy}
                 chooseIntroFiles={chooseIntroFiles}
                 importing={importing}
+                manualAddResult={manualAddResult}
                 manualAssetId={manualAssetId}
                 setManualAssetId={setManualAssetId}
               />
@@ -396,7 +399,7 @@ export function IntroStudio(props: IntroStudioProps) {
       {showShorts && (
         <ShortsStudio
           project={{ ...project, introSegments: suggestions } as ProjectManifest}
-          onProjectUpdated={() => undefined}
+          onProjectUpdated={(updated) => applyProject(updated)}
           onClose={() => setShowShorts(false)}
         />
       )}

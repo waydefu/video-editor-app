@@ -319,6 +319,7 @@
   flex: 1;
 }
 
+.insertion-audio-controls > .photo-sound-picker,
 .insertion-audio-controls > small,
 .insertion-audio-controls > audio,
 .insertion-audio-levels {
@@ -350,6 +351,19 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
+}
+
+.photo-sound-picker .photo-sound-picker__delay {
+  display: grid;
+  align-items: start;
+  gap: var(--space-1);
+  font-variant-numeric: tabular-nums;
+}
+
+.photo-sound-picker__delay input {
+  width: min(100%, 280px);
+  margin: 0;
+  accent-color: var(--accent);
 }
 
 .insertion-audio-review {

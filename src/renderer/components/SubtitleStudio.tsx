@@ -18,6 +18,7 @@ import type { SubtitleStudioProps } from "./subtitle-studio/types";
 import { IconClose, IconRefresh, IconSparkles, IconUpload, IconWarning } from "../ui/icons";
 import { useConfirm } from "../ui/ConfirmProvider";
 import { useWorkspaceLeaveGuard } from "../workspace/leave-guard";
+import { ColumnDivider } from "../ui/ColumnDivider";
 import { WorkspacePage } from "../workspace/WorkspacePage";
 
 /** 04 字幕審核 page: cue list | viewer | timeline, with the AI / 畫面分析 settings in a drawer (closed by default). */
@@ -154,6 +155,7 @@ export function SubtitleStudio(props: SubtitleStudioProps) {
       }
       aside={drawerOpen ? <div id="subtitle-ai-drawer">{drawer}</div> : undefined}
       asideLabel="AI 設定"
+      asideDivider={{ id: "subtitle-ai", label: "調整字幕與 AI 設定的寬度" }}
     >
       <div
         className={`subtitle-page__stack${m.standaloneWorkspace ? " has-standalone" : ""}`}
@@ -308,6 +310,7 @@ export function SubtitleStudio(props: SubtitleStudioProps) {
         )}
         <div className="subtitle-review-layout">
           <CueListPanel {...m} />
+          <ColumnDivider id="subtitle" label="調整字幕清單與預覽的寬度" />
           <main className="subtitle-review-main">
             <VideoStage
               activeOverlayCue={m.activeOverlayCue}

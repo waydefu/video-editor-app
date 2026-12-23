@@ -76,13 +76,15 @@ describe("runtime environment hooks", () => {
 });
 
 describe("permission policy", () => {
-  it("allows only microphone capture for the main window", () => {
+  it("allows only microphone capture and fullscreen, for the main window", () => {
     expect(isAllowedPermission(true, "media", ["audio"])).toBe(true);
     expect(isAllowedPermission(false, "media", ["audio"])).toBe(false);
     expect(isAllowedPermission(true, "media", ["audio", "video"])).toBe(false);
     expect(isAllowedPermission(true, "media", ["video"])).toBe(false);
     expect(isAllowedPermission(true, "media", [])).toBe(false);
-    for (const permission of ["geolocation", "notifications", "clipboard-read", "fullscreen", "midi", "openExternal"])
+    expect(isAllowedPermission(true, "fullscreen", undefined)).toBe(true);
+    expect(isAllowedPermission(false, "fullscreen", undefined)).toBe(false);
+    for (const permission of ["geolocation", "notifications", "clipboard-read", "midi", "openExternal"])
       expect(isAllowedPermission(true, permission, ["audio"])).toBe(false);
   });
 });

@@ -29,6 +29,7 @@ import {
 import { assertSafeHexId, assertWithinRoot } from "./path-safety";
 import { ProjectStore } from "./project-store";
 import { runProcess } from "./process-runner";
+import { pictureReadArguments, soundOnClipTime } from "./source-sound";
 import { SourceService } from "./source-service";
 import { finalizePartialOutput } from "./atomic-output";
 import { GeminiMaterialAnalysisProvider } from "./gemini-material-analysis";
@@ -850,7 +851,10 @@ export class AiStoryAnalysisService {
           String(durationMs / 1000),
           "-i",
           asset.sourcePath,
-          "-vn",
+          "-map",
+          "0:a:0",
+          "-af",
+          `${soundOnClipTime(16_000)},apad,atrim=duration=${durationMs / 1000}`,
           "-ac",
           "1",
           "-ar",
@@ -861,6 +865,7 @@ export class AiStoryAnalysisService {
           "48k",
           "-y",
           output,
+          ...pictureReadArguments(asset.sourcePath),
         ],
         signal,
       );

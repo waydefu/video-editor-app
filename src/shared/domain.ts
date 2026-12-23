@@ -366,6 +366,9 @@ export const DEFAULT_AUDIO_PROTECTION_OPTIONS: AudioProtectionOptions = {
   peakCeilingDb: -1,
 };
 
+export type MainStartChineseFont = "JHENGHEI_BOLD" | "JHENGHEI" | "KAI" | "MING";
+export type MainStartEnglishFont = "SEGOE_UI" | "ARIAL" | "GEORGIA" | "TIMES" | "SCRIPT";
+
 export interface MainStartCardOptions {
   durationSeconds: number;
   line1: string;
@@ -377,6 +380,21 @@ export interface MainStartCardOptions {
   transitionStyle: MainStartCardTransition;
   /** Empty/undefined keeps the first Main clip; otherwise resolves a current confirmed Intro segment by ID. */
   backgroundIntroSegmentId?: string;
+  /** Lines 3 and 4 are left out when empty. */
+  line3?: string;
+  line4?: string;
+  line3FontSize1080p?: number;
+  line4FontSize1080p?: number;
+  /** Fonts by line (index 0 = first line); a missing choice means the default font. */
+  lineFonts?: { chinese?: MainStartChineseFont; english?: MainStartEnglishFont }[];
+}
+
+/** The text of the start card as the output draws it. */
+export interface MainStartCardLayer {
+  /** Transparent 16:9 picture. */
+  url: string;
+  /** Sentences about chosen fonts this computer does not have. */
+  substituted: string[];
 }
 
 export interface MainStartCueSettings {
@@ -711,6 +729,9 @@ export interface InsertionAudioSettings {
   loopCrossfadeMs: number;
 }
 
+/** Longest wait between a photo starting to appear and its camera sound. */
+export const MAX_PHOTO_SOUND_DELAY_MS = 1_500;
+
 export type InsertionAudioScope = "INTRO" | "MAIN";
 
 export interface InsertionAudioPlanItem {
@@ -729,6 +750,8 @@ export interface InsertionAudioPlanItem {
   sfxEnabled: boolean;
   sfxName?: string;
   sfxVolumePercent?: number;
+  /** How long after `timelineStartMs` the photo sound starts; absent when it starts at once. */
+  sfxDelayMs?: number;
   bgmEnabled: boolean;
   bgmTrackId?: string;
   bgmTrackIndex?: number;
@@ -1302,12 +1325,16 @@ export interface ProjectManifest {
   introSegmentMaxDurationMs: number;
   colorSettings: ProjectColorSettings;
   watermarkSettings?: WatermarkSettings;
+  /** Absent until the user changes the Shorts frame. */
+  shortsFraming?: ShortsFraming;
   introExcludedSegmentIds: string[];
   recentIntroRemovals: RemovedIntroSegment[];
   placementDecisions: PlacementDecision[];
   mediaInsertions: MediaInsertion[];
   mainStartCue: MainStartCueSettings;
   photoSoundEffect: PhotoSoundEffectConfig;
+  /** The camera sound of every photo starts this long after the photo starts to appear; absent means at once. */
+  photoSoundDelayMs?: number;
   bgmTracks: BgmTrack[];
   recentBgmRemovals?: RemovedBgmTrack[];
   sourceAudioVolumePercent?: number;
@@ -1344,6 +1371,8 @@ export interface ImportResult {
   errors: string[];
   project: ProjectManifest;
   addedAssetIds: string[];
+  /** Every usable picked file in the order it was picked, including files that were already in the project. */
+  selectedAssetIds?: string[];
 }
 
 interface DroppedImportResult {
@@ -1466,10 +1495,24 @@ export interface ShortsBgmSelection {
   volumePercent: number;
 }
 
+/**
+ * One 9:16 frame for every clip of a Shorts video. FIT_BLUR keeps the whole picture over a blurred fill; CROP cuts
+ * the frame out. `sizePercent` is relative to the largest 9:16 rectangle that fits in each source and the centre is a
+ * percentage of the source, so one frame suits any source shape.
+ */
+export interface ShortsFraming {
+  mode: "FIT_BLUR" | "CROP";
+  centerXPercent: number;
+  centerYPercent: number;
+  sizePercent: number;
+}
+
 export interface ConcatRenderRequest {
   outputToken: string;
   /** Set by the renderer when it reads a photo of this film from a decoded copy: the version of those copies. */
   photoCopyVersion?: string;
+  /** Set by the renderer: hash of the start card's text layer, so a picture made with other lettering is not reused. */
+  startCardText?: string;
   orderedAssetIds: string[];
   clipSelections?: RenderClipSelection[];
   transitionSeconds: TransitionDurationSec;
@@ -1491,7 +1534,10 @@ export interface ConcatRenderRequest {
   /** Required by the UI whenever a confirmed Intro is prepended to Main. */
   mainStartCard?: MainStartCardOptions;
   shortsPortrait?: boolean;
-  shortsMaxDurationSec?: 60 | 180;
+  /** @deprecated Shorts have no length limit any more; still present in requests saved by older versions. */
+  shortsMaxDurationSec?: number;
+  /** SHORTS only. The render follows this, not the project, so a resumed job keeps the frame it started with. */
+  shortsFraming?: ShortsFraming;
   shortsSource?: "INTRO" | "MAIN";
   /**
    * SHORTS only: one BGM-page track played from 0 as a single continuous bed for the whole output
@@ -1661,6 +1707,28 @@ export interface RenderDiskRuntimeSnapshot {
   pressureLevel: RenderDiskPressureLevel;
   /** Authoritative per-volume view for v0.81; legacy aggregate fields remain for compatibility. */
   volumes?: RenderDiskVolumeRuntimeStatus[];
+}
+
+/** UNFINISHED: still running, stopped by the user, or the app closed before the end. */
+export type RenderDiagnosticOutcome = "COMPLETED" | "FAILED" | "PAUSED" | "UNFINISHED";
+
+export interface RenderDiagnosticLogEvent {
+  at: string;
+  event: string;
+  /** Shortened JSON of the other fields; paths are reduced to file names. */
+  detail: string;
+}
+
+/** The log of the last render job. */
+export interface RenderDiagnosticLogSnapshot {
+  fileName: string;
+  updatedAt: string;
+  outcome: RenderDiagnosticOutcome;
+  /** Without the hidden resource measurements. */
+  totalEvents: number;
+  hiddenEvents: number;
+  /** The latest events, oldest first. */
+  events: RenderDiagnosticLogEvent[];
 }
 
 export interface RenderResumeOffer {
@@ -2583,6 +2651,7 @@ export interface AppApi {
   setPreviewRange(assetId: string, range: PreviewRange): Promise<PreviewRangeUpdateResult>;
   setImageDuration(assetId: string, durationMs: number): Promise<ImageDurationUpdateResult>;
   setPhotoSoundEnabled(assetId: string, enabled: boolean): Promise<ProjectManifest>;
+  setPhotoSoundDelay(delayMs: number): Promise<ProjectManifest>;
   getPhotoSoundState(): Promise<PhotoSoundState>;
   /** Opens a file dialog; null when the user cancels it. */
   choosePhotoSound(): Promise<PhotoSoundState | null>;
@@ -2590,6 +2659,7 @@ export interface AppApi {
   setDubWithBgm(assetId: string, enabled: boolean): Promise<ProjectManifest>;
   setMainAudioGates(assetId: string, gates: AudioTrackGates): Promise<ProjectManifest>;
   setMainStartCue(settings: MainStartCueSettings): Promise<ProjectManifest>;
+  previewMainStartCard?(card: MainStartCardOptions): Promise<MainStartCardLayer>;
   addMediaInsertion(
     anchorVideoAssetId: string,
     insertedAssetId: string,
@@ -2656,6 +2726,7 @@ export interface AppApi {
   setRemoteControlRemember?(remember: boolean): Promise<RemoteControlStatus>;
   getPostSuccessPowerStatus?(): Promise<PostSuccessPowerStatus>;
   cancelPostSuccessPower?(): Promise<PostSuccessPowerStatus>;
+  dismissPostSuccessPower?(): Promise<PostSuccessPowerStatus>;
   getVoiceModelStatus?(): Promise<VoiceModelStatus>;
   /** Starts the download and returns at once; ask for the status to follow it. */
   installVoiceModel?(): Promise<VoiceModelStatus>;
@@ -2666,6 +2737,7 @@ export interface AppApi {
   onRemoteControlStatus?(callback: (status: RemoteControlStatus) => void): () => void;
   clearRemoteControlStatusListeners?(): void;
   getConcatRenderResumeOffer?(): Promise<RenderResumeOffer | undefined>;
+  getLatestConcatDiagnosticLog?(): Promise<RenderDiagnosticLogSnapshot | undefined>;
   analyzeConcatRenderResume?(checkpointId: string): Promise<ResumeCompatibilityReport>;
   analyzeConcatRenderStorage?(checkpointId: string): Promise<ResumeStorageAnalysis>;
   executeConcatRenderStoragePlan?(request: ExecuteResumeStoragePlanRequest): Promise<ResumeStorageExecutionResult>;
@@ -2751,6 +2823,7 @@ export interface AppApi {
   cancelSubtitleIntroPreview(): Promise<void>;
   setProjectColorSettings(settings: ProjectColorSettings): Promise<ProjectManifest>;
   setWatermarkSettings(settings: WatermarkSettings): Promise<ProjectManifest>;
+  setShortsFraming(framing: ShortsFraming): Promise<ProjectManifest>;
   cancelAiSubtitles(): Promise<void>;
   getExternalPlayerSettings(): Promise<ExternalPlayerSettingsSnapshot>;
   updateExternalPlayerSettings(update: ExternalPlayerSettingsUpdate): Promise<ExternalPlayerSettingsSnapshot>;

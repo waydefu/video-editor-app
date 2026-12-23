@@ -371,9 +371,46 @@ describe("persistent render checkpoint", () => {
     ]) {
       await expect(stat(obsolete)).rejects.toMatchObject({ code: "ENOENT" });
     }
+    // Only the log survives, under its own name.
+    const keptLog = await readFile(
+      path.join(stateRoot, `${checkpoint.checkpointId}.completed.diagnostics.ndjson`),
+      "utf8",
+    );
+    expect(keptLog).toContain("TEST_COMPLETE");
+    expect(keptLog.trim().split("\n").at(-1)).toContain('"event":"RENDER_COMPLETED"');
     // A stale callback must not resurrect a project's completed job.
     await store.save(checkpoint);
     expect(await store.offer(checkpoint.projectId)).toBeUndefined();
+  });
+
+  it("completes the job even when its diagnostic log cannot be kept", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "render-complete-log-"));
+    roots.push(root);
+    const stateRoot = path.join(root, "state");
+    const store = new RenderCheckpointStore(stateRoot);
+    const checkpoint = await store.create(
+      "e1234567-abcd-4def-8123-0123456789ab",
+      "2026-09-27T00:00:00.000Z",
+      "signature",
+      "NORMAL",
+      path.join(root, "out.mp4"),
+      request(),
+    );
+    await store.appendDiagnostic(checkpoint, { event: "TEST_COMPLETE" });
+    // A folder with the target name makes the rename fail.
+    await mkdir(path.join(stateRoot, `${checkpoint.checkpointId}.completed.diagnostics.ndjson`, "x"), {
+      recursive: true,
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      await store.complete(checkpoint.projectId, checkpoint.checkpointId);
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
+    expect(await store.offer(checkpoint.projectId)).toBeUndefined();
+    await expect(stat(checkpoint.workRoot)).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(stat(checkpoint.diagnosticLogPath)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("migrates schema 1 checkpoints without inventing elapsed time", async () => {

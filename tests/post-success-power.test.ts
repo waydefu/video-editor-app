@@ -67,6 +67,24 @@ describe("post-success power scheduler", () => {
     expect(executor).not.toHaveBeenCalled();
   });
 
+  it("dismisses only a message about an action that is over", async () => {
+    vi.useFakeTimers();
+    const executor = vi.fn(async () => {
+      throw new Error("blocked");
+    });
+    const scheduler = new PostSuccessPowerScheduler({ executor, countdownSeconds: 1 });
+    const start = () =>
+      scheduler.notifySuccess("RENDER_SUCCESS", { enabled: true, trigger: "RENDER_SUCCESS", action: "SLEEP" });
+    start();
+    expect(scheduler.dismiss().state).toBe("SCHEDULED");
+    scheduler.cancel();
+    expect(scheduler.dismiss()).toEqual({ state: "IDLE" });
+    start();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(scheduler.status().state).toBe("FAILED");
+    expect(scheduler.dismiss()).toEqual({ state: "IDLE" });
+  });
+
   it("executes only after the full countdown and cancels if a new job is busy", async () => {
     vi.useFakeTimers();
     const executor = vi.fn(async () => undefined);

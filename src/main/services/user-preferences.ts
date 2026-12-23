@@ -30,6 +30,7 @@ import {
   DEFAULT_MAIN_START_CARD_OPTIONS,
 } from "../../shared/domain";
 import { sanitizeAudioProcessingOptions } from "./audio-processing";
+import { cleanMainStartLineFonts, MAIN_START_EXTRA_LINE_SIZE } from "../../shared/main-start-card";
 import { SUBTITLE_WRAP_MANUAL_MAX, SUBTITLE_WRAP_MANUAL_MIN } from "../../shared/subtitle-text";
 import { preserveCorruptFile, writeFileAtomically } from "./atomic-output";
 
@@ -224,7 +225,7 @@ export function sanitizeBgmScopeSelection(value: unknown): BgmScopeSelection {
   };
 }
 
-function sanitizeMainStartCardOptions(value: unknown): MainStartCardOptions {
+export function sanitizeMainStartCardOptions(value: unknown): MainStartCardOptions {
   const fallback = DEFAULT_MAIN_START_CARD_OPTIONS;
   if (!value || typeof value !== "object") return { ...fallback };
   const candidate = value as Partial<MainStartCardOptions>;
@@ -239,6 +240,23 @@ function sanitizeMainStartCardOptions(value: unknown): MainStartCardOptions {
           .trim()
           .slice(0, 80)
       : defaultValue;
+  const extraSize = (input: unknown) =>
+    input === undefined
+      ? undefined
+      : number(
+          input,
+          MAIN_START_EXTRA_LINE_SIZE.minimum,
+          MAIN_START_EXTRA_LINE_SIZE.maximum,
+          MAIN_START_EXTRA_LINE_SIZE.fallback,
+        );
+  // Left out when unset: a card without them must stay equal to the one an older version stored.
+  const extras = {
+    line3: text(candidate.line3, "") || undefined,
+    line4: text(candidate.line4, "") || undefined,
+    line3FontSize1080p: extraSize(candidate.line3FontSize1080p),
+    line4FontSize1080p: extraSize(candidate.line4FontSize1080p),
+    lineFonts: cleanMainStartLineFonts(candidate.lineFonts),
+  };
   return {
     durationSeconds: number(candidate.durationSeconds, 3, 7, fallback.durationSeconds),
     line1: text(candidate.line1, fallback.line1),
@@ -257,6 +275,7 @@ function sanitizeMainStartCardOptions(value: unknown): MainStartCardOptions {
       !/[\r\n\0]/.test(candidate.backgroundIntroSegmentId)
         ? candidate.backgroundIntroSegmentId.trim()
         : undefined,
+    ...Object.fromEntries(Object.entries(extras).filter(([, entry]) => entry !== undefined)),
   };
 }
 

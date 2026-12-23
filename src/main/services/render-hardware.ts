@@ -229,7 +229,7 @@ export class RenderHardwareService {
     inputPath: string,
   ): Promise<{ available: boolean; failureReason?: string }> {
     if (backend === "CPU_SOFTWARE") return { available: true };
-    const hwaccel = backend === "NVIDIA_CUDA" ? "cuda" : "qsv";
+    const [hwaccel, format] = backend === "NVIDIA_CUDA" ? ["cuda", "cuda"] : ["d3d11va", "d3d11"];
     try {
       await this.runner(
         this.ffmpegExecutable,
@@ -240,7 +240,7 @@ export class RenderHardwareService {
           "-hwaccel",
           hwaccel,
           "-hwaccel_output_format",
-          hwaccel,
+          format,
           "-i",
           inputPath,
           "-vf",

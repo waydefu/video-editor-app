@@ -104,6 +104,13 @@ describe("v0.75 audio-only checkpoint signatures", () => {
     );
   });
 
+  it("does not reuse a picture whose start card was lettered differently", () => {
+    const base = pictureBaseRenderSignature(project, request);
+    const lettered = pictureBaseRenderSignature(project, { ...request, startCardText: "one" });
+    expect(lettered).not.toBe(base);
+    expect(pictureBaseRenderSignature(project, { ...request, startCardText: "two" })).not.toBe(lettered);
+  });
+
   it("re-keys the final sound for another camera sound, and only then", () => {
     const base = pictureBaseRenderSignature(project, request);
     const withPhoto = { ...plan, sfxEvents: [{ source: "PACKAGED_SHUTTER" }] } as unknown as InsertionAudioPlan;
@@ -113,6 +120,18 @@ describe("v0.75 audio-only checkpoint signatures", () => {
     expect(signature(withPhoto)).not.toBe(signature(withPhoto, DUNES_SHUTTER_EFFECT_SHA256));
     expect(signature(plan, "OTHER")).toBe(finalInsertionAudioSignature(base, plan, request));
     expect(photoSoundKey(withPhoto, { path: "shutter", sha256: DUNES_SHUTTER_EFFECT_SHA256 })).toEqual({});
+  });
+
+  it("keeps the picture when the camera sound is delayed", () => {
+    const base = pictureBaseRenderSignature(project, request);
+    expect(pictureBaseRenderSignature({ ...project, photoSoundDelayMs: 500 }, request)).toBe(base);
+    const at = (timelineStartMs: number) =>
+      finalInsertionAudioSignature(
+        base,
+        { ...plan, sfxEvents: [{ source: "PACKAGED_SHUTTER", timelineStartMs }] } as unknown as InsertionAudioPlan,
+        request,
+      );
+    expect(at(500)).not.toBe(at(0));
   });
 
   it("does not re-key picture media when only TEMP location or storage estimates change", () => {

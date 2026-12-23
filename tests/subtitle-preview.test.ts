@@ -200,6 +200,10 @@ describe("subtitle Intro preview cache", () => {
       { photoSound: { path: "shutter", sha256: "ONE" } },
     ]);
     expect(await keyWith("ONE")).toBe(keys[1]);
+    await store.setPhotoSoundDelay(500);
+    expect(await keyWith("ONE")).not.toBe(keys[1]);
+    await store.setPhotoSoundDelay(0);
+    expect(await keyWith("ONE")).toBe(keys[1]);
     // Without a photo the sound does not matter.
     await useInIntro("d");
     expect(await keyWith()).toBe(await keyWith("ONE"));

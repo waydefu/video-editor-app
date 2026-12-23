@@ -14,6 +14,7 @@ const asset = {
 
 const api = {
   onConcatProgress: vi.fn(() => () => undefined),
+  ensurePreview: vi.fn(async () => ({ url: "preview-media://cache/x" })),
   prepareConcatOutput: vi.fn(async () => ({ token: "t", displayPath: "C:/out.mp4", automatic: true })),
   getUserPreferences: vi.fn(async () => ({
     renderDefaults: {
@@ -1057,9 +1058,11 @@ describe("concat render background mode", () => {
     );
     const startButton = await screen.findByRole("button", { name: "OK，開始輸出" });
     await waitFor(() => expect(startButton).not.toBeDisabled());
+    expect(screen.queryByText("最近一次轉檔診斷紀錄")).not.toBeInTheDocument();
     fireEvent.click(startButton);
     await waitFor(() => expect(getOffer).toHaveBeenCalledTimes(2));
     expect(await screen.findByText(/FFmpeg 崩潰/)).toBeInTheDocument();
+    expect(screen.getByText("最近一次轉檔診斷紀錄")).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole("button", { name: "OK，開始輸出" })).not.toBeDisabled());
   });
 });

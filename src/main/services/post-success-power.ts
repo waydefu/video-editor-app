@@ -134,6 +134,12 @@ export class PostSuccessPowerScheduler {
     return this.status();
   }
 
+  /** Puts away the message about an action that is over; a countdown or a running action stays. */
+  dismiss(): PostSuccessPowerStatus {
+    if (this.current.state === "CANCELLED" || this.current.state === "FAILED") this.setStatus({ state: "IDLE" });
+    return this.status();
+  }
+
   stop(): void {
     this.clearTimer();
   }

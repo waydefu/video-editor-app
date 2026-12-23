@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -228,4 +228,34 @@ it("lets simultaneous refreshes adopt the same newly recorded file version", asy
   const results = await Promise.all([service.refreshAsset(asset.id), service.refreshAsset(asset.id)]);
   expect(results[0].sourceFileVersion).toEqual(results[1].sourceFileVersion);
   expect(results[0].previewCacheKey).toBe(results[1].previewCacheKey);
+});
+
+it("lists every picked file in order, also those already in the project under another id", async () => {
+  const { root, store, service } = await makeService();
+  const [first, second, moved, added] = ["first.mp4", "second.mp4", "moved.mp4", "added.jpg"].map((name) =>
+    path.join(root, name),
+  );
+  await Promise.all([first, second, moved, added].map((file) => writeFile(file, "fixture")));
+  const ids = (await service.importSelected([first, second])).addedAssetIds;
+  await store.setSortMode("FILE_NAME");
+  await store.copyTimelineAsset(ids[0]);
+  await store.updateAsset({ ...store.getAsset(ids[1])!, sourcePath: await realpath(moved) });
+
+  const result = await service.importSelected([moved, added, first, first]);
+
+  expect(result.addedAssetIds).toHaveLength(1);
+  expect(result.selectedAssetIds).toEqual([ids[1], result.addedAssetIds[0], ids[0]]);
+});
+
+it("maps the first location of a relinked clip to that clip when it is picked again", async () => {
+  const { root, store, service } = await makeService();
+  const [before, after] = ["before.mp4", "after.mp4"].map((name) => path.join(root, name));
+  await Promise.all([before, after].map((file) => writeFile(file, "fixture")));
+  const [id] = (await service.importSelected([before])).addedAssetIds;
+  await store.updateAsset({ ...store.getAsset(id)!, sourcePath: await realpath(after) });
+
+  const result = await service.importSelected([before]);
+
+  expect(result.addedAssetIds).toEqual([]);
+  expect(result.selectedAssetIds).toEqual([id]);
 });

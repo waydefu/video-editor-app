@@ -1,4 +1,4 @@
-import { manualSuggestion, reorderForDrag, swapSuggestions } from "./helpers";
+import { manualAddSummary, manualSuggestion, reorderForDrag, swapSuggestions } from "./helpers";
 import { INTRO_EDIT_MIN_SEGMENT_MS, INTRO_MAX_SEGMENTS } from "../../../shared/domain";
 import type { ColorPresetId, IntroSuggestion } from "../../../shared/domain";
 import type { useIntroState } from "./useIntroState";
@@ -29,6 +29,7 @@ export function useIntroSegments(
       | "setError"
       | "setImporting"
       | "setIntroThumbnails"
+      | "setManualAddResult"
       | "setMoreMenuSegmentId"
       | "setNotice"
       | "setPreviewRetry"
@@ -62,6 +63,7 @@ export function useIntroSegments(
     setError,
     setImporting,
     setIntroThumbnails,
+    setManualAddResult,
     setMoreMenuSegmentId,
     setNotice,
     setPreviewRetry,
@@ -94,9 +96,9 @@ export function useIntroSegments(
       if (!operation.isCurrent()) return;
       applyProject(updated);
       setSelectedId(segment.id);
-      setNotice(`已把「${ready.fileName}」加入片頭；來源檔保持唯讀。`);
+      setManualAddResult({ tone: "success", text: `已把「${ready.fileName}」加入片頭；來源檔保持唯讀。` });
     } catch (reason) {
-      if (operation.isCurrent()) setError(userErrorMessage(reason));
+      if (operation.isCurrent()) setManualAddResult({ tone: "error", text: userErrorMessage(reason) });
     } finally {
       operation.finish();
     }
@@ -115,38 +117,50 @@ export function useIntroSegments(
       const result = await window.sourceApp.chooseIntroFiles();
       if (!operation.isCurrent() || result.cancelled) return;
       applyProject(result.project);
-      if (!result.addedAssetIds.length) {
-        setNotice(
-          result.duplicateCount
-            ? "選取檔案已在專案中，請從『專案既有素材』選擇加入片頭。"
-            : "沒有加入可用的影片或照片。",
-        );
-        return;
-      }
       const next = [...result.project.introSegments];
+      const skipped = [...result.errors];
       let usedMs = next.reduce((sum, segment) => sum + segment.outMs - segment.inMs, 0);
       let lastAddedId: string | undefined;
-      for (const assetId of result.addedAssetIds) {
-        if (next.length >= INTRO_MAX_SEGMENTS) break;
-        const ready = await window.sourceApp.ensureMetadata(assetId);
+      // Files that are already in the project are picked on purpose here, so they are added too.
+      for (const assetId of result.selectedAssetIds ?? result.addedAssetIds) {
+        const skip = (reason: string) => {
+          const name = result.project.sources.find((asset) => asset.id === assetId)?.fileName ?? "素材";
+          skipped.push(`${name}：${reason}`);
+        };
+        if (next.length >= INTRO_MAX_SEGMENTS) {
+          skip(`片頭最多 ${INTRO_MAX_SEGMENTS} 段。`);
+          continue;
+        }
+        let segment: IntroSuggestion;
+        try {
+          segment = manualSuggestion(await window.sourceApp.ensureMetadata(assetId), plan.maxSegmentDurationMs);
+        } catch (reason) {
+          if (!operation.isCurrent()) return;
+          skip(userErrorMessage(reason));
+          continue;
+        }
         if (!operation.isCurrent()) return;
-        const segment = manualSuggestion(ready, plan.maxSegmentDurationMs);
         const durationMs = segment.outMs - segment.inMs;
-        if (usedMs + durationMs > plan.targetDurationMs) break;
+        if (usedMs + durationMs > plan.targetDurationMs) {
+          skip("會超過片頭最長時間，請先增加上限。");
+          continue;
+        }
         next.push(segment);
         usedMs += durationMs;
         lastAddedId = segment.id;
       }
-      if (!lastAddedId) throw new Error("新素材加入後會超過目前片頭最長時間，請先增加上限。");
-      const updated = await window.sourceApp.setIntroSegments(next);
-      if (!operation.isCurrent()) return;
-      applyProject(updated);
-      setSelectedId(lastAddedId);
-      setNotice(
-        `已加入 ${next.length - result.project.introSegments.length} 個手動片頭片段；既有片段範圍與片頭目標時間都沒有重算，新來源也保留在專案待決定區。`,
+      if (lastAddedId) {
+        const updated = await window.sourceApp.setIntroSegments(next);
+        if (!operation.isCurrent()) return;
+        applyProject(updated);
+        setSelectedId(lastAddedId);
+      }
+      if (!lastAddedId && !skipped.length) skipped.push("選取的檔案不是可用的影片或照片。");
+      setManualAddResult(
+        manualAddSummary(next.length - result.project.introSegments.length, skipped, result.addedAssetIds.length),
       );
     } catch (reason) {
-      if (operation.isCurrent()) setError(userErrorMessage(reason));
+      if (operation.isCurrent()) setManualAddResult({ tone: "error", text: userErrorMessage(reason) });
     } finally {
       if (operation.isCurrent()) setImporting(false);
       operation.finish();

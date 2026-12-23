@@ -3,6 +3,7 @@ import type { BrowserUploadPlatform, PreviewOutputRecord } from "../../shared/do
 import { formatBytes, formatDate, formatDuration } from "../format";
 import { YoutubeUploadModal } from "./YoutubeUploadModal";
 import { OutputRecordActions, useOutputLibrary } from "./OutputLibrary";
+import { RenderDiagnosticLogPanel } from "./RenderDiagnosticLogPanel";
 import { SafeDefaultButton } from "./SafeDefaultButton";
 import { userErrorMessage } from "../user-error";
 import {
@@ -304,6 +305,7 @@ export function OutputHistoryModal({ onOpenYoutubeSettings }: Props) {
       subtitle="自動保存 App 輸出的正片、片頭與 Shorts。加入只建立索引，不複製、不移動、不刪除影片。"
       aside={panel || undefined}
       asideLabel="成品詳細資料"
+      asideDivider={{ id: "outputs", label: "調整成品清單與詳細資料的寬度" }}
       actions={
         <>
           <div className="output-filter" role="group" aria-label="成品類型">
@@ -418,6 +420,7 @@ export function OutputHistoryModal({ onOpenYoutubeSettings }: Props) {
           </div>
         )}
       </div>
+      <RenderDiagnosticLogPanel />
       {youtubeOutput && (
         <YoutubeUploadModal
           renderResult={youtubeOutput}

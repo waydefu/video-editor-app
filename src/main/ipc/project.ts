@@ -9,12 +9,14 @@ import type {
   InsertionAudioSettings,
   IntroSuggestion,
   MainExclusionRange,
+  MainStartCardOptions,
   MainStartCueSettings,
   PlacementRequest,
   PreviewVariant,
   ProjectColorSettings,
   ProjectFileResult,
   RelinkResult,
+  ShortsFraming,
   SortMode,
   SubtitleTimelineScope,
   TransitionDurationSec,
@@ -32,6 +34,7 @@ import type { SourceService } from "../services/source-service";
 import { emptyCancelledResult, MEDIA_DIALOG_FILTERS } from "../services/source-service";
 import { PHOTO_SOUND_EXTENSIONS, type PhotoSound } from "../services/photo-sound";
 import type { PreviewCache } from "../services/preview-cache";
+import { previewStartCard } from "../services/start-card";
 import type { UserPreferencesStore } from "../services/user-preferences";
 
 const SORT_MODES = new Set<SortMode>([
@@ -276,6 +279,9 @@ export function registerProjectIpc(deps: ProjectIpcDeps): ProjectIpcStatus {
   ipcMain.handleProject("project:set-watermark-settings", (_event, settings: WatermarkSettings) =>
     store.setWatermarkSettings(settings),
   );
+  ipcMain.handleProject("project:set-shorts-framing", (_event, framing: ShortsFraming) =>
+    store.setShortsFraming(framing),
+  );
   ipcMain.handleProject("intro:remove-segment", (_event, segmentId: string) => store.removeIntroSegment(segmentId));
   ipcMain.handleProject("intro:restore-segment", (_event, segmentId: string) => store.restoreIntroSegment(segmentId));
   ipcMain.handleProject("source:set-preview-range", (_event, assetId: string, inMs: number, outMs: number) =>
@@ -286,6 +292,9 @@ export function registerProjectIpc(deps: ProjectIpcDeps): ProjectIpcStatus {
   );
   ipcMain.handleProject("source:set-photo-sound", (_event, assetId: string, enabled: boolean) =>
     store.setPhotoSoundEnabled(assetId, enabled),
+  );
+  ipcMain.handleProject("project:set-photo-sound-delay", (_event, delayMs: number) =>
+    store.setPhotoSoundDelay(delayMs),
   );
   ipcMain.handle("photo-sound:get-state", () => photoSound.state());
   ipcMain.handle("photo-sound:choose", async (event) => {
@@ -307,6 +316,7 @@ export function registerProjectIpc(deps: ProjectIpcDeps): ProjectIpcStatus {
   ipcMain.handleProject("main:set-start-cue", (_event, settings: MainStartCueSettings) =>
     store.setMainStartCue(settings),
   );
+  ipcMain.handle("main:preview-start-card", (_event, card: MainStartCardOptions) => previewStartCard(card));
   ipcMain.handleProject(
     "main:add-media-insertion",
     (

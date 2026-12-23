@@ -386,6 +386,16 @@ describe("App shell characterization (M3-03 safety net)", () => {
     expect(within(dialog).getByText("關閉會取消自動電源倒數")).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "確定關閉" })).toBeEnabled();
   });
+
+  it("lets the user close the message about a power action that is over", async () => {
+    const dismissPostSuccessPower = vi.fn(async () => ({ state: "IDLE" }));
+    const getPostSuccessPowerStatus = vi.fn(async () => ({ state: "CANCELLED", message: "使用者已取消" }));
+    install(createHarness({ getPostSuccessPowerStatus, dismissPostSuccessPower }));
+    render(<App />);
+    const banner = (await screen.findByText("自動電源動作已取消")).closest("section")!;
+    fireEvent.click(within(banner).getByRole("button", { name: "關閉" }));
+    expect(dismissPostSuccessPower).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("workspace pages", () => {

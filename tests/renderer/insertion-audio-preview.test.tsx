@@ -116,6 +116,43 @@ function fixture(): ProjectManifest {
 }
 
 describe("enlarged insertion audio preview", () => {
+  it("waits the photo sound delay before the sound, but not before the music", async () => {
+    const preview = { assetId: photo.id, variant: "IMAGE_PREVIEW", url: "preview-media://asset/photo" };
+    const api = { ensureMetadata: async () => photo, ensurePreview: async () => preview, cancelPreview: vi.fn() };
+    Object.defineProperty(window, "sourceApp", { configurable: true, value: api });
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
+    const { container } = render(
+      <PreviewModal
+        asset={photo}
+        project={{ ...fixture(), photoSoundDelayMs: 400 }}
+        {...{ onClose: vi.fn(), onAssetUpdated: vi.fn(), onProjectUpdated: vi.fn() }}
+        {...{ onOpenExternal: vi.fn(), onOpenIntro: vi.fn() }}
+      />,
+    );
+    await screen.findByRole("img", { name: photo.fileName });
+    const selector = screen.getByRole("combobox", { name: "選擇插入實例混音" });
+    fireEvent.change(selector, { target: { value: "insert-photo" } });
+    const listen = await screen.findByRole("button", { name: /試聽這個照片實例/ });
+    const played = () => play.mock.contexts.map((item) => (item as HTMLAudioElement).getAttribute("src"));
+    const music = "preview-media://bgm/music";
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(listen);
+      vi.advanceTimersByTime(399);
+      expect(played()).toEqual([music]);
+      vi.advanceTimersByTime(1);
+      expect(played()).toEqual([music, container.querySelector("audio")!.getAttribute("src")]);
+      fireEvent.click(listen);
+      fireEvent.change(selector, { target: { value: "" } });
+      vi.advanceTimersByTime(1_000);
+      expect(played()).toHaveLength(3);
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
+  });
+
   it("does not guess an occurrence and lets the user select the exact canonical instance", async () => {
     const project = fixture();
     const api = {

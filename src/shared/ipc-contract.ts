@@ -39,6 +39,7 @@ import type {
   IntroAnalysisProgress,
   IntroSuggestion,
   MainExclusionRange,
+  MainStartCardOptions,
   MainStartCueSettings,
   MaterialSubtitleAnalysisRequest,
   MusicSuggestionRequest,
@@ -52,6 +53,7 @@ import type {
   RenderCheckpointRemapRequest,
   RenderTempLocationConfig,
   RenderTempLocationStatus,
+  ShortsFraming,
   SortMode,
   SubtitleAiCheckAction,
   SubtitleAiCheckProgress,
@@ -85,6 +87,7 @@ interface IpcInvokeContract {
   "app:get-info": { args: []; result: Api<"getAppInfo"> };
   "power-action:get-status": { args: []; result: Api<"getPostSuccessPowerStatus"> };
   "power-action:cancel": { args: []; result: Api<"cancelPostSuccessPower"> };
+  "power-action:dismiss": { args: []; result: Api<"dismissPostSuccessPower"> };
   "voice-model:get-status": { args: []; result: Api<"getVoiceModelStatus"> };
   "voice-model:install": { args: []; result: Api<"installVoiceModel"> };
   "agent-control:get-status": { args: []; result: Api<"getAgentControlStatus"> };
@@ -131,17 +134,20 @@ interface IpcInvokeContract {
   "intro:set-segment-max-duration": { args: [durationMs: number]; result: Api<"setIntroSegmentMaxDuration"> };
   "project:set-color-settings": { args: [settings: ProjectColorSettings]; result: Api<"setProjectColorSettings"> };
   "project:set-watermark-settings": { args: [settings: WatermarkSettings]; result: Api<"setWatermarkSettings"> };
+  "project:set-shorts-framing": { args: [framing: ShortsFraming]; result: Api<"setShortsFraming"> };
   "intro:remove-segment": { args: [segmentId: string]; result: Api<"removeIntroSegment"> };
   "intro:restore-segment": { args: [segmentId: string]; result: Api<"restoreIntroSegment"> };
   "source:set-preview-range": { args: [assetId: string, inMs: number, outMs: number]; result: Api<"setPreviewRange"> };
   "source:set-image-duration": { args: [assetId: string, durationMs: number]; result: Api<"setImageDuration"> };
   "source:set-photo-sound": { args: [assetId: string, enabled: boolean]; result: Api<"setPhotoSoundEnabled"> };
+  "project:set-photo-sound-delay": { args: [delayMs: number]; result: Api<"setPhotoSoundDelay"> };
   "photo-sound:get-state": { args: []; result: Api<"getPhotoSoundState"> };
   "photo-sound:choose": { args: []; result: Api<"choosePhotoSound"> };
   "photo-sound:use-default": { args: []; result: Api<"useDefaultPhotoSound"> };
   "source:set-dub-with-bgm": { args: [assetId: string, enabled: boolean]; result: Api<"setDubWithBgm"> };
   "main:set-audio-gates": { args: [assetId: string, gates: AudioTrackGates]; result: Api<"setMainAudioGates"> };
   "main:set-start-cue": { args: [settings: MainStartCueSettings]; result: Api<"setMainStartCue"> };
+  "main:preview-start-card": { args: [card: MainStartCardOptions]; result: Api<"previewMainStartCard"> };
   "main:add-media-insertion": {
     args: [
       anchorVideoAssetId: string,
@@ -199,6 +205,7 @@ interface IpcInvokeContract {
   "remote-control:prepare-render": { args: [request: ConcatRenderRequest]; result: Api<"prepareRemoteRender"> };
   "remote-control:clear-prepared-render": { args: []; result: Api<"clearRemotePreparedRender"> };
   "concat:resume-offer": { args: []; result: Api<"getConcatRenderResumeOffer"> };
+  "concat:latest-diagnostic-log": { args: []; result: Api<"getLatestConcatDiagnosticLog"> };
   "concat:analyze-resume": { args: [checkpointId: string]; result: Api<"analyzeConcatRenderResume"> };
   "concat:analyze-resume-storage": { args: [checkpointId: string]; result: Api<"analyzeConcatRenderStorage"> };
   "concat:execute-resume-storage-plan": {
@@ -363,6 +370,7 @@ export const IPC_CHANNELS = {
   "app:get-info": "handle",
   "power-action:get-status": "handle",
   "power-action:cancel": "handle",
+  "power-action:dismiss": "handle",
   "voice-model:get-status": "handle",
   "voice-model:install": "handle",
   "agent-control:get-status": "handle",
@@ -406,17 +414,20 @@ export const IPC_CHANNELS = {
   "intro:set-segment-max-duration": "project",
   "project:set-color-settings": "project",
   "project:set-watermark-settings": "project",
+  "project:set-shorts-framing": "project",
   "intro:remove-segment": "project",
   "intro:restore-segment": "project",
   "source:set-preview-range": "project",
   "source:set-image-duration": "project",
   "source:set-photo-sound": "project",
+  "project:set-photo-sound-delay": "project",
   "photo-sound:get-state": "handle",
   "photo-sound:choose": "handle",
   "photo-sound:use-default": "handle",
   "source:set-dub-with-bgm": "project",
   "main:set-audio-gates": "project",
   "main:set-start-cue": "project",
+  "main:preview-start-card": "handle",
   "main:add-media-insertion": "project",
   "main:update-media-insertion": "project",
   "insertion-audio:set": "project",
@@ -448,6 +459,7 @@ export const IPC_CHANNELS = {
   "remote-control:prepare-render": "handle",
   "remote-control:clear-prepared-render": "handle",
   "concat:resume-offer": "project",
+  "concat:latest-diagnostic-log": "handle",
   "concat:analyze-resume": "project",
   "concat:analyze-resume-storage": "project",
   "concat:execute-resume-storage-plan": "handle",

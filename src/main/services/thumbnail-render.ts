@@ -5,6 +5,7 @@ import path from "node:path";
 import type { SourceAsset, ThumbnailCandidate } from "../../shared/domain";
 import { finalizePartialOutput } from "./atomic-output";
 import { asBackgroundChild, registerChild } from "./child-registry";
+import { escapeFfmpegFilterPath } from "./subtitle-burn-in";
 import { assertOutputPathNotProtected, type ProtectedPathEntry } from "./protected-output-path";
 
 export interface ThumbnailRenderOptions {
@@ -17,9 +18,6 @@ export interface ThumbnailRenderOptions {
   readablePath?: string;
 }
 
-function escapeFilterPath(value: string): string {
-  return value.replace(/\\/g, "\\\\").replace(/:/g, "\\:").replace(/'/g, "\\'");
-}
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 function fontPath(): string {
   return path.join(process.env.WINDIR || "C:\\Windows", "Fonts", "msjh.ttc");
@@ -79,7 +77,7 @@ export async function renderThumbnail(
         : "";
     const textColor = HEX_COLOR.test(candidate.style.textColor) ? candidate.style.textColor : "#FFFFFF";
     const text = literalText.trim()
-      ? `,drawtext=fontfile='${escapeFilterPath(fontPath())}':textfile='${escapeFilterPath(textPath)}':expansion=none:fontcolor=${textColor}:fontsize=${Math.max(18, Math.min(180, Math.round(candidate.style.fontSizePx)))}:borderw=${Math.max(0, Math.min(12, Math.round(candidate.style.outlineWidthPx)))}:bordercolor=black:x=w*${Math.max(0, Math.min(100, candidate.style.textXPercent)) / 100}-text_w/2:y=h*${Math.max(0, Math.min(100, candidate.style.textYPercent)) / 100}-text_h/2`
+      ? `,drawtext=fontfile='${escapeFfmpegFilterPath(fontPath())}':textfile='${escapeFfmpegFilterPath(textPath)}':expansion=none:fontcolor=${textColor}:fontsize=${Math.max(18, Math.min(180, Math.round(candidate.style.fontSizePx)))}:borderw=${Math.max(0, Math.min(12, Math.round(candidate.style.outlineWidthPx)))}:bordercolor=black:x=w*${Math.max(0, Math.min(100, candidate.style.textXPercent)) / 100}-text_w/2:y=h*${Math.max(0, Math.min(100, candidate.style.textYPercent)) / 100}-text_h/2`
       : "";
     const args = [
       "-y",

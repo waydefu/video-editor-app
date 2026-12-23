@@ -1,9 +1,10 @@
 import type { SourceAsset } from "../../shared/domain";
 import { scaledJobTimeoutMs } from "./job-timeout";
 import { runProcess } from "./process-runner";
+import { pictureReadArguments, soundOnClipTime } from "./source-sound";
 import { TaskPool } from "./task-pool";
 
-const SILENCE_ANALYZER_VERSION = "clip-volume-v1";
+const SILENCE_ANALYZER_VERSION = "clip-volume-v2";
 const SILENCE_MAX_VOLUME_THRESHOLD_DB = -50;
 
 export type SilenceProcessRunner = typeof runProcess;
@@ -126,6 +127,7 @@ export class ClipSilenceDetector implements SilenceDetector {
 
   private async measure(asset: SourceAsset, startMs: number, durationMs: number, signal?: AbortSignal) {
     const nullOutput = process.platform === "win32" ? "NUL" : "/dev/null";
+    const seconds = (durationMs / 1000).toFixed(3);
     const { stderr } = await this.runner(
       this.ffmpegExecutable,
       [
@@ -135,20 +137,18 @@ export class ClipSilenceDetector implements SilenceDetector {
         "info",
         "-ss",
         (startMs / 1000).toFixed(3),
+        "-t",
+        seconds,
         "-i",
         asset.sourcePath,
-        "-t",
-        (durationMs / 1000).toFixed(3),
         "-map",
         "0:a:0",
-        "-vn",
-        "-sn",
-        "-dn",
         "-af",
-        "volumedetect",
+        `${soundOnClipTime()},apad,atrim=duration=${seconds},volumedetect`,
         "-f",
         "null",
         nullOutput,
+        ...pictureReadArguments(asset.sourcePath),
       ],
       signal,
       { timeoutMs: scaledJobTimeoutMs(durationMs) },

@@ -101,6 +101,10 @@ export function useClipEditing({ asset, onShowFrame, onAssetUpdated, onProjectUp
     }
   };
 
+  /** Not caught here: the sound picker shows the error next to its slider. */
+  const changePhotoSoundDelay = async (delayMs: number) =>
+    onProjectUpdated(await window.sourceApp.setPhotoSoundDelay(delayMs));
+
   const changeDubWithBgm = async (enabled: boolean) => {
     setDubBusy(true);
     setError(undefined);
@@ -140,6 +144,7 @@ export function useClipEditing({ asset, onShowFrame, onAssetUpdated, onProjectUp
     changeImageDuration,
     photoSoundBusy,
     changePhotoSound,
+    changePhotoSoundDelay,
     dubBusy,
     changeDubWithBgm,
     photoAnalysisEnabled,

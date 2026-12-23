@@ -115,6 +115,19 @@ describe("buildTimelineOverview start card", () => {
     expect(film("HARD_CUT").main[0].startMs).toBe(9000);
   });
 
+  it("shows every filled line over the clip the output uses as background", () => {
+    const model = (update: Partial<MainStartCardOptions>) =>
+      buildTimelineOverview(project, { prependIntro: true, mainStartCard: { ...card, ...update } }).startCard!;
+    expect(model({ line3: "", line4: "第四行" }).textLines).toEqual(["漫步", "開始", "第四行"]);
+    const [intro] = project.introSegments;
+    const [main] = buildTimelineOverview(project).main;
+    expect(model({}).card?.background).toEqual({ assetId: main.sourceId, atMs: main.sourceInMs });
+    expect(model({ backgroundIntroSegmentId: intro.id }).card?.background).toEqual({
+      assetId: intro.assetId,
+      atMs: intro.inMs,
+    });
+  });
+
   it("leaves the intro out when the output does", () => {
     const model = film("DISSOLVE", false);
     expect(model.intro).toEqual([]);

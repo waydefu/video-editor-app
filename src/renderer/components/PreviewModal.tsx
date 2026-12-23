@@ -25,6 +25,7 @@ import { SafeDefaultButton } from "./SafeDefaultButton";
 import { buildInsertionAudioPlan } from "../../shared/insertion-audio-plan";
 import { useConfirm } from "../ui/ConfirmProvider";
 import { userErrorMessage } from "../user-error";
+import { useDelayedStart } from "../film/delayed-start";
 import { useSoundUrls } from "../film/sound-urls";
 
 function formatPlayerTime(milliseconds: number): string {
@@ -97,6 +98,8 @@ export function PreviewModal({
   const videoRef = useRef<HTMLVideoElement>(null);
   const backgroundVideoRef = useRef<HTMLVideoElement>(null);
   const insertionSfxRef = useRef<HTMLAudioElement>(null);
+  const delayedSfx = useDelayedStart();
+  useEffect(() => delayedSfx.cancel, [delayedSfx, selectedAudioInstanceId]);
   const insertionBgmRef = useRef<HTMLAudioElement>(null);
   const variant = asset.kind === "VIDEO" ? "VIDEO_PROXY" : "IMAGE_PREVIEW";
   const durationMs = asset.mediaInfo?.durationMs ?? 0;
@@ -142,12 +145,16 @@ export function PreviewModal({
       if (shouldPlay) void bgm.play().catch(() => undefined);
       else bgm.pause();
     }
+    if (!shouldPlay) delayedSfx.cancel();
     const sfx = insertionSfxRef.current;
     if (sfx && selectedAudioItem?.sfxEnabled) {
       sfx.volume = Math.max(0, Math.min(1, (selectedAudioItem.sfxVolumePercent ?? 70) / 100));
       if (shouldPlay && restart) {
-        sfx.currentTime = 0;
-        void sfx.play().catch(() => undefined);
+        sfx.pause();
+        delayedSfx.start(() => {
+          sfx.currentTime = 0;
+          void sfx.play().catch(() => undefined);
+        }, selectedAudioItem.sfxDelayMs);
       } else if (!shouldPlay) sfx.pause();
     }
   };

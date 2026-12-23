@@ -10,7 +10,7 @@ import { buildInsertionAudioPlan } from "../../shared/insertion-audio-plan";
 import { photoSoundKey, type PhotoSoundSource } from "./photo-sound";
 import { buildTimelinePlan } from "../../shared/timeline-plan";
 
-const SUBTITLE_INTRO_PREVIEWER_VERSION = "subtitle-intro-480p-v3";
+const SUBTITLE_INTRO_PREVIEWER_VERSION = "subtitle-intro-480p-v4";
 
 interface PreviewMarker {
   cacheKey: string;
@@ -100,6 +100,7 @@ export class SubtitlePreviewService {
           bgmState,
           sourceState,
           transitionSeconds: project.timelineTransitionSeconds,
+          photoSoundDelayMs: project.photoSoundDelayMs,
           canonicalMainTimelineDurationMs: buildTimelinePlan(project).durationMs,
           ...photoSoundKey(buildInsertionAudioPlan(project, { purpose: "INTRO", includeBgm }), photoSound),
         }),

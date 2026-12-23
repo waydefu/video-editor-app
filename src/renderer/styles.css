@@ -14,6 +14,7 @@
 @import "./styles/publish.css";
 @import "./styles/bgm-studio.css";
 @import "./styles/concat-render.css";
+@import "./styles/render-diagnostic-log.css";
 @import "./styles/youtube-output.css";
 @import "./styles/photo-insertion.css";
 @import "./styles/intro-studio.css";

@@ -259,6 +259,12 @@
   background: transparent;
   cursor: pointer;
 }
+.bgm-track__unsaved {
+  font-size: var(--fs-xs);
+}
+.bgm-track__error {
+  margin: 10px 0 0;
+}
 .bgm-file-actions,
 .bgm-reference-actions {
   display: flex;

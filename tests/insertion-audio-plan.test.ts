@@ -499,3 +499,62 @@ describe("canonical insertion audio plan", () => {
     });
   });
 });
+
+describe("photo sound delay", () => {
+  const card = {
+    durationSeconds: 4,
+    line1: "",
+    line2: "",
+    line1FontSize1080p: 114,
+    line2FontSize1080p: 90,
+    lineGap1080p: 122,
+    overlayOpacityPercent: 62,
+    transitionStyle: "HARD_CUT" as const,
+  };
+  const segment = (assetId: string, outMs: number) => ({
+    ...{ id: `intro-${assetId}`, assetId, fileName: assetId, inMs: 0, outMs, score: 1, reasons: [] },
+    insertionAudio: audio("music", true),
+  });
+  const withPhotos = () => {
+    const project = fixture();
+    project.introSegments = [segment("a", 3_000), segment("b", 4_000)];
+    return project;
+  };
+  const outputs = {
+    CONCAT: { purpose: "CONCAT", prependIntro: true, mainStartCard: card },
+    INTRO: { purpose: "INTRO" },
+    "SHORTS from the intro": {
+      ...{ purpose: "SHORTS", shortsSource: "INTRO" },
+      clipSelections: [{ assetId: "a", inMs: 0, outMs: 3_000, introSegmentId: "intro-a" }],
+    },
+    "SHORTS from the main film": {
+      ...{ purpose: "SHORTS", shortsSource: "MAIN" },
+      clipSelections: [{ assetId: "a", inMs: 0, outMs: 3_000, mediaInsertionId: "i-a" }],
+    },
+  } as unknown as Record<string, Parameters<typeof buildInsertionAudioPlan>[1]>;
+
+  it.each(Object.entries(outputs))("moves only the camera sound in %s, and nothing at 0", (_name, options) => {
+    const before = buildInsertionAudioPlan(withPhotos(), options);
+    expect(before.sfxEvents.some((event) => event.source === "PACKAGED_SHUTTER")).toBe(true);
+    expect(JSON.stringify(before)).not.toContain("sfxDelayMs");
+    expect(buildInsertionAudioPlan({ ...withPhotos(), photoSoundDelayMs: 0 }, options)).toEqual(before);
+
+    const after = buildInsertionAudioPlan({ ...withPhotos(), photoSoundDelayMs: 500 }, options);
+    expect(after.sfxEvents).toEqual(
+      before.sfxEvents.map((event) =>
+        event.source === "PACKAGED_SHUTTER" ? { ...event, timelineStartMs: event.timelineStartMs + 500 } : event,
+      ),
+    );
+    expect(after.items.map(({ sfxDelayMs: _delay, ...item }) => item)).toEqual(before.items);
+    expect(after.bgmRanges).toEqual(before.bgmRanges);
+    expect(after.timelineDurationMs).toBe(before.timelineDurationMs);
+  });
+
+  it("starts no later than the fade-out of a very short photo", () => {
+    const project = { ...withPhotos(), photoSoundDelayMs: 1_500 };
+    project.introSegments = [segment("a", 1_000), segment("b", 3_000)];
+    const plan = buildInsertionAudioPlan(project, { purpose: "INTRO", transitionSeconds: 0.3 });
+    expect(plan.items.map((item) => item.sfxDelayMs)).toEqual([700, 1_500]);
+    expect(plan.sfxEvents.map((event) => event.timelineStartMs)).toEqual([700, 700 + 1_500]);
+  });
+});

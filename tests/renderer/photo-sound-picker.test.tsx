@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { PhotoSoundMissingNotice, PhotoSoundPicker } from "../../src/renderer/components/PhotoSoundPicker";
 import { PreviewStage } from "../../src/renderer/components/intro-studio/PreviewStage";
@@ -59,6 +59,46 @@ it("says when the original is not there to go back to, and when a sound is long"
   render(<PhotoSoundPicker />);
   expect(await screen.findByRole("button", { name: "改回原本的快門聲" })).toBeDisabled();
   expect(screen.getByText(/這個音效長 95 秒/)).toBeInTheDocument();
+});
+
+it("saves the delay once per drag, and shows the stored value again when nothing was saved", async () => {
+  mockApp(original);
+  const save = vi.fn(async (_delayMs: number) => undefined);
+  const { rerender } = render(<PhotoSoundPicker delay={{ save }} />);
+  await screen.findByText(/原本的相機快門聲/);
+  const slider = screen.getByRole("slider", { name: "拍照音效延後" });
+  for (const value of ["0.1", "0.2", "0.35"]) fireEvent.change(slider, { target: { value } });
+  expect(screen.getByText("拍照音效延後 0.35 秒")).toBeInTheDocument();
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.pointerUp(slider);
+  fireEvent.blur(slider);
+  expect(save.mock.calls).toEqual([[350]]);
+  expect(await screen.findByText("拍照音效延後 0.00 秒")).toBeInTheDocument();
+
+  rerender(<PhotoSoundPicker delay={{ valueMs: 350, save }} />);
+  expect(slider).toHaveValue("0.35");
+  fireEvent.keyUp(slider);
+  expect(save).toHaveBeenCalledTimes(1);
+  save.mockRejectedValueOnce(new Error("存不進去"));
+  fireEvent.change(slider, { target: { value: "1.5" } });
+  fireEvent.pointerUp(slider);
+  expect(await screen.findByRole("alert")).toHaveTextContent("存不進去");
+  expect(slider).toHaveValue("0.35");
+});
+
+it("keeps the last choice when the handle is moved back while the previous one is still being saved", async () => {
+  mockApp(original);
+  let finish = () => {};
+  const save = vi.fn((_delayMs: number) => new Promise<void>((resolve) => (finish = resolve)));
+  render(<PhotoSoundPicker delay={{ save }} />);
+  await screen.findByText(/原本的相機快門聲/);
+  const slider = screen.getByRole("slider", { name: "拍照音效延後" });
+  for (const value of ["0.5", "0"]) {
+    fireEvent.change(slider, { target: { value } });
+    fireEvent.pointerUp(slider);
+  }
+  expect(save.mock.calls).toEqual([[500], [0]]);
+  await act(async () => finish());
 });
 
 it("warns before an export only while its photos would be silent", async () => {

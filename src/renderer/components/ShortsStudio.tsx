@@ -7,11 +7,17 @@ import type {
   OutputSelection,
   PreviewResolution,
   ProjectManifest,
+  RenderVideoCodec,
+  ShortsFraming,
+  SourceAsset,
 } from "../../shared/domain";
-import { DEFAULT_AUDIO_PROTECTION_OPTIONS } from "../../shared/domain";
+import { DEFAULT_AUDIO_PROTECTION_OPTIONS, MAX_IMAGE_DURATION_MS, MIN_IMAGE_DURATION_MS } from "../../shared/domain";
+import { buildRenderItems, outputBlocker } from "../../shared/render-request";
+import { normalizeShortsFraming } from "../../shared/shorts-framing";
 import { formatBytes, formatDuration } from "../format";
 import { buildInsertionAudioPlan } from "../../shared/insertion-audio-plan";
 import { AudioProtectionSettings } from "./AudioProtectionSettings";
+import { ShortsCropFrame } from "./ShortsCropFrame";
 import { PhotoSoundMissingNotice } from "./PhotoSoundPicker";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { Modal } from "../ui/Modal";
@@ -27,11 +33,44 @@ interface Props {
 /** formatDuration shows an em dash for 0; a range start of 0 should read 0:00. */
 const clock = (ms: number) => (ms > 0 ? formatDuration(ms) : "0:00");
 
-export function ShortsStudio({ project, onClose }: Props) {
+/** The first clip problem that the render would refuse, told before the button is pressed. */
+function clipBlocker(
+  project: ProjectManifest,
+  segments: IntroSuggestion[],
+  assets: ReadonlyMap<string, SourceAsset>,
+): string | undefined {
+  for (const segment of segments) {
+    const asset = assets.get(segment.assetId);
+    if (asset?.metadataState === "FAILED")
+      return `「${asset.fileName}」無法讀取：${asset.metadataError ?? "請確認檔案還在原位置且格式受支援"}`;
+    const durationMs = segment.outMs - segment.inMs;
+    if (asset?.kind === "IMAGE" && (durationMs < MIN_IMAGE_DURATION_MS || durationMs > MAX_IMAGE_DURATION_MS))
+      return `照片「${asset.fileName}」目前 ${(durationMs / 1000).toFixed(1)} 秒，須為 ${MIN_IMAGE_DURATION_MS / 1000}～${MAX_IMAGE_DURATION_MS / 1000} 秒。請到片頭頁調整，或在這裡排除`;
+  }
+  return outputBlocker({
+    project,
+    isMain: false,
+    renderItems: buildRenderItems({
+      assets: project.sources,
+      effectiveIntroClips: segments,
+      isIntro: true,
+      isMain: false,
+      mainClips: undefined,
+      prependIntro: false,
+    }),
+    transitionSeconds: 0.3,
+    generatesStartCard: false,
+  });
+}
+
+export function ShortsStudio({ project, onProjectUpdated, onClose }: Props) {
   const confirm = useConfirm();
   const captureOperation = useProjectOperationLifetime(project.id);
   const [segments, setSegments] = useState<IntroSuggestion[]>(() => structuredClone(project.introSegments));
-  const [limit, setLimit] = useState<60 | 180>(60);
+  const [framing, setFraming] = useState<ShortsFraming>(() => normalizeShortsFraming(project.shortsFraming));
+  const cropRef = useRef<HTMLDivElement>(null);
+  const [previewSegmentId, setPreviewSegmentId] = useState<string>();
+  const [videoCodec, setVideoCodec] = useState<RenderVideoCodec>("H265_QSV");
   const bgmChoices = useMemo(
     () => project.bgmTracks.filter((track) => track.resolutionStatus !== "NEEDS_LOCAL_FILE" && track.sourcePath),
     [project.bgmTracks],
@@ -57,7 +96,11 @@ export function ShortsStudio({ project, onClose }: Props) {
   const [checkingEstimate, setCheckingEstimate] = useState(false);
   const checking = preparing || checkingEstimate;
   const outputRequest = useRef(0);
-  const [error, setError] = useState<string>();
+  /** A failed action. Only the next start clears it: a new estimate must not hide why the last render failed. */
+  const [actionError, setActionError] = useState<string>();
+  const [framingError, setFramingError] = useState<string>();
+  const [outputError, setOutputError] = useState<string>();
+  const [estimateError, setEstimateError] = useState<string>();
   const [output, setOutput] = useState<OutputSelection>();
   const [estimate, setEstimate] = useState<ConcatRenderEstimate>();
   const [result, setResult] = useState<{ jobId: string; outputPath: string; sizeBytes: number }>();
@@ -72,12 +115,12 @@ export function ShortsStudio({ project, onClose }: Props) {
     setPreparing(true);
     setOutput(undefined);
     setEstimate(undefined);
-    setError(undefined);
+    setOutputError(undefined);
     try {
-      const next = await window.sourceApp.prepareConcatOutput(`SceneryWalker_Shorts_${limit}s.mp4`);
+      const next = await window.sourceApp.prepareConcatOutput("SceneryWalker_Shorts.mp4");
       if (revision === outputRequest.current) setOutput(next);
     } catch (reason) {
-      if (revision === outputRequest.current) setError(userErrorMessage(reason));
+      if (revision === outputRequest.current) setOutputError(userErrorMessage(reason));
     } finally {
       if (revision === outputRequest.current) setPreparing(false);
     }
@@ -88,7 +131,21 @@ export function ShortsStudio({ project, onClose }: Props) {
     return () => {
       outputRequest.current += 1;
     };
-  }, [limit]);
+  }, []);
+
+  const commitFraming = (next: ShortsFraming) => {
+    const isCurrent = captureOperation();
+    void window.sourceApp
+      .setShortsFraming(next)
+      .then((updated) => {
+        if (!isCurrent()) return;
+        setFramingError(undefined);
+        onProjectUpdated(updated);
+      })
+      .catch((reason: unknown) => {
+        if (isCurrent()) setFramingError(`畫面範圍沒有存到專案：${userErrorMessage(reason)}`);
+      });
+  };
 
   useEffect(() => {
     void window.sourceApp
@@ -99,17 +156,18 @@ export function ShortsStudio({ project, onClose }: Props) {
           ...(preferences.renderDefaults.audioProtection ?? {}),
         });
       })
-      .catch((reason: unknown) => setError(userErrorMessage(reason)));
+      .catch((reason: unknown) => setActionError(userErrorMessage(reason)));
   }, []);
 
   const updateAudioProtection = (next: AudioProtectionOptions) => {
     setAudioProtection(next);
     void window.sourceApp
       .updateUserPreferences({ renderDefaults: { audioProtection: next } })
-      .catch((reason: unknown) => setError(userErrorMessage(reason)));
+      .catch((reason: unknown) => setActionError(userErrorMessage(reason)));
   };
 
   useEffect(() => {
+    setEstimateError(undefined);
     if (!output || !window.sourceApp.estimateConcatRender || durationMs <= 0) {
       setEstimate(undefined);
       setCheckingEstimate(false);
@@ -122,7 +180,7 @@ export function ShortsStudio({ project, onClose }: Props) {
         outputToken: output.token,
         expectedDurationMs: durationMs,
         resolution,
-        videoCodec: "H265_QSV",
+        videoCodec,
         lowMemorySegmented,
         orderedAssetIds: segments.map((item) => item.assetId),
         clipSelections: segments.map((item) => ({
@@ -134,13 +192,12 @@ export function ShortsStudio({ project, onClose }: Props) {
         transitionSeconds: 0.3,
       })
       .then((value) => {
-        if (active) {
-          setEstimate(value);
-          setError(value.canRender ? undefined : value.warning);
-        }
+        if (active) setEstimate(value);
       })
       .catch((reason: unknown) => {
-        if (active) setError(userErrorMessage(reason));
+        if (!active) return;
+        setEstimate(undefined);
+        setEstimateError(userErrorMessage(reason));
       })
       .finally(() => {
         if (active) setCheckingEstimate(false);
@@ -148,7 +205,26 @@ export function ShortsStudio({ project, onClose }: Props) {
     return () => {
       active = false;
     };
-  }, [durationMs, lowMemorySegmented, output?.token, resolution, segments]);
+  }, [durationMs, lowMemorySegmented, output?.token, resolution, segments, videoCodec]);
+
+  const encoder = estimate?.hardwareCapabilities?.encoders.find((item) => item.videoCodec === videoCodec);
+  const encoderUnavailable = encoder?.available === false;
+  // What these depend on can change while the dialog is open: a busy GPU, a full disk, a missing folder.
+  const canCheckAgain = !output || encoderUnavailable || estimate?.canRender === false;
+  const blockedReason =
+    busy || checking
+      ? undefined
+      : !segments.length
+        ? "沒有可輸出的片段，請先到片頭頁確認片段"
+        : !output
+          ? `無法取得輸出位置${outputError ? `：${outputError}` : ""}`
+          : (clipBlocker(project, segments, assets) ??
+            (encoderUnavailable
+              ? `這台電腦目前不能用 ${videoCodec === "H265" ? "CPU" : "Intel GPU"} 輸出 H.265${encoder.failureReason ? `：${encoder.failureReason}` : ""}`
+              : estimate?.canRender === false
+                ? (estimate.warning ?? "資源檢查未通過")
+                : undefined));
+  const previewSegment = segments.find((item) => item.id === previewSegmentId) ?? segments[0];
 
   const move = (index: number, delta: number) => {
     const next = [...segments];
@@ -162,7 +238,7 @@ export function ShortsStudio({ project, onClose }: Props) {
     if (!output || busy || checking) return;
     const isCurrent = captureOperation();
     setBusy(true);
-    setError(undefined);
+    setActionError(undefined);
     setResult(undefined);
     try {
       if (window.sourceApp.estimateConcatRender) {
@@ -170,7 +246,7 @@ export function ShortsStudio({ project, onClose }: Props) {
           outputToken: output.token,
           expectedDurationMs: durationMs,
           resolution,
-          videoCodec: "H265_QSV",
+          videoCodec,
           lowMemorySegmented,
           orderedAssetIds: segments.map((item) => item.assetId),
           clipSelections: segments.map((item) => ({
@@ -183,10 +259,7 @@ export function ShortsStudio({ project, onClose }: Props) {
         });
         if (!isCurrent()) return;
         setEstimate(latest);
-        if (!latest.canRender) {
-          setError(latest.warning);
-          return;
-        }
+        if (!latest.canRender) return;
         const selectedWarnings = lowMemorySegmented
           ? latest.modeEstimates?.lowMemory.warnings
           : latest.modeEstimates?.normal.warnings;
@@ -213,13 +286,13 @@ export function ShortsStudio({ project, onClose }: Props) {
         })),
         transitionSeconds: 0.3,
         resolution,
-        videoCodec: "H265_QSV",
+        videoCodec,
         lowMemorySegmented,
         resourceWarningAcknowledged: true,
         purpose: "SHORTS",
         shortsSource: "INTRO",
         shortsPortrait: true,
-        shortsMaxDurationSec: limit,
+        shortsFraming: framing,
         prependIntro: false,
         includeBgm: Boolean(shortsBgm),
         ...(shortsBgm ? { shortsBgm } : {}),
@@ -233,12 +306,13 @@ export function ShortsStudio({ project, onClose }: Props) {
     } catch (reason) {
       if (!isCurrent()) return;
       void prepareOutput();
-      setError(userErrorMessage(reason));
+      setActionError(userErrorMessage(reason));
     } finally {
       setBusy(false);
     }
   };
 
+  const shownError = actionError ?? framingError;
   const startLabel = busy
     ? "輸出中…"
     : checking
@@ -250,15 +324,38 @@ export function ShortsStudio({ project, onClose }: Props) {
       className="shorts-frame"
       ariaLabel="製作 Shorts"
       title="製作 Shorts"
-      subtitle="只複製目前已確認片頭片段的選擇與順序，不改動原本片頭。直式輸出保留比例，橫式素材使用同源模糊背景。"
+      subtitle="只複製目前已確認片頭片段的選擇與順序，不改動原本片頭。可保留完整畫面加模糊背景，或裁切成 9:16 滿版。"
       onClose={onClose}
       onEscape={onClose}
       busy={busy}
       footer={
         <>
-          <p className="ui-modal__footer-note">
-            用途：Shorts。成品會列入共用輸出歷史；不會自動上傳，也不會改動來源檔。
-          </p>
+          {shownError && (
+            <p className="ui-modal__footer-note shorts-blocked-reason" role="alert">
+              {shownError}
+            </p>
+          )}
+          {blockedReason ? (
+            <p className="ui-modal__footer-note shorts-blocked-reason" role="status">
+              無法輸出：{blockedReason}
+            </p>
+          ) : (
+            !shownError && (
+              <p className="ui-modal__footer-note">
+                用途：Shorts。成品會列入共用輸出歷史；不會自動上傳，也不會改動來源檔。
+              </p>
+            )
+          )}
+          {blockedReason && canCheckAgain && segments.length > 0 && (
+            <button className="btn btn--secondary btn--md" type="button" onClick={() => void prepareOutput()}>
+              重試
+            </button>
+          )}
+          {blockedReason && encoderUnavailable && videoCodec !== "H265" && (
+            <button className="btn btn--secondary btn--md" type="button" onClick={() => setVideoCodec("H265")}>
+              改用 H.265 CPU（較慢）
+            </button>
+          )}
           <button className="btn btn--secondary btn--md" type="button" onClick={onClose}>
             完成
           </button>
@@ -266,14 +363,7 @@ export function ShortsStudio({ project, onClose }: Props) {
             className="btn btn--primary btn--md"
             type="button"
             aria-busy={busy || checking}
-            disabled={
-              busy ||
-              checking ||
-              !segments.length ||
-              durationMs > limit * 1000 ||
-              !output ||
-              estimate?.canRender === false
-            }
+            disabled={busy || checking || Boolean(blockedReason)}
             onClick={() => void start()}
           >
             {startLabel}
@@ -283,13 +373,6 @@ export function ShortsStudio({ project, onClose }: Props) {
     >
       <div className="shorts-body">
         <div className="shorts-options">
-          <label className="shorts-limit">
-            <span>長度上限</span>
-            <select disabled={busy} value={limit} onChange={(e) => setLimit(Number(e.target.value) as 60 | 180)}>
-              <option value={60}>60 秒（專案預設）</option>
-              <option value={180}>180 秒（明確選擇）</option>
-            </select>
-          </label>
           <fieldset className="render-choice-group compact-render-choice" aria-label="Shorts 輸出解析度">
             <legend>輸出解析度</legend>
             {(["1080P", "1440P"] as const).map((value) => (
@@ -326,6 +409,26 @@ export function ShortsStudio({ project, onClose }: Props) {
               一般模式
             </button>
           </fieldset>
+          <fieldset className="render-choice-group compact-render-choice" aria-label="Shorts 編碼方式">
+            <legend>編碼方式</legend>
+            {(
+              [
+                ["H265_QSV", "H.265 Intel GPU（預設）"],
+                ["H265", "H.265 CPU（較慢）"],
+              ] as const
+            ).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                className={`btn btn--secondary btn--md${videoCodec === value ? " is-selected" : ""}`}
+                disabled={busy}
+                aria-pressed={videoCodec === value}
+                onClick={() => setVideoCodec(value)}
+              >
+                {label}
+              </button>
+            ))}
+          </fieldset>
           <div className="shorts-bgm-row">
             <label>
               <span>背景配樂</span>
@@ -351,11 +454,24 @@ export function ShortsStudio({ project, onClose }: Props) {
                 />
               </label>
             )}
-            <span className={durationMs > limit * 1000 ? "inline-warning" : "inline-notice"}>
-              目前選定 {formatDuration(durationMs)}／{limit} 秒
+            <span className="inline-notice">
+              目前選定 {formatDuration(durationMs)}（不限長度）
+              {durationMs > 180_000 && "；超過 3 分鐘，平台可能不會列為 Shorts"}
             </span>
           </div>
         </div>
+        {previewSegment && (
+          <div ref={cropRef}>
+            <ShortsCropFrame
+              asset={assets.get(previewSegment.assetId)}
+              range={previewSegment}
+              value={framing}
+              disabled={busy}
+              onChange={setFraming}
+              onCommit={commitFraming}
+            />
+          </div>
+        )}
         <AudioProtectionSettings compact value={audioProtection} disabled={busy} onChange={updateAudioProtection} />
         {segments.length ? (
           <div className="shorts-segment-list">
@@ -373,6 +489,18 @@ export function ShortsStudio({ project, onClose }: Props) {
                     </span>
                   </div>
                   <div className="shorts-segment-actions">
+                    <button
+                      type="button"
+                      className="btn btn--quiet btn--sm"
+                      aria-pressed={previewSegment?.id === segment.id}
+                      disabled={busy}
+                      onClick={() => {
+                        setPreviewSegmentId(segment.id);
+                        cropRef.current?.scrollIntoView?.({ block: "nearest" });
+                      }}
+                    >
+                      預覽這段
+                    </button>
                     <button
                       type="button"
                       className="btn btn--quiet btn--icon btn--sm"
@@ -478,7 +606,9 @@ export function ShortsStudio({ project, onClose }: Props) {
               })}
             </div>
             {estimate.warning && <p className="render-preflight-warning">⚠ {estimate.warning}</p>}
-            <small>預設使用 H.265 Intel QSV GPU；開始前會再次檢查並保留至少 1 GB。</small>
+            <small>
+              使用 {videoCodec === "H265" ? "H.265 CPU" : "H.265 Intel QSV GPU"}；開始前會再次檢查並保留至少 1 GB。
+            </small>
           </section>
         )}
         {!busy && (
@@ -490,11 +620,7 @@ export function ShortsStudio({ project, onClose }: Props) {
             })}
           />
         )}
-        {error && (
-          <p className="inline-error" role="alert">
-            {error}
-          </p>
-        )}
+        {estimateError && <p className="inline-error">資源檢查沒有完成：{estimateError}</p>}
         {result && (
           <div className="concat-complete">
             <h3>Shorts 預覽已完成</h3>

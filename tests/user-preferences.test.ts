@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { DEFAULT_AUDIO_PROTECTION_OPTIONS } from "../src/shared/domain";
+import { DEFAULT_AUDIO_PROTECTION_OPTIONS, DEFAULT_MAIN_START_CARD_OPTIONS } from "../src/shared/domain";
 import {
   UserPreferencesStore,
   defaultRenderTempLocations,
@@ -209,6 +209,36 @@ describe("user preferences", () => {
       },
       musicSuggestionDefaults: { includeTikTokTrending: true, royaltyFreeOnly: true },
     });
+  });
+
+  it("keeps the start card's extra lines and fonts, and leaves a plain card as it was", async () => {
+    const dataRoot = await root();
+    const store = new UserPreferencesStore(dataRoot);
+    await store.initialize();
+    await store.update({ renderDefaults: { mainStartCard: { ...DEFAULT_MAIN_START_CARD_OPTIONS } } });
+    expect(Object.keys(store.snapshot().renderDefaults.mainStartCard).sort()).toEqual(
+      [...Object.keys(DEFAULT_MAIN_START_CARD_OPTIONS), "backgroundIntroSegmentId"].sort(),
+    );
+    const extended = {
+      ...DEFAULT_MAIN_START_CARD_OPTIONS,
+      line3: "第三天",
+      line4: "Day 3",
+      line3FontSize1080p: 72,
+      lineFonts: [{ chinese: "KAI" as const }, {}, { english: "SCRIPT" as const }],
+    };
+    await store.update({ renderDefaults: { mainStartCard: extended } });
+    const reopened = new UserPreferencesStore(dataRoot);
+    await reopened.initialize();
+    expect(reopened.snapshot().renderDefaults.mainStartCard).toEqual(extended);
+    await store.update({
+      renderDefaults: {
+        mainStartCard: { ...extended, line3: "", line4FontSize1080p: 900, lineFonts: [{ chinese: "COMIC" as never }] },
+      },
+    });
+    const cleaned = store.snapshot().renderDefaults.mainStartCard;
+    expect(cleaned).toMatchObject({ line4: "Day 3", line4FontSize1080p: 160 });
+    expect(cleaned).not.toHaveProperty("line3");
+    expect(cleaned).not.toHaveProperty("lineFonts");
   });
 
   it("remembers Chinese and spaced directories without retaining a selected filename", async () => {

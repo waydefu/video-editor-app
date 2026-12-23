@@ -33,6 +33,7 @@ interface ClipInspectorProps {
   insertionOccurrenceCount: number;
   outputRanges?: InspectorOutputRange[];
   outputRangeScopeLabel?: string;
+  photoSoundDelayMs?: number;
   /** Optional close button (drawer mode). */
   onClose?: () => void;
   onOpen(asset: SourceAsset): void;
@@ -78,6 +79,7 @@ export function ClipInspector({
   mediaInsertions,
   availableMediaCount,
   insertionOccurrenceCount,
+  photoSoundDelayMs,
   outputRanges,
   outputRangeScopeLabel,
   onClose,
@@ -307,7 +309,9 @@ export function ClipInspector({
                 <small>這張照片出現時播放 · 音量 70%</small>
               </span>
             </label>
-            {asset.photoSoundEnabled !== false && <PhotoSoundPicker />}
+            {asset.photoSoundEnabled !== false && (
+              <PhotoSoundPicker delay={{ valueMs: photoSoundDelayMs, save: editing.changePhotoSoundDelay }} />
+            )}
           </Section>
         )}
 

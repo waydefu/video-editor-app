@@ -104,3 +104,35 @@ export function applyGridOutputIncludeIntro(
 ): void {
   applyFlag(value, storage, GRID_OUTPUT_INCLUDE_INTRO_KEY);
 }
+
+const COLUMN_SPLIT_KEY_PREFIX = "scenerywalker.column-split.v1.";
+export const COLUMN_SPLIT_MIN = 0.05;
+export const COLUMN_SPLIT_MAX = 0.95;
+
+/** Left column's share (0-1) of a two-column page, as dragged by the user; undefined = the page's default widths. */
+export function readColumnSplit(
+  pageId: string,
+  storage: Pick<Storage, "getItem"> = window.localStorage,
+): number | undefined {
+  try {
+    const raw = storage.getItem(COLUMN_SPLIT_KEY_PREFIX + pageId);
+    const parsed = raw === null ? Number.NaN : Number(raw);
+    return parsed >= COLUMN_SPLIT_MIN && parsed <= COLUMN_SPLIT_MAX ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Passing undefined goes back to the page's default widths. */
+export function applyColumnSplit(
+  pageId: string,
+  fraction: number | undefined,
+  storage: Pick<Storage, "setItem" | "removeItem"> = window.localStorage,
+): void {
+  try {
+    if (fraction === undefined) storage.removeItem(COLUMN_SPLIT_KEY_PREFIX + pageId);
+    else storage.setItem(COLUMN_SPLIT_KEY_PREFIX + pageId, fraction.toFixed(4));
+  } catch {
+    // The widths still apply until the page is left if persistent storage is unavailable.
+  }
+}

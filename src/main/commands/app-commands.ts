@@ -77,6 +77,7 @@ function describeProject(project: ProjectManifest) {
     updatedAt: project.updatedAt,
     outputDurationMs: plan.durationMs,
     transitionSeconds: project.timelineTransitionSeconds,
+    photoSoundDelayMs: project.photoSoundDelayMs ?? 0,
     clips: project.timelineOrder.filter((id) => !excluded.has(id)).map(describe),
     pendingClips: project.pendingAssetIds.filter((id) => !excluded.has(id)).map(describe),
     removedClips: project.excludedMainAssetIds.map(describe),
@@ -207,7 +208,12 @@ export function createAppCommands(deps: AppCommandDeps): CommandHandlers {
     undo: (args) => edit(args, () => invoke("project:undo")),
     redo: (args) => edit(args, () => invoke("project:redo")),
     media_import: async ({ paths }) => {
-      const { project: _project, addedAssetIds, ...result } = await files.importMedia(paths.map(localPath));
+      const {
+        project: _project,
+        addedAssetIds,
+        selectedAssetIds: _selected,
+        ...result
+      } = await files.importMedia(paths.map(localPath));
       return { ...result, addedClipIds: addedAssetIds, project: overview() };
     },
     media_relink_folder: async (args) => {
@@ -241,6 +247,7 @@ export function createAppCommands(deps: AppCommandDeps): CommandHandlers {
         ),
       ),
     photo_set_duration: (args) => edit(args, () => invoke("source:set-image-duration", args.clipId, args.durationMs)),
+    photo_sound_set_delay: (args) => edit(args, () => invoke("project:set-photo-sound-delay", args.delayMs)),
     transition_set: (args) =>
       // Sets the project and the saved preference together; the output window starts from the preference.
       edit(args, () => invoke("preferences:update", { renderDefaults: { transitionSeconds: args.seconds } })),

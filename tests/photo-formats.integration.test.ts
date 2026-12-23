@@ -371,12 +371,12 @@ describe.runIf(requiresFfmpeg7)("every supported kind of photo", () => {
 
   it.runIf(requiresWindowsFonts)("puts HEIC and transparent photos in the publish thumbnail", async () => {
     const style = {
-      ...{ text: "", textXPercent: 50, textYPercent: 50, fontSizePx: 40 },
+      ...{ text: ".", textXPercent: 50, textYPercent: 50, fontSizePx: 40 },
       ...{ textColor: "#FFFFFF", outlineWidthPx: 1, overlayOpacityPercent: 0 },
     };
     for (const name of ["拼接.HEIC", "方向6 橫.JPG"]) {
       const asset = assetOf(name);
-      const output = path.join(root, `publish-${asset.id}.jpg`);
+      const output = path.join(root, `It's to publish-${asset.id}.jpg`);
       await renderThumbnail(asset, { sourceTimeMs: 0, style } as ThumbnailCandidate, output, "jpg", undefined, {
         readablePath: await sources.readablePath(asset),
       });

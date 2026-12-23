@@ -105,6 +105,13 @@ it("imports, trims, cuts, reorders and undoes in the running project", async () 
   expect(undone.clips.map((clip) => clip.clipId)).toEqual(ids);
 });
 
+it("delays the photo sound within its limits", async () => {
+  await setup();
+  expect(await runCommand("photo_sound_set_delay", { delayMs: 400 })).toMatchObject({ photoSoundDelayMs: 400 });
+  await expect(runCommand("photo_sound_set_delay", { delayMs: 1_600 })).rejects.toThrow(/0–1\.5 秒/);
+  expect(await runCommand("undo", {})).toMatchObject({ photoSoundDelayMs: 0 });
+});
+
 it("refuses an edit based on an older version of the project", async () => {
   const { store, overview, ids } = await withClips();
   await new Promise((resolve) => setTimeout(resolve, 5));
