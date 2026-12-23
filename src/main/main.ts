@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import path from "node:path";
 import { mkdir, writeFile } from "node:fs/promises";
 import {
@@ -16,6 +17,7 @@ import {
   shell,
 } from "electron";
 import { registerIpc } from "./ipc";
+import { MetadataIngest } from "./services/metadata-ingest";
 import { officialReleasesUrl, PortableUpdateService } from "./services/portable-update";
 import { pathToFileURL } from "node:url";
 import { isTrustedAppNavigation } from "./services/trusted-navigation";
@@ -30,7 +32,8 @@ import { SourceService } from "./services/source-service";
 import { ExternalPlayerService } from "./services/external-player";
 import { PlayerSettingsStore } from "./services/player-settings";
 import { BgmService } from "./services/bgm-service";
-import { resolveDunesShutterSoundPath } from "./services/photo-sound";
+import { VoiceSeparation } from "./services/voice-separation";
+import { PhotoSound } from "./services/photo-sound";
 import { AiSettingsStore } from "./services/ai-settings";
 import { configureAiModelCatalogRoot } from "./services/ai-model-catalog";
 import { AiStoryAnalysisService } from "./services/ai-story-analysis";
@@ -50,7 +53,16 @@ import { RenderBenchmarkService } from "./services/render-benchmark";
 import { AudioPreviewService } from "./services/audio-preview";
 import { moveWindowsCursor, safeActionCenter } from "./services/safe-cursor";
 import { RenderCommandState } from "./services/render-command-state";
+import { AgentControl } from "./services/agent-control";
+import {
+  getPageVersion,
+  rememberInstalledVersion,
+  removeOldVersions,
+  setPageVersion,
+  takeNewerVersion,
+} from "./services/installed-version";
 import { RemoteControlServer } from "./services/remote-control-server";
+import { RememberedPhonesFile } from "./services/remote-sessions";
 import { PostSuccessPowerScheduler } from "./services/post-success-power";
 import { acquireSingleInstanceLock, UPDATE_HANDOFF_ARG } from "./services/single-instance";
 import { RenderCachePlacement } from "./services/render-cache-placement";
@@ -100,6 +112,9 @@ if (runtimeEnv.testUserDataPath) {
   app.setPath("userData", path.resolve(runtimeEnv.testUserDataPath));
 }
 
+const updatesSupported = app.isPackaged && process.platform === "win32" && !runtimeEnv.testUserDataPath;
+const updatesRoot = () => path.join(app.getPath("userData"), "updates");
+
 // Two instances on one App Data folder overwrite each other's project and settings files (R1-15).
 // Electron scopes this lock to the userData path, so it must be requested after the override above:
 // isolated smoke and QA profiles then never contend with a real running instance.
@@ -109,8 +124,20 @@ const singleInstanceLock = acquireSingleInstanceLock({
   requestLock: () => app.requestSingleInstanceLock(),
   isUpdateHandoff: process.argv.includes(UPDATE_HANDOFF_ARG),
 }).then((acquired) => {
-  if (!acquired) app.exit(0);
-  return acquired;
+  if (!acquired) {
+    app.exit(0);
+    return false;
+  }
+  // The shortcut still opens the original folder after an update: hand over to the version installed since.
+  const newer =
+    updatesSupported && !process.argv.includes("--this-version")
+      ? takeNewerVersion(updatesRoot(), app.getVersion())
+      : undefined;
+  if (!newer) return true;
+  app.releaseSingleInstanceLock();
+  spawn(newer, [UPDATE_HANDOFF_ARG], { detached: true, stdio: "ignore", cwd: path.dirname(newer) }).unref();
+  app.exit(0);
+  return false;
 });
 app.on("second-instance", () => {
   const existing = BrowserWindow.getAllWindows().find((window) => !window.isDestroyed());
@@ -123,6 +150,7 @@ app.on("second-instance", () => {
 let mainWindow: BrowserWindow | undefined;
 let applicationQuitting = false;
 let remoteControlServer: RemoteControlServer | undefined;
+let agentControl: AgentControl | undefined;
 const renderPowerGuard = new RenderPowerGuard(powerSaveBlocker);
 // Assigned once registerIpc wires the shared activity gate; until then the app counts as busy.
 let blockingWork: (options?: { ignoreRenderAdmission?: boolean }) => string | undefined = () =>
@@ -161,8 +189,29 @@ app.on("before-quit", (event) => {
   }
   applicationQuitting = true;
   void remoteControlServer?.stop();
+  void agentControl?.stop();
   postSuccessPower.stop();
 });
+
+/** The page of the running version, or of a newer one with the same program code. */
+let entryFilePath = path.join(__dirname, "../../dist/index.html");
+
+/** Shows the page of an update in the running program; goes back to the current page when it does not load. */
+async function openPage(window: BrowserWindow, page: string, version: string): Promise<void> {
+  const previous = { page: entryFilePath, version: getPageVersion(app.getVersion()) };
+  const show = async (next: string, nextVersion: string) => {
+    entryFilePath = next;
+    setPageVersion(nextVersion);
+    ipcTrust.configure(pathToFileURL(next).href, false);
+    await window.loadFile(next);
+  };
+  try {
+    await show(page, version);
+  } catch (error) {
+    await show(previous.page, previous.version);
+    throw error;
+  }
+}
 
 function createWindow(): BrowserWindow {
   const smoke = runtimeEnv.smoke;
@@ -206,20 +255,26 @@ function createWindow(): BrowserWindow {
 
   // Only an unpackaged build may load a dev server, and only a loopback http origin with an explicit port.
   const devServer = runtimeEnv.devServerUrl;
-  const entryFilePath = path.join(__dirname, "../../dist/index.html");
-  const trustedEntryUrl = devServer ?? pathToFileURL(entryFilePath).href;
+  const trustedEntryUrl = () => devServer ?? pathToFileURL(entryFilePath).href;
   // A navigation to an untrusted page must never inherit the app's IPC preload bridge.
   window.webContents.on("will-navigate", (event, targetUrl) => {
-    if (!isTrustedAppNavigation(targetUrl, trustedEntryUrl, Boolean(devServer))) event.preventDefault();
+    if (!isTrustedAppNavigation(targetUrl, trustedEntryUrl(), Boolean(devServer))) event.preventDefault();
   });
   window.webContents.on("will-redirect", (event, targetUrl) => {
-    if (!isTrustedAppNavigation(targetUrl, trustedEntryUrl, Boolean(devServer))) event.preventDefault();
+    if (!isTrustedAppNavigation(targetUrl, trustedEntryUrl(), Boolean(devServer))) event.preventDefault();
   });
   // External links are opened only through explicit, validated main-process actions.
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-  ipcTrust.configure(trustedEntryUrl, Boolean(devServer));
+  ipcTrust.configure(trustedEntryUrl(), Boolean(devServer));
   ipcTrust.registerWebContents(window.webContents);
   const loading = devServer ? window.loadURL(devServer) : window.loadFile(entryFilePath);
+  if (updatesSupported && !automated)
+    void loading
+      .then(async () => {
+        rememberInstalledVersion(updatesRoot(), app.getVersion(), process.execPath);
+        await removeOldVersions(updatesRoot(), app.getVersion(), [process.execPath]);
+      })
+      .catch((error: unknown) => console.error("[update]", error));
   loading.catch((error: unknown) => {
     // did-fail-load already reports automated runs; interactive users get an explicit error instead of a blank window.
     if (automated) return;
@@ -347,10 +402,10 @@ function createWindow(): BrowserWindow {
                 console.log(`SCREENSHOT_CLICK ${clicked ? "READY" : "NOT_FOUND"} ${clickText}`);
                 await new Promise((resolve) => setTimeout(resolve, 700));
                 const opened = await window.webContents.executeJavaScript(
-                  `Boolean(document.querySelector('.intro-studio-backdrop'))`,
+                  `Boolean(document.querySelector('.intro-page'))`,
                 );
                 console.log(`SCREENSHOT_INTRO ${opened ? "OPEN" : "CLOSED"}`);
-                // Allow the modal's first compositor frame to settle before capture.
+                // Allow the page's first compositor frame to settle before capture.
                 await new Promise((resolve) => setTimeout(resolve, 900));
                 await window.webContents.executeJavaScript(`new Promise((resolve) => {
                   const started = Date.now();
@@ -416,16 +471,18 @@ function createWindow(): BrowserWindow {
   return window;
 }
 
-void app.whenReady().then(async () => {
+async function startApplication(): Promise<void> {
   // A losing second instance must never initialize stores on the shared App Data folder.
   if (!(await singleInstanceLock)) return;
   // The UI is dark-only; this makes the native Windows title bar dark too.
   nativeTheme.themeSource = "dark";
   const updates = new PortableUpdateService(
     app.getVersion(),
-    app.isPackaged && process.platform === "win32" && !runtimeEnv.testUserDataPath,
-    path.join(app.getPath("userData"), "updates"),
+    updatesSupported,
+    updatesRoot(),
     path.join(process.resourcesPath, "assets", "update-public-key.pem"),
+    undefined,
+    path.dirname(process.execPath),
   );
   let closePreparationInProgress = false;
   const assertNotClosing = () => {
@@ -450,6 +507,15 @@ void app.whenReady().then(async () => {
     return updates.arm();
   });
   ipcMain.handle("app:update-disarm", () => updates.disarm());
+  ipcMain.handle("app:update-apply-page", async () => {
+    assertNotClosing();
+    const reason = blockingWork();
+    if (reason) throw new Error(`${reason}。請先完成作業，再套用新版。`);
+    const window = mainWindow;
+    if (!window || window.isDestroyed()) throw new Error("找不到視窗。");
+    const { version, executable } = await updates.applyPage((page, next) => openPage(window, page, next));
+    rememberInstalledVersion(updatesRoot(), version, executable);
+  });
   ipcMain.handle("app:update-open-release", () => shell.openExternal(officialReleasesUrl));
   ipcMain.handle("app:update-show-archive", async () => {
     if (renderPowerGuard.isActive) throw new Error("轉檔尚未完成，請稍後切換新版。");
@@ -483,7 +549,13 @@ void app.whenReady().then(async () => {
     },
   );
   await previews.initialize();
-  const photoSoundPath = await resolveDunesShutterSoundPath(process.resourcesPath);
+  // Development has no packaged resources; there the file may be in the repository's own assets folder.
+  const photoSound = new PhotoSound(
+    [path.join(process.resourcesPath, "assets"), path.join(app.getAppPath(), "assets")],
+    path.join(app.getPath("userData"), "assets"),
+  );
+  await photoSound.find();
+  await photoSound.removeUnused();
   const credentialProtector: CredentialProtector = {
     isAvailable: () => safeStorage.isEncryptionAvailable(),
     protect: (value) => safeStorage.encryptString(value).toString("base64"),
@@ -501,20 +573,31 @@ void app.whenReady().then(async () => {
   await subtitleTranslation.initialize();
   const renderHardware = new RenderHardwareService(app.getPath("userData"));
   const renderCommands = new RenderCommandState(store.getProject().name);
-  const remoteControl = new RemoteControlServer(renderCommands);
+  const remoteControl = new RemoteControlServer(
+    renderCommands,
+    undefined,
+    new RememberedPhonesFile(path.join(app.getPath("userData"), "remote-phones.json")),
+  );
   remoteControlServer = remoteControl;
+  const voiceResources = path.join(process.resourcesPath, "voice-separator");
+  const voiceSeparation = new VoiceSeparation({
+    // Development uses the installed npm package.
+    runtimeRoots: [voiceResources, app.getAppPath()],
+    modelRoots: [path.join(app.getPath("userData"), "models"), path.join(voiceResources, "models")],
+  });
   const concatRenderer = new ConcatRenderService(
     store,
     sources,
     undefined,
     undefined,
-    photoSoundPath,
+    photoSound,
     subtitleTranslation,
     path.join(app.getPath("userData"), "cache", "subtitle-burnin"),
     undefined,
     undefined,
     renderHardware,
     renderCommands,
+    voiceSeparation,
   );
   const subtitlePreviews = new SubtitlePreviewService(
     path.join(app.getPath("userData"), "cache", "subtitle-preview"),
@@ -524,6 +607,8 @@ void app.whenReady().then(async () => {
       readRoots: () => cachePlacement.readRoots("subtitle-preview"),
       chooseWriteRoot: () => cachePlacement.chooseWriteRoot("subtitle-preview", 2 * 1024 ** 3),
     },
+    () => userPreferences.snapshot().renderDefaults.audioProtection,
+    photoSound,
   );
   await subtitlePreviews.initialize();
   const outputHistory = new OutputHistoryStore(app.getPath("userData"));
@@ -538,7 +623,7 @@ void app.whenReady().then(async () => {
     },
   );
   await audioPreviews.initialize();
-  registerPreviewProtocol(previews, store, photoSoundPath, subtitlePreviews, outputHistory, audioPreviews);
+  registerPreviewProtocol(previews, store, photoSound, subtitlePreviews, outputHistory, audioPreviews);
   const youtubeBrowsers = new WindowsYoutubeBrowserLauncher((url) => shell.openExternal(url));
   const youtubeSettings = new YoutubeSettingsStore(
     app.getPath("userData"),
@@ -567,7 +652,7 @@ void app.whenReady().then(async () => {
     aiSettings,
   );
   await aiStory.initialize();
-  const aiPublishAssets = new AiPublishAssetsService(store, sources, previews, aiStory, aiSettings);
+  const aiPublishAssets = new AiPublishAssetsService(store, previews, aiSettings);
   const musicSuggestions = new MusicSuggestionService(
     store,
     aiSettings,
@@ -610,7 +695,7 @@ void app.whenReady().then(async () => {
       ? path.join(process.resourcesPath, "assets", "benchmark-render-modes.ps1")
       : path.join(app.getAppPath(), "scripts", "benchmark-render-modes.ps1"),
   );
-  const { sealForUpdate, blockingWorkReason } = registerIpc(
+  const { sealForUpdate, blockingWorkReason, commands } = registerIpc(
     store,
     sources,
     previews,
@@ -638,7 +723,36 @@ void app.whenReady().then(async () => {
     renderCommands,
     remoteControl,
     postSuccessPower,
+    photoSound,
+    voiceSeparation,
   );
+  new MetadataIngest(store, sources).start();
+  const agents = new AgentControl(commands, {
+    userDataPath: app.getPath("userData"),
+    execPath: process.execPath,
+    cliPath: path.join(app.getAppPath(), "dist-electron", "main", "agent", "cli.js"),
+  });
+  agentControl = agents;
+  commands.setRecordListener(() => {
+    for (const window of BrowserWindow.getAllWindows())
+      if (!window.isDestroyed()) sendIpcEvent(window.webContents, "agent-control:status", agents.status());
+  });
+  ipcMain.handle("agent-control:get-status", () => agents.status());
+  ipcMain.handle("agent-control:set-enabled", async (_event, enabled: boolean) => {
+    assertNotClosing();
+    // Turning it off must work even when the setting cannot be saved.
+    if (enabled === true) await agents.start();
+    else await agents.stop();
+    await userPreferences.update({ agentControlEnabled: enabled === true });
+    return agents.status();
+  });
+  if (userPreferences.snapshot().agentControlEnabled)
+    await agents.start().catch((error: unknown) => console.error("[agent-control]", error));
+  if (userPreferences.snapshot().remoteControlRemember)
+    await remoteControl
+      .setRemember(true)
+      .then(() => remoteControl.startInBackground())
+      .catch((error: unknown) => console.error("[remote-control]", error));
   // Update handlers are registered separately from registerIpc's activity
   // gate; include their real busy state in close, OS shutdown and power checks.
   blockingWork = (options) =>
@@ -679,7 +793,7 @@ void app.whenReady().then(async () => {
       // new renderer/remote jobs must not race an in-flight shutdown.
       release = sealForUpdate();
       const executable = switchingVersion ? await updates.verifiedLaunch() : undefined;
-      await remoteControl.stop();
+      await Promise.all([remoteControl.stop(), agents.stop()]);
       if (target.isDestroyed() || (switchingVersion && !updates.isArmed)) throw new Error("已取消安全關閉或版本切換。");
       if (executable) app.relaunch({ execPath: executable, args: [UPDATE_HANDOFF_ARG] });
       if (postSuccessPower.isScheduled) postSuccessPower.cancel("使用者確認關閉 App；已明確取消尚未執行的電源動作。");
@@ -742,7 +856,22 @@ void app.whenReady().then(async () => {
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) mainWindow = createWindow();
   });
-});
+}
+
+void app
+  .whenReady()
+  .then(startApplication)
+  .catch((error: unknown) => {
+    // Without this a failed start left a process with no window and no explanation.
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(`[startup] ${error instanceof Error ? (error.stack ?? message) : message}`);
+    if (!runtimeEnv.smoke)
+      dialog.showErrorBox(
+        "SceneryWalker 無法啟動",
+        `${message}\n\n專案與來源檔案都沒有被改動。資料位置：${app.getPath("userData")}`,
+      );
+    app.exit(1);
+  });
 
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();

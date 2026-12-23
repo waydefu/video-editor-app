@@ -1,6 +1,5 @@
 import type {
   ConcatRenderProgress,
-  PreviewRenderPurpose,
   RenderDiskEstimateBreakdown,
   RenderTempLocationConfig,
   RenderTempLocationStatus,
@@ -35,19 +34,6 @@ export function combinedTempCapacity(statuses: readonly RenderTempLocationStatus
     byVolume.set(item.volume, Math.max(byVolume.get(item.volume) ?? 0, item.schedulableBytes));
   }
   return [...byVolume.values()].reduce((sum, bytes) => sum + bytes, 0);
-}
-
-export function suggestedFileName(purpose: PreviewRenderPurpose): string {
-  const now = new Date();
-  const stamp = [
-    now.getFullYear(),
-    String(now.getMonth() + 1).padStart(2, "0"),
-    String(now.getDate()).padStart(2, "0"),
-    "_",
-    String(now.getHours()).padStart(2, "0"),
-    String(now.getMinutes()).padStart(2, "0"),
-  ].join("");
-  return `SceneryWalker_${purpose === "INTRO" ? "intro" : purpose === "CLIP" ? "4K_clip" : "preview"}_${stamp}.mp4`;
 }
 
 export function progressLabel(progress?: ConcatRenderProgress): string {

@@ -1,6 +1,6 @@
 /*
- * 01 素材 workspace: 素材庫 | 檢視器 | 片段設定 (inspector). 8px between panels.
- * >=1280px three columns; 980-1279px the inspector is an overlay drawer opened from the viewer header.
+ * 剪輯 page: 素材 | 影片 + tools of the selected clip | 更多設定 (only when opened). 8px between panels.
+ * Below 1280px 更多設定 is an overlay drawer.
  */
 .sr-only {
   position: absolute;
@@ -21,7 +21,7 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding-top: 8px;
+  padding-block: 8px;
 }
 .app-content--workspace > * {
   flex: none;
@@ -31,29 +31,31 @@
   flex: 1 1 0;
   min-height: 0;
 }
-.app-content--workspace > .concat-timeline {
-  position: static;
-}
-.app-content--workspace > .app-footer {
-  padding: 0 0 8px;
-  font-size: var(--fs-xs);
+/* A message floats over the page so it never pushes the film around while someone is dragging. */
+.app-content--workspace > .notice:not(.error) {
+  position: fixed;
+  z-index: 50;
+  bottom: 24px;
+  left: 50%;
+  max-width: min(720px, calc(100vw - 48px));
+  transform: translateX(-50%);
+  background: var(--s4);
+  box-shadow: var(--e2);
 }
 
 .sw-workspace {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(340px, 0.8fr) minmax(0, 1.5fr);
   grid-template-rows: minmax(0, 1fr);
   gap: 8px;
 }
 @media (min-width: 1280px) {
-  .sw-workspace {
-    grid-template-columns: minmax(380px, 1.3fr) minmax(320px, 1fr) 330px;
+  .sw-workspace.is-more-open {
+    grid-template-columns: minmax(300px, 0.7fr) minmax(0, 1.4fr) 340px;
   }
 }
-@media (min-width: 1600px) {
-  .sw-workspace {
-    grid-template-columns: minmax(420px, 1.1fr) minmax(480px, 1.1fr) 360px;
-  }
+.sw-workspace.is-library-wide {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .sw-library,
@@ -111,11 +113,6 @@
 .sw-library .project-hero .hero-actions {
   flex: none;
 }
-.grid-reorder-help {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 .sw-library .library-toolbar {
   flex: none;
   flex-wrap: nowrap;
@@ -148,77 +145,113 @@
 }
 
 /* ---- viewer ---- */
-.sw-viewer__name {
-  min-width: 0;
-  flex: 1;
-  overflow: hidden;
-  color: var(--t3);
-  font-size: var(--fs-xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.sw-viewer__stage {
+.film-stage {
   flex: 1 1 0;
   min-height: 0;
+  position: relative;
   display: grid;
+  place-items: center;
+  container-type: size;
   background: var(--s-media);
 }
-.sw-viewer__media {
+/* The output is 16:9; captions are placed and sized against this frame, exactly like in 字幕. */
+.film-frame {
+  position: relative;
+  width: min(100cqw, calc(100cqh * 16 / 9));
+  aspect-ratio: 16 / 9;
+  container-type: size;
+  overflow: hidden;
+}
+.film-layer {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
-  min-height: 0;
-  display: block;
   object-fit: contain;
   background: var(--s-media);
 }
-.sw-viewer__message {
-  align-self: center;
-  justify-self: center;
+.film-start-card {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 0.5em;
+  color: var(--t1);
+  font-size: var(--fs-xl);
+}
+.film-start-card p {
+  margin: 0;
+}
+.film-layer.is-peek {
+  z-index: 3;
+}
+.film-caption {
+  z-index: 4;
+}
+.film-message {
+  position: absolute;
+  z-index: 5;
+  max-width: 80%;
   margin: 0;
   color: var(--t3);
   font-size: var(--fs-sm);
+  text-align: center;
 }
-.sw-viewer__message.is-error {
+.film-message.is-waiting {
+  inset: auto 0 12%;
+  max-width: none;
+}
+.film-message[role="alert"] {
   color: var(--danger-text);
+}
+.film-bar {
+  position: relative;
+  height: 20px;
+}
+.film-bar__clips {
+  position: absolute;
+  inset: 7px 0;
+  overflow: hidden;
+  border-radius: 3px;
+  background: linear-gradient(to right, var(--accent) var(--at), rgba(255, 255, 255, 0.2) var(--at));
+}
+.film-bar__clips i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-right: 2px solid var(--s1);
+}
+.film-bar__clips i:last-child {
+  border-right: 0;
+}
+:is(#root, body) .film-bar input[type="range"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  appearance: none;
+}
+:is(#root, body) .film-bar input[type="range"]::-webkit-slider-runnable-track {
+  height: 20px;
+  background: transparent;
+}
+:is(#root, body) .film-bar input[type="range"]::-webkit-slider-thumb {
+  width: 14px;
+  height: 20px;
+  margin-top: 0;
+  border: 2px solid var(--s1);
+  border-radius: 5px;
+  background: var(--accent);
+  appearance: none;
 }
 .sw-viewer__transport {
   flex: none;
   padding: 8px 12px 10px;
   border-top: 1px solid var(--line);
-}
-.sw-viewer__scrub {
-  --in: 0%;
-  --out: 100%;
-  width: 100%;
-  height: 16px;
-  margin: 0;
-  background: transparent;
-  cursor: pointer;
-  appearance: none;
-}
-.sw-viewer__scrub::-webkit-slider-runnable-track {
-  height: 4px;
-  border-radius: 2px;
-  background: linear-gradient(
-    to right,
-    rgba(255, 255, 255, 0.16) var(--in),
-    rgba(198, 243, 107, 0.55) var(--in),
-    rgba(198, 243, 107, 0.55) var(--out),
-    rgba(255, 255, 255, 0.16) var(--out)
-  );
-}
-.sw-viewer__scrub::-webkit-slider-thumb {
-  width: 12px;
-  height: 12px;
-  margin-top: -4px;
-  border: 0;
-  border-radius: 50%;
-  background: var(--accent);
-  appearance: none;
-}
-.sw-viewer__scrub:disabled {
-  cursor: default;
-  opacity: 0.5;
 }
 .sw-viewer__controls {
   display: grid;
@@ -243,10 +276,8 @@
   font-size: var(--fs-lg);
   font-weight: 600;
 }
-.sw-timecode--range {
+.sw-viewer__enlarge {
   justify-self: end;
-  color: var(--t3);
-  font-size: var(--fs-xs);
 }
 .sw-play {
   width: 40px;
@@ -256,8 +287,8 @@
   padding: 0;
   border: 0;
   border-radius: 50%;
-  color: #0a1118;
-  background: #edf2f6;
+  color: var(--s0);
+  background: var(--t1);
   cursor: pointer;
 }
 .sw-play:hover:not(:disabled) {
@@ -272,8 +303,173 @@
   width: 18px;
   height: 18px;
 }
-.sw-drawer-toggle {
-  display: none;
+/* ---- tools of the selected clip ---- */
+.clip-bar {
+  flex: none;
+  padding: 8px 12px 10px;
+  border-top: 1px solid var(--line);
+}
+.clip-bar__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.clip-bar__gap {
+  flex: 1;
+}
+.clip-bar__trim {
+  padding: 0 7px 8px;
+}
+.clip-bar__error {
+  margin: 0 0 8px;
+  color: var(--danger-text);
+  font-size: var(--fs-sm);
+}
+.clip-bar__notice {
+  margin: 0 0 8px;
+  color: var(--t2);
+  font-size: var(--fs-sm);
+}
+.clip-bar__notice.is-warning {
+  color: var(--warning);
+}
+.clip-edge {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--t3);
+  font-size: var(--fs-xs);
+}
+.clip-edge__frame {
+  width: 72px;
+  height: 42px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-chip);
+  background: var(--s-media);
+  cursor: pointer;
+}
+.clip-edge__frame:hover {
+  border-color: var(--accent);
+}
+.clip-edge__frame video {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+}
+.clip-edge__time {
+  display: flex;
+  align-items: center;
+}
+.clip-edge__time button {
+  width: 24px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-chip);
+  color: var(--t2);
+  background: transparent;
+  cursor: pointer;
+}
+.clip-edge__time button:hover {
+  background: var(--s3);
+}
+:is(#root, body) .clip-edge__time input {
+  width: 66px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0 4px;
+  color: var(--t1);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.clip-tool {
+  min-width: 52px;
+  height: 44px;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 2px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--r-control);
+  color: var(--t1);
+  background: transparent;
+  font-size: var(--fs-xs);
+  line-height: var(--lh-caption);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.clip-tool:hover:not(:disabled) {
+  background: var(--s3);
+}
+.clip-tool:disabled {
+  color: var(--t4);
+  cursor: default;
+}
+.clip-tool.is-on {
+  color: var(--accent);
+  background: var(--s3);
+}
+.clip-tool:focus-visible,
+.clip-edge button:focus-visible {
+  outline: 2px solid var(--focus-color);
+  outline-offset: -2px;
+}
+.clip-bar__volume {
+  width: 116px;
+  display: grid;
+  gap: 2px;
+  color: var(--t1);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+.clip-bar__volume input {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.clip-bar__seconds {
+  display: flex;
+  gap: 4px;
+}
+.clip-bar__seconds button {
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-control);
+  color: var(--t1);
+  background: transparent;
+  cursor: pointer;
+}
+.clip-bar__seconds button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* ---- files dragged in from the file manager ---- */
+.drop-zone {
+  position: fixed;
+  z-index: 200;
+  inset: 8px;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 8px;
+  border: 2px dashed var(--accent);
+  border-radius: var(--r-modal);
+  color: var(--t1);
+  background: rgba(8, 14, 20, 0.88);
+  pointer-events: none;
+}
+.drop-zone strong {
+  font-size: var(--fs-2xl);
 }
 
 /* ---- inspector ---- */
@@ -488,17 +684,9 @@
 .sw-inspector .photo-insertion-summary {
   margin: 0;
 }
-.sw-remove {
-  margin-top: 4px;
-  width: 100%;
-  justify-content: center;
-}
 
 /* ---- narrow: inspector becomes an overlay drawer ---- */
 @media (max-width: 1279px) {
-  .sw-drawer-toggle {
-    display: inline-flex;
-  }
   .sw-inspector-pane {
     position: fixed;
     z-index: 60;

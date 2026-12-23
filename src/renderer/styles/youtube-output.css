@@ -170,15 +170,6 @@
   font-size: var(--fs-xs);
   line-height: 1.6;
 }
-.danger-secondary-button {
-  border: 1px solid transparent;
-  cursor: pointer;
-}
-.danger-secondary-button {
-  color: #ffaaa0;
-  border-color: rgba(255, 139, 124, 0.25);
-  background: rgba(255, 139, 124, 0.06);
-}
 .youtube-upload-source {
   display: grid;
   gap: 4px;
@@ -208,12 +199,6 @@
 }
 .youtube-upload-options {
   margin-top: 14px;
-}
-.youtube-upload-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-2);
-  margin-top: var(--space-4);
 }
 .youtube-upload-complete {
   min-height: 430px;
@@ -746,37 +731,16 @@
   font-size: var(--fs-xs);
   line-height: 1.6;
 }
-.history-file-ready,
-.history-file-offline {
-  flex: 0 0 auto;
-  padding: 5px 7px;
-  border-radius: 6px;
-  color: #cceca2;
-  background: rgba(198, 243, 107, 0.07);
-  font-size: var(--fs-xs);
-}
-.history-file-offline {
-  color: #ffb0a7;
-  background: rgba(255, 139, 124, 0.07);
-}
-.output-history-actions,
 .output-record-actions {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
 }
-.output-history-actions button,
-.history-remove-button,
 .history-remove-confirm button {
   border: 1px solid var(--line);
   color: #b9c7cc;
   background: #15232c;
   cursor: pointer;
-}
-.history-remove-button {
-  justify-self: end;
-  color: #9babb2;
-  background: transparent;
 }
 .history-remove-confirm {
   display: flex;

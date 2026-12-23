@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { isTooShortForTransition, missingDurationMessage, tooShortClipMessage } from "../../shared/timeline-plan";
 import type {
   AudioProtectionOptions,
   BgmScopeSelection,
@@ -33,12 +34,15 @@ import type {
   RenderTempLocationConfig,
   TemporaryArtifactInventory,
   TemporaryArtifactInventoryItem,
+  RenderDiskRuntimeSnapshot,
   SystemResourceSnapshot,
 } from "../../shared/domain";
 import {
+  AUDIO_PROTECTION_RANGES,
   DEFAULT_AUDIO_PROTECTION_OPTIONS,
   DEFAULT_MAIN_START_CARD_OPTIONS,
   DEFAULT_ZOOM_ENHANCEMENT_PRESET,
+  usesAiVoice,
 } from "../../shared/domain";
 import { colorPreset } from "../../shared/color-presets";
 import {
@@ -57,6 +61,7 @@ import { finalizePartialOutput } from "./atomic-output";
 import { fileVersion, sameFileVersion, type FileVersion } from "./file-version";
 import { assertOutputPathNotProtected, protectedProjectPaths } from "./protected-output-path";
 import { imageDurationMs, mainRenderSelections } from "../../shared/editing-rules";
+import { selectBgmTracksForScopes } from "../../shared/bgm-placement";
 import { introSegmentsForOutput } from "../../shared/intro-duration";
 import {
   buildSubtitleAss,
@@ -67,6 +72,7 @@ import {
 import type { SubtitleTranslationService } from "./subtitle-translation";
 import { normalizeWatermarkSettings, watermarkAppliesToPurpose, watermarkRenderedText } from "../../shared/watermark";
 import { sanitizeAudioProtectionOptions, sanitizeBgmScopeSelection } from "./user-preferences";
+import { AI_VOICE_VERSION, type VoiceSeparation } from "./voice-separation";
 import { ClipSilenceDetector, type SilenceDetector } from "./silence-detection";
 import { usesBlurredCanvas } from "../../shared/output-canvas";
 import { uncoveredIntervals } from "../../shared/audio-coverage";
@@ -76,7 +82,7 @@ import {
   type RenderSegment,
   type SegmentedRenderPlan,
 } from "../../shared/segmented-render-plan";
-import { RenderCheckpointStore, type RenderCheckpointRecord } from "./render-checkpoint";
+import { RenderCheckpointStore, type RenderCheckpointRecord, type RenderCheckpointSegment } from "./render-checkpoint";
 import { registerChild } from "./child-registry";
 import { StageProgressTracker } from "./stage-progress";
 import { captureSystemResources } from "./system-resource";
@@ -94,6 +100,8 @@ import {
 } from "../../shared/insertion-audio-plan";
 import { validateShortsBgm } from "../../shared/shorts-bgm";
 import { buildInsertionAudioPostArguments } from "./insertion-audio-render";
+import { DECODED_COPY_VERSION } from "./photo-decoder";
+import { photoSoundKey, type PhotoSoundFile, type PhotoSoundSource } from "./photo-sound";
 import {
   DiskSpacePauseError,
   RenderDiskMonitor,
@@ -143,10 +151,14 @@ export interface ConcatInput {
   detectedSilent?: boolean;
   isImage?: boolean;
   isPortrait?: boolean;
+  /** Set when FFmpeg reads a decoded copy of the photo. */
+  photoCopyVersion?: string;
   /** ffprobe Display Matrix rotation normalized to 0/90/180/270. */
   orientationRotationDegrees?: number;
   photoSoundEnabled?: boolean;
   photoSoundInputIndex?: number;
+  /** The clip's sound with its voices already lowered; read instead of the source's own sound. */
+  reducedVoicePath?: string;
   volumeSegments?: VolumeSegment[];
   colorFilters?: string[];
   zoomSegments?: ZoomSegment[];
@@ -211,13 +223,21 @@ export interface WatermarkRenderResources {
 const TRANSITIONS = new Set<TransitionDurationSec>([0.3, 0.5, 0.7]);
 const RESOLUTION_NAMES = new Set<PreviewResolution>(OUTPUT_RESOLUTIONS);
 const MAIN_START_TRANSITIONS = new Set(["DISSOLVE", "FADE_BLACK", "HARD_CUT"] as const);
-export const LOW_MEMORY_MAX_FILTER_INPUTS = 6;
+const LOW_MEMORY_MAX_FILTER_INPUTS = 6;
 /** Silent-clip gaps shorter than this are left silent instead of starting the music for a blip. */
-export const AUTO_DUB_MINIMUM_GAP_MS = 1_000;
+const AUTO_DUB_MINIMUM_GAP_MS = 1_000;
 /** Checkpoint label for reduction-stage audio; validated against the probed codec on resume. */
-export const INTERMEDIATE_AUDIO_FORMAT = "FLAC 48 kHz stereo";
+const INTERMEDIATE_AUDIO_FORMAT = "FLAC 48 kHz stereo";
 /** Single-pass segments aim at about one minute of output each (1800 frames at 29.97 fps). */
-export const SINGLE_PASS_TARGET_SEGMENT_FRAMES = 1_800;
+const SINGLE_PASS_TARGET_SEGMENT_FRAMES = 1_800;
+/** Checkpoint level of single-pass segments, far from the intermediate tree's levels (1, 2, 3...). */
+const SINGLE_PASS_SEGMENT_LEVEL = 100;
+/** Part of every single-pass segment key: raise it when the rendered picture or sound changes. */
+const SINGLE_PASS_PIPELINE_VERSION = 1;
+/** Part of every key of a saved file with ducked sound: raise it when the voice ducking filters change. */
+const VOICE_DUCKING_VERSION = 2;
+/** The band that voice ducking may lower, in Hz. The level of anything outside it never changes. */
+const VOICE_BAND_SPLIT_HZ = "180 8000";
 
 export function groupLowMemoryInputs(
   inputs: ConcatInput[],
@@ -257,9 +277,55 @@ export function validateAudioProtectionOptions(raw?: AudioProtectionOptions): Au
     raw.eqReductionDb !== sanitized.eqReductionDb ||
     raw.peakCeilingDb !== sanitized.peakCeilingDb
   ) {
-    throw new Error("人聲保護範圍無效：最大壓低須為 3–6 dB、EQ 須為 0.5–4 dB、峰值上限須為 -1 或 -2 dB。");
+    const { maxDuckingDb, eqReductionDb } = AUDIO_PROTECTION_RANGES;
+    throw new Error(
+      `人聲保護範圍無效：最大壓低須為 ${maxDuckingDb.min}–${maxDuckingDb.max} dB、EQ 須為 ${eqReductionDb.min}–${eqReductionDb.max} dB，每 0.5 dB 一級；峰值上限須為 -1 或 -2 dB。`,
+    );
   }
   return sanitized;
+}
+
+/** Key fields for saved files that hold ducked sound; empty when the sound does not depend on the ducking filters. */
+function voiceDuckingKey(audioProtection: AudioProtectionOptions): {
+  voiceDuckingVersion?: number;
+  voiceDucking?: AudioProtectionOptions;
+  aiVoiceVersion?: number;
+} {
+  return audioProtection.enabled && audioProtection.autoDuckVoiceAndSuddenSounds
+    ? {
+        voiceDuckingVersion: VOICE_DUCKING_VERSION,
+        voiceDucking: audioProtection,
+        ...(audioProtection.aiVoiceSeparation ? { aiVoiceVersion: AI_VOICE_VERSION } : {}),
+      }
+    : {};
+}
+
+/** Staged files hold picture and sound together, so one with sound from other ducking filters has to be made again. */
+function hasOutdatedSound(segment: RenderCheckpointSegment, audioProtection: AudioProtectionOptions): boolean {
+  const { voiceDuckingVersion } = voiceDuckingKey(audioProtection);
+  return (
+    voiceDuckingVersion !== undefined &&
+    segment.level !== SINGLE_PASS_SEGMENT_LEVEL &&
+    segment.voiceDuckingVersion !== voiceDuckingVersion
+  );
+}
+
+/** Files with lowered voices come after every other input, in clip order. */
+function reducedVoiceArguments(inputs: ConcatInput[]): string[] {
+  return inputs.flatMap((input) => (input.reducedVoicePath ? ["-i", input.reducedVoicePath] : []));
+}
+
+/**
+ * The saved master holds picture and clip sound. `pictureBaseRenderSignature` stays as it is, so a job from an older
+ * version keeps its finished picture segments, but a master with sound from older ducking filters is not found.
+ */
+export function baseMasterKey(pictureBaseSignature: string, audioProtection: AudioProtectionOptions): string {
+  const ducking = voiceDuckingKey(audioProtection);
+  if (!("voiceDuckingVersion" in ducking)) return pictureBaseSignature;
+  return createHash("sha256")
+    .update(canonicalSerialize({ pictureBaseSignature, ...ducking }))
+    .digest("hex")
+    .toUpperCase();
 }
 
 export function validateBgmScopeSelection(raw?: BgmScopeSelection): BgmScopeSelection {
@@ -282,35 +348,6 @@ export function concatInputStartTimesMs(inputs: ConcatInput[], transitionSeconds
     accumulatedMs += inputs[index].durationMs - overlapMs;
   }
   return starts;
-}
-
-export function selectBgmTracksForScopes(
-  tracks: BgmTrack[],
-  scopes: BgmScopeSelection,
-  boundaries?: { introEndMs: number; mainStartMs: number },
-): BgmRenderInput[] {
-  if (!scopes.intro && !scopes.main) return [];
-  if (!boundaries || (scopes.intro && scopes.main)) return tracks.map((track) => ({ ...track }));
-  if (scopes.main) {
-    return tracks.map((track) => ({
-      ...track,
-      timelineInMs: track.timelineInMs + boundaries.mainStartMs,
-      timelineOutMs: track.timelineOutMs + boundaries.mainStartMs,
-    }));
-  }
-  return tracks.flatMap((track) => {
-    const timelineOutMs = Math.min(track.timelineOutMs, boundaries.introEndMs);
-    if (track.timelineInMs >= boundaries.introEndMs || timelineOutMs <= track.timelineInMs) return [];
-    const durationMs = timelineOutMs - track.timelineInMs;
-    return [
-      {
-        ...track,
-        timelineOutMs,
-        sourceOutMs: Math.min(track.sourceOutMs, track.sourceInMs + durationMs),
-        fadeOutMs: Math.min(durationMs, Math.max(track.fadeOutMs, 1_500)),
-      },
-    ];
-  });
 }
 
 export function validateMainStartCardOptions(raw: MainStartCardOptions): MainStartCardOptions {
@@ -668,29 +705,44 @@ export function buildConcatFilterGraph(
         ffmpegNumber(inputsAreNormalized ? 1 : sourceAudioVolumePercent / 100),
       );
       const applyPerInputProtection = audioProtection.enabled && !inputsAreNormalized;
+      const audioInputIndex = input.reducedVoicePath
+        ? inputs.length +
+          inputs.filter((item) => item.photoSoundInputIndex !== undefined).length +
+          bgmInputs.length +
+          (options.timedSfxInputs?.length ?? 0) +
+          inputs.slice(0, index).filter((item) => item.reducedVoicePath).length
+        : index;
       const initialAudioLabel = applyPerInputProtection ? `abase${index}` : `a${index}`;
       filters.push(
         inputsAreNormalized
           ? `[${index}:a:0]apad,atrim=duration=${ffmpegNumber(input.durationMs / 1000)},asetpts=PTS-STARTPTS[${initialAudioLabel}]`
-          : `[${index}:a:0]aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,volume='${volumeExpression}':eval=frame,apad,atrim=duration=${ffmpegNumber(input.durationMs / 1000)},asetpts=PTS-STARTPTS[${initialAudioLabel}]`,
+          : `[${audioInputIndex}:a:0]aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,volume='${volumeExpression}':eval=frame,apad,atrim=duration=${ffmpegNumber(input.durationMs / 1000)},asetpts=PTS-STARTPTS[${initialAudioLabel}]`,
       );
       if (applyPerInputProtection) {
         let protectedLabel = initialAudioLabel;
-        if (audioProtection.autoDuckVoiceAndSuddenSounds) {
+        // With the AI option the voices are already lower in the file that is read here.
+        if (audioProtection.autoDuckVoiceAndSuddenSounds && !audioProtection.aiVoiceSeparation) {
           const dryFloor = 10 ** (-audioProtection.maxDuckingDb / 20);
           const wetGain = 1 - dryFloor;
-          const detectorThreshold = audioProtection.preserveDistantCrowdAmbience ? 0.09 : 0.055;
+          // Speech in real clips reaches the 1–4 kHz detector at about -38 to -54 dBFS on average, so the
+          // thresholds are -46 and -58 dBFS. The gap keeps the ambience option meaningful: the lower one also
+          // reaches quiet voices, but any steady sound in the band goes down with them.
+          const detectorThreshold = audioProtection.preserveDistantCrowdAmbience ? 0.005 : 0.00125;
           const attackMs = audioProtection.preserveSceneMatchedSounds ? 45 : 15;
           const releaseMs = audioProtection.preserveSceneMatchedSounds ? 500 : 320;
-          filters.push(`[${protectedLabel}]asplit=3[adry${index}][awet${index}][adet${index}]`);
+          filters.push(`[${protectedLabel}]asplit=2[aband${index}][adet${index}]`);
+          filters.push(
+            `[aband${index}]acrossover=split=${VOICE_BAND_SPLIT_HZ}:order=4th[alow${index}][amid${index}][ahigh${index}]`,
+          );
+          filters.push(`[amid${index}]asplit=2[adry${index}][awet${index}]`);
           filters.push(`[adet${index}]highpass=f=1000,lowpass=f=4000[avoice${index}]`);
           filters.push(
-            `[awet${index}][avoice${index}]sidechaincompress=threshold=${ffmpegNumber(detectorThreshold)}:ratio=12:attack=${attackMs}:release=${releaseMs}:makeup=1[aducked${index}]`,
+            `[awet${index}][avoice${index}]sidechaincompress=threshold=${ffmpegNumber(detectorThreshold)}:ratio=20:attack=${attackMs}:release=${releaseMs}:makeup=1:detection=rms[aducked${index}]`,
           );
           filters.push(`[adry${index}]volume=${ffmpegNumber(dryFloor)}[afloor${index}]`);
           filters.push(`[aducked${index}]volume=${ffmpegNumber(wetGain)}[awetgain${index}]`);
           filters.push(
-            `[afloor${index}][awetgain${index}]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[aprivacy${index}]`,
+            `[alow${index}][afloor${index}][awetgain${index}][ahigh${index}]amix=inputs=4:duration=first:dropout_transition=0:normalize=0[aprivacy${index}]`,
           );
           protectedLabel = `aprivacy${index}`;
         }
@@ -822,9 +874,19 @@ function segmentCuttable(input: ConcatInput): boolean {
   return !input.mainStartCard && (input.isImage === true || localZoomSegments(input).length === 0);
 }
 
-/** Hard cuts join clips by frame count, which the planner cannot predict, so they keep the tree render. */
-export function segmentedSinglePassEligible(inputs: ConcatInput[]): boolean {
-  return inputs.every((input) => input.mainStartCard?.transitionStyle !== "HARD_CUT");
+/**
+ * Hard cuts join clips by frame count, which the planner cannot predict, so they keep the tree render. So does a
+ * run of clips too short to cut inside: one FFmpeg process would have to open far more of them than planned for.
+ */
+function segmentedSinglePassEligible(
+  inputs: ConcatInput[],
+  transitionSeconds: TransitionDurationSec,
+  maxClipsPerSegment: number,
+): boolean {
+  if (inputs.some((input) => input.mainStartCard?.transitionStyle === "HARD_CUT")) return false;
+  return planSegmentedRender(inputs, transitionSeconds, maxClipsPerSegment).segments.every(
+    (segment) => segment.lastClip - segment.firstClip + 1 <= maxClipsPerSegment + 1,
+  );
 }
 
 export function planSegmentedRender(
@@ -859,6 +921,31 @@ export function segmentRenderInputs(
   });
 }
 
+/** How many of the next jobs, taken in order, fit in what is left of the TEMP budget. */
+function affordableWaveSize(jobBytes: readonly number[], budgetBytes: number): number {
+  let total = 0;
+  const tooMany = jobBytes.findIndex((bytes) => (total += bytes) > budgetBytes);
+  return tooMany < 0 ? jobBytes.length : tooMany;
+}
+
+const PEAK_RESOURCES = [
+  "cpuUsagePercent",
+  "gpuUsagePercent",
+  "gpuEncodeUsagePercent",
+  "gpuDecodeUsagePercent",
+  "gpuComputeUsagePercent",
+  "ffmpegPrivateBytes",
+] as const;
+
+/** The latest sample, with the highest load seen so far in place of the current one. */
+function peakSystemResources(
+  peak: SystemResourceSnapshot | undefined,
+  sample: SystemResourceSnapshot,
+): SystemResourceSnapshot {
+  const highest = PEAK_RESOURCES.map((key) => [key, Math.max(peak?.[key] ?? 0, sample[key] ?? 0)]);
+  return { ...sample, ...Object.fromEntries(highest) };
+}
+
 /**
  * Picture graph of one segment. `overlays` (subtitles, watermark) run on the
  * global timeline: timestamps are rebuilt from the global frame index first.
@@ -870,8 +957,10 @@ export function buildSegmentFilterGraph(
   resolution: PreviewResolution,
   portrait: boolean,
   overlays: string[] = [],
+  hardwareDecodedInputIndexes?: ReadonlySet<number>,
 ): { filterGraph: string; videoOutputLabel: string } {
   const plan = buildConcatFilterGraph(members, transitionSeconds, resolution, [], 100, portrait, undefined, {
+    ...(hardwareDecodedInputIndexes?.size ? { hardwareDecodedInputIndexes } : {}),
     streams: "VIDEO",
     fpsStartTimeZero: true,
     firstInputLagSeconds: segment.firstClipLagSeconds,
@@ -890,10 +979,10 @@ export function buildSegmentFilterGraph(
 }
 
 /** Inputs of the timeline audio pass: video streams are skipped and silent/photo clips open no file. */
-export function buildAudioPassInputArguments(inputs: ConcatInput[], photoSoundPath: string | undefined): string[] {
+function buildAudioPassInputArguments(inputs: ConcatInput[], photoSoundPath: string | undefined): string[] {
   return [
     ...inputs.flatMap((input) =>
-      input.isImage || !input.hasAudio
+      input.isImage || !input.hasAudio || input.reducedVoicePath
         ? ["-f", "lavfi", "-t", "0.1", "-i", "anullsrc=r=48000:cl=stereo"]
         : [
             "-ss",
@@ -906,10 +995,11 @@ export function buildAudioPassInputArguments(inputs: ConcatInput[], photoSoundPa
           ],
     ),
     ...inputs.filter((input) => input.photoSoundEnabled).flatMap(() => ["-i", photoSoundPath!]),
+    ...reducedVoiceArguments(inputs),
   ];
 }
 
-export function concatListFileContent(paths: string[]): string {
+function concatListFileContent(paths: string[]): string {
   return paths.map((item) => `file '${item.replaceAll("'", "'\\''")}'\n`).join("");
 }
 
@@ -1150,7 +1240,7 @@ export function buildVideoCodecArgs(videoCodec: RenderVideoCodec): string[] {
   throw new Error("影片編碼格式無效。只支援 NVIDIA NVENC、Intel QSV 或 CPU H.265／H.264。");
 }
 
-export function buildIntermediateVideoCodecArgs(
+function buildIntermediateVideoCodecArgs(
   videoCodec: RenderVideoCodec,
   resolution: PreviewResolution = "1080P",
   resourceProfile: RenderResourceProfile = "BALANCED",
@@ -1316,6 +1406,7 @@ export function buildInputArguments(
     ...inputs.filter((input) => input.photoSoundEnabled).flatMap(() => ["-i", photoSoundPath!]),
     ...bgmInputs.flatMap((track) => ["-i", track.sourcePath]),
     ...timedSfxInputs.flatMap(() => ["-i", photoSoundPath!]),
+    ...reducedVoiceArguments(inputs),
   ];
 }
 
@@ -1361,7 +1452,7 @@ function legacyInputCheckpointKey(input: ConcatInput, index: number): string {
   });
 }
 
-export function legacyLevelOneIdsForProject(
+function legacyLevelOneIdsForProject(
   project: ProjectManifest,
   request: ConcatRenderRequest,
   maximumInputs: number,
@@ -1480,7 +1571,7 @@ function renderRequestSignature(projectId: string, projectUpdatedAt: string, req
     .toUpperCase();
 }
 
-function projectWithoutInsertionAudio(project: ProjectManifest): unknown {
+function projectWithoutInsertionAudio(project: ProjectManifest, request: ConcatRenderRequest): unknown {
   const {
     schemaVersion: _schemaVersion,
     name: _name,
@@ -1495,6 +1586,7 @@ function projectWithoutInsertionAudio(project: ProjectManifest): unknown {
     recentMainRemovals: _recentMainRemovals,
     introExcludedSegmentIds: _introExcludedSegmentIds,
     recentIntroRemovals: _recentIntroRemovals,
+    recentBgmRemovals: _recentBgmRemovals,
     aiStoryContext: _aiStoryContext,
     aiPublishAssets: _aiPublishAssets,
     introAnalysisResult: _introAnalysisResult,
@@ -1524,11 +1616,15 @@ function projectWithoutInsertionAudio(project: ProjectManifest): unknown {
       previewCacheKey: _previewCacheKey,
       metadataState: _metadataState,
       metadataError: _metadataError,
+      photoInfoVersion: _photoInfoVersion,
+      mediaInfoBefore,
       mainAudioGates: _gates,
       photoSoundEnabled: _sfx,
       dubWithBgm: _dub,
       ...asset
-    }: any) => asset,
+    }: any) =>
+      // Measuring a photo again must not make unfinished films useless that do not even show it.
+      mediaInfoBefore && !request.orderedAssetIds.includes(asset.id) ? { ...asset, mediaInfo: mediaInfoBefore } : asset,
   );
   mutable.bgmTracks = [];
   mutable.mainStartCue = { enabled: false, durationMs: 0 };
@@ -1537,6 +1633,21 @@ function projectWithoutInsertionAudio(project: ProjectManifest): unknown {
 
 /** Stable signature for picture plus timeline-correct source audio. All post-mix gates/BGM/SFX/final DSP are excluded. */
 export function pictureBaseRenderSignature(project: ProjectManifest, request: ConcatRenderRequest): string {
+  // Machine limits are not picture content: `runtimePolicy` is derived from the RAM that happens to be free, so
+  // keeping it here re-keyed (and discarded) finished segments between two runs of the same project.
+  // Which renderer builds the picture is not content either.
+  const {
+    segmentedSinglePass: _segmentedSinglePass,
+    runtimePolicy: _runtimePolicy,
+    maximumRenderRamGiB: _maximumRenderRamGiB,
+    maximumRenderTempGiB: _maximumRenderTempGiB,
+    ...pictureRequest
+  } = request;
+  return legacyPictureBaseRenderSignature(project, pictureRequest);
+}
+
+/** The v0.82–v0.88 hash, which also covered machine limits. Only used to recognise checkpoints written by them. */
+export function legacyPictureBaseRenderSignature(project: ProjectManifest, request: ConcatRenderRequest): string {
   const {
     outputToken: _outputToken,
     resourceWarningAcknowledged: _ack,
@@ -1555,7 +1666,7 @@ export function pictureBaseRenderSignature(project: ProjectManifest, request: Co
   return createHash("sha256")
     .update(
       canonicalSerialize({
-        project: projectWithoutInsertionAudio(project),
+        project: projectWithoutInsertionAudio(project, request),
         request: stableRequest,
         orientationNormalizerVersion: ORIENTATION_NORMALIZER_VERSION,
         baseMasterVersion: "timeline-base-master-v1",
@@ -1565,11 +1676,42 @@ export function pictureBaseRenderSignature(project: ProjectManifest, request: Co
     .toUpperCase();
 }
 
+/** True when an unfinished job holds the picture this request would render again. */
+export function checkpointHoldsSamePicture(
+  project: ProjectManifest,
+  request: ConcatRenderRequest,
+  checkpoint: Pick<RenderCheckpointRecord, "pictureBaseSignature" | "projectUpdatedAt" | "request">,
+): boolean {
+  const current = pictureBaseRenderSignature(project, request);
+  if (checkpoint.pictureBaseSignature) {
+    if (checkpoint.pictureBaseSignature === current) return true;
+    const { runtimePolicy, maximumRenderRamGiB, maximumRenderTempGiB } = checkpoint.request;
+    const legacyRequest = { ...request, runtimePolicy, maximumRenderRamGiB, maximumRenderTempGiB };
+    if (checkpoint.pictureBaseSignature === legacyPictureBaseRenderSignature(project, legacyRequest)) return true;
+  }
+  // v0.79/v0.80 included TEMP paths in the picture hash. The same project revision with the same canonical
+  // picture request (excluding storage settings and machine limits) is still the same picture.
+  return (
+    checkpoint.projectUpdatedAt === project.updatedAt &&
+    pictureBaseRenderSignature(project, checkpoint.request) === current
+  );
+}
+
+/** A cancelled job may already have published a playable partial at its path; never aim the resume at that file. */
+function freeResumeOutputPath(outputPath: string): string {
+  const { dir, name, ext } = path.parse(outputPath);
+  for (let index = 1; ; index += 1) {
+    const candidate = path.join(dir, `${name}-續轉${index === 1 ? "" : index}${ext}`);
+    if (!existsSync(candidate)) return candidate;
+  }
+}
+
 export function finalInsertionAudioSignature(
   pictureSignature: string,
   plan: InsertionAudioPlan,
   request: ConcatRenderRequest,
   postBgmTracks: readonly BgmRenderInput[] = [],
+  photoSound?: PhotoSoundFile,
 ): string {
   return createHash("sha256")
     .update(
@@ -1580,6 +1722,7 @@ export function finalInsertionAudioSignature(
         audioProcessing: sanitizeAudioProcessingOptions(request.audioProcessing),
         audioProtection: validateAudioProtectionOptions(request.audioProtection),
         postVersion: "canonical-track-gates-post-v2",
+        ...photoSoundKey(plan, photoSound),
       }),
     )
     .digest("hex")
@@ -1656,20 +1799,64 @@ function runtimePolicyFor(request: ConcatRenderRequest, visualInputCount: number
 export class ConcatRenderService {
   private readonly checkpoints: RenderCheckpointStore;
 
+  private get photoSoundPath(): string | undefined {
+    return this.photoSound?.path;
+  }
+
   constructor(
     private readonly store: ProjectStore,
     private readonly sources: SourceService,
     private readonly ffmpegExecutable = process.env.FFMPEG_PATH || "ffmpeg",
     private readonly ffmpegRunner: FfmpegProgressRunner = runFfmpegWithProgress,
-    private readonly photoSoundPath?: string,
+    private readonly photoSound?: PhotoSoundSource,
     private readonly subtitleTranslation?: SubtitleTranslationService,
     private readonly subtitleCacheRoot?: string,
     private readonly silenceDetector: SilenceDetector = new ClipSilenceDetector(ffmpegExecutable),
     checkpointStore?: RenderCheckpointStore,
     private readonly hardwareService?: RenderHardwareService,
     private readonly renderCommands?: RenderCommandState,
+    private readonly voiceSeparation?: Pick<VoiceSeparation, "assertReady" | "reduce">,
   ) {
     this.checkpoints = checkpointStore ?? new RenderCheckpointStore(store.getRenderStateRoot());
+  }
+
+  /** Makes the files with AI-lowered voices for these clips. The caller deletes `files` once the sound is rendered. */
+  private async withReducedVoices(
+    inputs: ConcatInput[],
+    audioProtection: AudioProtectionOptions,
+    filePrefix: string,
+    signal: AbortSignal | undefined,
+    onProgress: (label: string) => void,
+  ): Promise<{ inputs: ConcatInput[]; files: string[] }> {
+    const files: string[] = [];
+    if (!usesAiVoice(audioProtection)) return { inputs, files };
+    if (!this.voiceSeparation) throw new Error("這個版本不支援 AI 降低人聲，請改用一般壓低方式。");
+    const total = inputs.filter((input) => input.hasAudio && !input.isImage).length;
+    const next: ConcatInput[] = [];
+    try {
+      for (const input of inputs) {
+        if (!input.hasAudio || input.isImage) {
+          next.push(input);
+          continue;
+        }
+        const label = `AI 正在降低人聲 ${files.length + 1}/${total}`;
+        onProgress(label);
+        const reducedVoicePath = `${filePrefix}.voice-${files.length + 1}.wv`;
+        files.push(reducedVoicePath);
+        await this.voiceSeparation.reduce(
+          { sourcePath: input.sourcePath, startMs: input.startMs ?? 0, durationMs: input.durationMs },
+          audioProtection.maxDuckingDb,
+          reducedVoicePath,
+          signal,
+          (share) => onProgress(`${label}（${Math.round(share * 100)}%）`),
+        );
+        next.push({ ...input, reducedVoicePath });
+      }
+    } catch (error) {
+      await Promise.all(files.map((file) => rm(file, { force: true })));
+      throw error;
+    }
+    return { inputs: next, files };
   }
 
   getResumeOffer() {
@@ -1720,7 +1907,13 @@ export class ConcatRenderService {
         async (segment) => segment.status === "COMPLETED" && (await this.checkpoints.validateSegment(segment)),
       ),
     );
-    const reusable = checkpoint.segments.filter((_segment, index) => validity[index]);
+    const protection = validateAudioProtectionOptions(checkpoint.request.audioProtection);
+    const outdatedSound = checkpoint.segments.some(
+      (segment) => segment.status === "COMPLETED" && hasOutdatedSound(segment, protection),
+    );
+    const reusable = checkpoint.segments.filter(
+      (segment, index) => validity[index] && !hasOutdatedSound(segment, protection),
+    );
     const referencedAssets = [...new Set(checkpoint.request.orderedAssetIds)].map((id) =>
       project.sources.find((asset) => asset.id === id),
     );
@@ -1742,7 +1935,10 @@ export class ConcatRenderService {
           }),
         )
       ).every(Boolean);
-    const pictureProvenSame = sourceContinuity && checkpoint.pictureBaseSignature === currentPictureSignature;
+    const pictureProvenSame =
+      sourceContinuity &&
+      Boolean(checkpoint.pictureBaseSignature) &&
+      checkpointHoldsSamePicture(project, checkpoint.request, { ...checkpoint, projectUpdatedAt: "" });
     const maximumInputs = checkpoint.request.runtimePolicy?.maxVisualInputsPerStage ?? 10;
     const expectedLegacyIds = legacyLevelOneIdsForProject(project, checkpoint.request, maximumInputs);
     const completedLevelOne = checkpoint.segments
@@ -1779,7 +1975,13 @@ export class ConcatRenderService {
           : "NEEDS_ANALYSIS",
       video: renderDomain("Video"),
       timeline: renderDomain("Timeline"),
-      baseAudio: renderDomain("Base audio"),
+      baseAudio: outdatedSound
+        ? {
+            ...renderDomain("Base audio"),
+            status: "CHANGED" as const,
+            reason: "Voice ducking changed; files that hold picture and sound together are rendered again.",
+          }
+        : renderDomain("Base audio"),
       storage: {
         status: "IGNORED",
         oldValue: checkpoint.request.renderTemporaryFolder ?? path.dirname(checkpoint.workRoot),
@@ -2137,11 +2339,54 @@ export class ConcatRenderService {
     );
   }
 
+  /** Waits until RAM, commit and disk allow another FFmpeg job, then decides how many may run at once. */
+  private async waitForRenderResources(
+    checkpoint: RenderCheckpointRecord,
+    runtimePolicy: RenderRuntimePolicy,
+    state: AdaptiveConcurrencyState,
+    activeFfmpegPids: ReadonlySet<number>,
+    signal: AbortSignal | undefined,
+    onWaiting: (reason: string, resources: SystemResourceSnapshot) => void,
+  ) {
+    const capture = () =>
+      captureSystemResources(checkpoint.outputPath, {
+        ffmpegPids: [...activeFfmpegPids],
+        currentJobs: activeFfmpegPids.size,
+        workingPaths: [checkpoint.workRoot],
+        tempPath: checkpoint.workRoot,
+      });
+    let resources = await capture();
+    while (resources.availableRamBytes < runtimePolicy.pauseNewStageBelowAvailableBytes) {
+      checkpoint.latestResources = resources;
+      await this.checkpoints.appendDiagnostic(checkpoint, { event: "WAITING_FOR_MEMORY", resources });
+      onWaiting("可用 RAM 接近安全門檻，暫停送入新工作", resources);
+      await waitWithAbort(5_000, signal);
+      resources = await capture();
+    }
+    let gate = decideAdaptiveConcurrency(runtimePolicy, state, resources);
+    while (gate.pauseNewJobs) {
+      checkpoint.latestResources = resources;
+      await this.checkpoints.appendDiagnostic(checkpoint, {
+        event: "ADAPTIVE_PAUSED",
+        decision: gate.reason,
+        resources,
+      });
+      onWaiting(gate.reason, resources);
+      await waitWithAbort(5_000, signal);
+      resources = await capture();
+      gate = decideAdaptiveConcurrency(runtimePolicy, state, resources);
+    }
+    return { resources, gate };
+  }
+
   /**
-   * M4-B: the picture/source-audio master as single-generation segments.
-   * Source audio for the whole timeline is mixed once; the picture segments
-   * run in parallel straight to the final codec and are joined by stream
-   * copy. On cancel the contiguous finished prefix becomes the partial master.
+   * The picture/source-audio master as single-generation segments. Source audio
+   * for the whole timeline is mixed once; the picture segments go straight to
+   * the final codec and are joined by stream copy, so no frame is encoded twice.
+   *
+   * Every finished segment is recorded in the checkpoint: an interrupted job
+   * continues with the missing ones. On cancel the contiguous finished prefix
+   * also becomes a playable partial master.
    */
   private async renderSinglePassBaseMaster(job: {
     inputs: ConcatInput[];
@@ -2152,31 +2397,76 @@ export class ConcatRenderService {
     sourceAudioVolumePercent: number;
     audioProtection: AudioProtectionOptions;
     overlays: string[];
+    /** Identifies what `overlays` draws; the filter text itself holds paths that change on every run. */
+    overlayKey: string;
     outputPath: string;
     expectedDurationMs: number;
     runtimePolicy: RenderRuntimePolicy;
     checkpoint: RenderCheckpointRecord;
+    assertDiskBoundary: (stage: string, label: string) => Promise<unknown>;
+    captureDiskSnapshot: (stage: string) => Promise<RenderDiskRuntimeSnapshot>;
     signal?: AbortSignal;
     emitProgress: (progress: ConcatRenderProgress) => void;
     activeFfmpegPids: Set<number>;
     onFfmpegStarted: () => void;
-  }): Promise<{ cancelled: boolean; segmentCount: number }> {
-    const plan = planSegmentedRender(job.inputs, job.transitionSeconds, job.runtimePolicy.maxVisualInputsPerStage);
+  }): Promise<{ cancelled: boolean; segmentCount: number; resumedSegmentCount: number }> {
+    const { checkpoint, runtimePolicy } = job;
+    const plan = planSegmentedRender(job.inputs, job.transitionSeconds, runtimePolicy.maxVisualInputsPerStage);
     const segmentCount = plan.segments.length;
     const stem = job.outputPath.replace(/\.base\.partial\.mkv$/, "");
+    const segmentRoot = path.dirname(job.outputPath);
     const workFiles: string[] = [];
     const frameMs = OUTPUT_FRAME_SECONDS * 1000;
     const renderedMs = new Array<number>(segmentCount).fill(0);
+    const sourceContinuity = job.inputs.every(
+      (input) =>
+        !input.observedSourceVersion ||
+        sourceVersionPrecedesCheckpoint(input.observedSourceVersion, checkpoint.createdAt),
+    );
     const controller = new AbortController();
     const forwardAbort = () => controller.abort(job.signal?.reason);
     job.signal?.addEventListener("abort", forwardAbort, { once: true });
     if (job.signal?.aborted) forwardAbort();
-    await this.checkpoints.appendDiagnostic(job.checkpoint, {
+    let diskPause: DiskSpacePauseError | undefined;
+    let peakResources: SystemResourceSnapshot | undefined;
+    let lastDiskSnapshotAt = Date.now();
+    checkpoint.totalSegmentCount = segmentCount + 1;
+    await this.checkpoints.appendDiagnostic(checkpoint, {
       event: "SINGLE_PASS_PLAN",
       segmentCount,
       cuts: plan.segments.map((segment) => segment.startFrame),
       clipsPerSegment: plan.segments.map((segment) => segment.lastClip - segment.firstClip + 1),
     });
+    const timelineProgress = () => {
+      const outTimeMs = Math.min(
+        job.expectedDurationMs,
+        renderedMs.reduce((sum, value) => sum + value, 0),
+      );
+      return {
+        percent: Math.min(95, (outTimeMs / job.expectedDurationMs) * 95),
+        outTimeMs,
+        expectedDurationMs: job.expectedDurationMs,
+        segmentCount,
+      };
+    };
+    const watchResources = async (snapshot: SystemResourceSnapshot) => {
+      checkpoint.latestResources = snapshot;
+      peakResources = peakSystemResources(peakResources, snapshot);
+      await this.checkpoints.appendDiagnostic(checkpoint, {
+        event: "RUNTIME_RESOURCE",
+        stage: "SINGLE_PASS",
+        resources: snapshot,
+      });
+      if (Date.now() - lastDiskSnapshotAt < 30_000) return;
+      lastDiskSnapshotAt = Date.now();
+      const disk = await job.captureDiskSnapshot("SEGMENT_RUNNING");
+      snapshot.diskUsage = disk;
+      if (disk.pressureLevel === "EMERGENCY")
+        diskPause = new DiskSpacePauseError(
+          `磁碟空間接近安全下限；目前分段完成後將安全暫停。請至少再釋放 ${(disk.requiredAdditionalBytes / 1024 ** 3).toFixed(1)} GB。`,
+          disk,
+        );
+    };
     const run = async (
       stage: string,
       label: string,
@@ -2186,13 +2476,16 @@ export class ConcatRenderService {
       signal: AbortSignal | undefined,
       onProgress: (outTimeMs: number) => void,
       filterGraph?: { path: string; content: string },
+      decoder = "CPU software decode",
+      segmentIndex?: number,
     ) => {
       if (filterGraph) {
         workFiles.push(filterGraph.path);
+        await rm(filterGraph.path, { force: true });
         await writeFile(filterGraph.path, filterGraph.content, { encoding: "utf8", flag: "wx" });
       }
       workFiles.push(outputPath);
-      await this.checkpoints.appendDiagnostic(job.checkpoint, {
+      await this.checkpoints.appendDiagnostic(checkpoint, {
         event: "FFMPEG_COMMAND",
         stage,
         executable: this.ffmpegExecutable,
@@ -2206,22 +2499,17 @@ export class ConcatRenderService {
         signal,
         (progress) => {
           onProgress(progress.outTimeMs);
-          const outTimeMs = Math.min(
-            job.expectedDurationMs,
-            renderedMs.reduce((sum, value) => sum + value, 0),
-          );
           job.emitProgress({
             ...progress,
-            percent: Math.min(95, (outTimeMs / job.expectedDurationMs) * 95),
-            outTimeMs,
-            expectedDurationMs: job.expectedDurationMs,
+            ...timelineProgress(),
             currentSegment: label,
+            ...(segmentIndex ? { segmentIndex } : {}),
           });
         },
         {
           outputPath,
           currentSegment: label,
-          workingPaths: [path.dirname(outputPath)],
+          workingPaths: [segmentRoot],
           onProcessStarted: (pid) => {
             job.onFfmpegStarted();
             job.activeFfmpegPids.add(pid);
@@ -2229,113 +2517,251 @@ export class ConcatRenderService {
           onProcessFinished: (pid) => job.activeFfmpegPids.delete(pid),
           getActiveProcessIds: () => [...job.activeFfmpegPids],
           encoderName: encoderName(job.videoCodec),
-          decoderName: "CPU software decode",
+          decoderName: decoder,
+          onResourceSnapshot: watchResources,
         },
       );
     };
+    const reusable = async (id: string) => {
+      const segment = checkpoint.segments.find((item) => item.id === id);
+      return sourceContinuity && segment?.status === "COMPLETED" && (await this.checkpoints.validateSegment(segment))
+        ? segment
+        : undefined;
+    };
+    /** Registers the segment before FFmpeg starts, so an interrupted run leaves a record of it. */
+    const openSegment = async (id: string, fields: Omit<RenderCheckpointSegment, "id" | "level" | "status">) => {
+      const segment: RenderCheckpointSegment = { id, level: SINGLE_PASS_SEGMENT_LEVEL, status: "PENDING", ...fields };
+      const known = checkpoint.segments.findIndex((item) => item.id === id);
+      if (known === -1) checkpoint.segments.push(segment);
+      else checkpoint.segments[known] = segment;
+      await this.checkpoints.save(checkpoint);
+      return segment;
+    };
+    const commitSegment = async (segment: RenderCheckpointSegment, partialPath: string) => {
+      await rm(segment.outputPath, { force: true });
+      await finalizePartialOutput(partialPath, segment.outputPath);
+      await this.checkpoints.completeSegment(checkpoint, segment);
+    };
     const common = ["-hide_banner", "-loglevel", "error", "-y"];
-    const filterThreads = ["-filter_complex_threads", String(job.runtimePolicy.filterComplexThreads)];
+    const filterThreads = ["-filter_complex_threads", String(runtimePolicy.filterComplexThreads)];
+    let resumedSegmentCount = 0;
     try {
-      const audioPath = `${stem}.single-pass-audio.flac`;
-      const audioPlan = buildConcatFilterGraph(
-        job.inputs,
-        job.transitionSeconds,
-        job.resolution,
-        [],
-        job.sourceAudioVolumePercent,
-        job.portrait,
-        job.audioProtection,
-        { streams: "AUDIO", skipFinalDynamics: true },
-      );
-      const audioScript = `${stem}.single-pass-audio.filtergraph.txt`;
-      const audioResult = await run(
-        "SINGLE_PASS_AUDIO",
-        "整條時間軸原音（單次處理）",
-        [
-          ...common,
-          ...buildAudioPassInputArguments(job.inputs, this.photoSoundPath),
-          ...filterThreads,
-          "-/filter_complex",
-          audioScript,
-          "-map",
-          `[${audioPlan.audioOutputLabel}]`,
-          "-c:a",
-          "flac",
-          "-ar",
-          "48000",
-          "-ac",
-          "2",
-          "-progress",
-          "pipe:1",
-          "-nostats",
-          audioPath,
-        ],
-        audioPath,
-        audioPlan.expectedDurationMs,
-        controller.signal,
-        () => undefined,
-        { path: audioScript, content: audioPlan.filterGraph },
-      );
-      if (audioResult && audioResult.cancelled) throw new DOMException("串連預覽已取消。", "AbortError");
-
-      const segmentPaths = plan.segments.map((_, index) => `${stem}.single-pass-${index}.mp4`);
-      const status = new Array<"COMPLETED" | "PARTIAL" | undefined>(segmentCount);
-      let failure: unknown;
-      let next = 0;
-      const renderSegment = async (index: number) => {
-        const segment = plan.segments[index];
-        const members = segmentRenderInputs(job.inputs, plan, segment);
-        const graph = buildSegmentFilterGraph(
-          members,
-          segment,
+      const inputKeys = job.inputs.map((input) => input.checkpointKey);
+      const audioPlanFor = (inputs: ConcatInput[]) =>
+        buildConcatFilterGraph(
+          inputs,
           job.transitionSeconds,
           job.resolution,
+          [],
+          job.sourceAudioVolumePercent,
           job.portrait,
-          job.overlays,
+          job.audioProtection,
+          { streams: "AUDIO", skipFinalDynamics: true },
         );
-        const expectedMs = (segment.endFrame - segment.startFrame) * frameMs;
-        const script = `${stem}.single-pass-${index}.filtergraph.txt`;
-        const startedAt = Date.now();
-        const result = await run(
-          "SINGLE_PASS_SEGMENT",
-          `分段 ${index + 1}／${segmentCount}（最終編碼）`,
+      let audioPlan = audioPlanFor(job.inputs);
+      const audioId = checkpointKey({
+        singlePassVersion: SINGLE_PASS_PIPELINE_VERSION,
+        kind: "AUDIO",
+        inputs: inputKeys,
+        transitionSeconds: job.transitionSeconds,
+        sourceAudioVolumePercent: job.sourceAudioVolumePercent,
+        audioProtection: job.audioProtection,
+        ...voiceDuckingKey(job.audioProtection),
+      });
+      const finishedAudio = await reusable(audioId);
+      const audio =
+        finishedAudio ??
+        (await openSegment(audioId, {
+          index: 0,
+          outputPath: path.join(segmentRoot, `single-pass-audio-${audioId}.flac`),
+          durationMs: audioPlan.expectedDurationMs,
+          audioFormat: INTERMEDIATE_AUDIO_FORMAT,
+          audioOnly: true,
+        }));
+      if (finishedAudio) resumedSegmentCount += 1;
+      else {
+        const audioPartial = `${stem}.single-pass-audio.partial.flac`;
+        const audioScript = `${stem}.single-pass-audio.filtergraph.txt`;
+        const reduced = await this.withReducedVoices(
+          job.inputs,
+          job.audioProtection,
+          `${stem}.single-pass-audio`,
+          controller.signal,
+          (currentSegment) => job.emitProgress({ phase: "RENDERING", ...timelineProgress(), currentSegment }),
+        );
+        workFiles.push(...reduced.files);
+        audioPlan = audioPlanFor(reduced.inputs);
+        const audioResult = await run(
+          "SINGLE_PASS_AUDIO",
+          "整條時間軸原音（單次處理）",
           [
             ...common,
-            ...buildInputArguments(members, undefined, []),
+            ...buildAudioPassInputArguments(reduced.inputs, this.photoSoundPath),
             ...filterThreads,
             "-/filter_complex",
-            script,
+            audioScript,
             "-map",
-            `[${graph.videoOutputLabel}]`,
-            "-an",
-            ...buildVideoCodecArgs(job.videoCodec),
-            "-threads",
-            String(job.runtimePolicy.encoderThreads),
-            "-pix_fmt",
-            "yuv420p",
-            "-fps_mode",
-            "passthrough",
-            "-video_track_timescale",
-            "30000",
-            "-map_metadata",
-            "-1",
-            "-metadata:s:v:0",
-            "rotate=0",
+            `[${audioPlan.audioOutputLabel}]`,
+            "-c:a",
+            "flac",
+            "-ar",
+            "48000",
+            "-ac",
+            "2",
             "-progress",
             "pipe:1",
             "-nostats",
-            segmentPaths[index],
+            audioPartial,
           ],
-          segmentPaths[index],
-          expectedMs,
+          audioPartial,
+          audioPlan.expectedDurationMs,
           controller.signal,
-          (outTimeMs) => {
-            renderedMs[index] = Math.min(expectedMs, outTimeMs);
-          },
-          { path: script, content: graph.filterGraph },
+          () => undefined,
+          { path: audioScript, content: audioPlan.filterGraph },
         );
-        status[index] = result && result.cancelled ? "PARTIAL" : "COMPLETED";
-        await this.checkpoints.appendDiagnostic(job.checkpoint, {
+        if (audioResult && audioResult.cancelled) throw new DOMException("串連預覽已取消。", "AbortError");
+        await commitSegment(audio, audioPartial);
+        await Promise.all(reduced.files.map((file) => rm(file, { force: true })));
+      }
+
+      const segmentIds = plan.segments.map((segment) =>
+        checkpointKey({
+          singlePassVersion: SINGLE_PASS_PIPELINE_VERSION,
+          kind: "PICTURE",
+          inputs: inputKeys.slice(segment.firstClip, segment.lastClip + 1),
+          segment,
+          clipStartFrame: plan.clipStartFrames[segment.lastClip],
+          transitionSeconds: job.transitionSeconds,
+          resolution: job.resolution,
+          portrait: job.portrait,
+          videoCodec: job.videoCodec,
+          overlays: job.overlayKey,
+        }),
+      );
+      const segmentPaths = new Array<string>(segmentCount);
+      const status = new Array<"COMPLETED" | "PARTIAL" | undefined>(segmentCount);
+      const segmentMs = (index: number) => (plan.segments[index].endFrame - plan.segments[index].startFrame) * frameMs;
+      const pending: number[] = [];
+      for (let index = 0; index < segmentCount; index += 1) {
+        if (controller.signal.aborted) break;
+        const segment = await reusable(segmentIds[index]);
+        if (!segment) {
+          pending.push(index);
+          continue;
+        }
+        segmentPaths[index] = segment.outputPath;
+        status[index] = "COMPLETED";
+        renderedMs[index] = segmentMs(index);
+        resumedSegmentCount += 1;
+        job.emitProgress({
+          phase: "RENDERING",
+          ...timelineProgress(),
+          currentSegment: `沿用已完成分段 ${index + 1}/${segmentCount}`,
+          segmentIndex: index + 1,
+        });
+      }
+      const decodeBackend = hardwareDecodeBackendFor(job.videoCodec);
+      const renderSegment = async (index: number) => {
+        const segment = plan.segments[index];
+        const members = segmentRenderInputs(job.inputs, plan, segment);
+        const expectedMs = segmentMs(index);
+        const partialPath = `${stem}.single-pass-${index}.partial.mp4`;
+        const script = `${stem}.single-pass-${index}.filtergraph.txt`;
+        const record = await openSegment(segmentIds[index], {
+          index: index + 1,
+          outputPath: path.join(segmentRoot, `single-pass-${segmentIds[index]}.mp4`),
+          durationMs: expectedMs,
+          renderProfile: checkpoint.mode,
+          codec: job.videoCodec,
+          resolution: job.resolution,
+          fps: "30000/1001",
+          pixelFormat: "yuv420p",
+        });
+        const startedAt = Date.now();
+        const encode = (decodeIndexes: ReadonlySet<number>) => {
+          const graph = buildSegmentFilterGraph(
+            members,
+            segment,
+            job.transitionSeconds,
+            job.resolution,
+            job.portrait,
+            job.overlays,
+            decodeIndexes,
+          );
+          return run(
+            "SINGLE_PASS_SEGMENT",
+            `分段 ${index + 1}／${segmentCount}（最終編碼）`,
+            [
+              ...common,
+              ...buildInputArguments(members, undefined, [], [], decodeIndexes, decodeBackend),
+              ...filterThreads,
+              "-/filter_complex",
+              script,
+              "-map",
+              `[${graph.videoOutputLabel}]`,
+              "-an",
+              ...buildVideoCodecArgs(job.videoCodec),
+              "-threads",
+              String(runtimePolicy.encoderThreads),
+              "-pix_fmt",
+              "yuv420p",
+              "-fps_mode",
+              "passthrough",
+              "-video_track_timescale",
+              "30000",
+              "-map_metadata",
+              "-1",
+              "-metadata:s:v:0",
+              "rotate=0",
+              "-progress",
+              "pipe:1",
+              "-nostats",
+              partialPath,
+            ],
+            partialPath,
+            expectedMs,
+            controller.signal,
+            (outTimeMs) => {
+              renderedMs[index] = Math.min(expectedMs, outTimeMs);
+            },
+            { path: script, content: graph.filterGraph },
+            decoderName(decodeIndexes, decodeBackend),
+            index + 1,
+          );
+        };
+        try {
+          const decodeIndexes = hardwareDecodeIndexes(members, Boolean(decodeBackend), job.portrait);
+          let result: Awaited<ReturnType<typeof encode>>;
+          try {
+            result = await encode(decodeIndexes);
+          } catch (error) {
+            if (!decodeIndexes.size || controller.signal.aborted || !isHardwareDecodeFailure(error)) throw error;
+            await this.checkpoints.appendDiagnostic(checkpoint, {
+              event: "HARDWARE_DECODE_FALLBACK",
+              segmentId: record.id,
+              decoder: decodeBackend === "CUDA" ? "NVIDIA CUDA/NVDEC" : "Intel QSV",
+              fallback: "CPU software decode",
+              error: error instanceof Error ? error.message : String(error),
+            });
+            renderedMs[index] = 0;
+            result = await encode(new Set());
+          }
+          if (result && result.cancelled) {
+            status[index] = "PARTIAL";
+            segmentPaths[index] = partialPath;
+          } else {
+            await commitSegment(record, partialPath);
+            status[index] = "COMPLETED";
+            segmentPaths[index] = record.outputPath;
+            renderedMs[index] = expectedMs;
+          }
+        } catch (error) {
+          record.status = "FAILED";
+          record.lastError = error instanceof Error ? error.message : String(error);
+          await this.checkpoints.save(checkpoint).catch(() => undefined);
+          throw error;
+        }
+        await this.checkpoints.appendDiagnostic(checkpoint, {
           event: "SINGLE_PASS_SEGMENT_FINISHED",
           segmentIndex: index,
           status: status[index],
@@ -2343,27 +2769,102 @@ export class ConcatRenderService {
           elapsedMs: Date.now() - startedAt,
         });
       };
-      const worker = async () => {
-        while (next < segmentCount && !controller.signal.aborted) {
-          const index = next++;
-          try {
-            await renderSegment(index);
-          } catch (error) {
-            if (!job.signal?.aborted) failure ??= error;
-            controller.abort();
-            return;
-          }
-        }
+
+      let adaptiveState: AdaptiveConcurrencyState = {
+        currentJobs: Math.max(1, Math.min(runtimePolicy.initialParallelJobs, runtimePolicy.maximumParallelJobs)),
       };
-      const workers = Math.max(1, Math.min(segmentCount, Math.floor(job.runtimePolicy.initialParallelJobs)));
-      await Promise.all(Array.from({ length: workers }, worker));
-      if (failure) throw failure;
+      let cursor = 0;
+      try {
+        while (cursor < pending.length && !controller.signal.aborted) {
+          if (diskPause) throw diskPause;
+          const label = `單次編碼分段 ${pending[cursor] + 1}/${segmentCount}`;
+          await this.renderCommands?.waitAtSafeBoundary(
+            controller.signal,
+            `已完成 ${segmentCount - pending.length + cursor}/${segmentCount} 個分段，等待繼續。`,
+          );
+          await job.assertDiskBoundary("BEFORE_SEGMENT_WAVE", label);
+          const { resources, gate } = await this.waitForRenderResources(
+            checkpoint,
+            runtimePolicy,
+            adaptiveState,
+            job.activeFfmpegPids,
+            controller.signal,
+            (reason, resourceUsage) =>
+              job.emitProgress({
+                phase: "WAITING_FOR_MEMORY",
+                ...timelineProgress(),
+                currentSegment: reason,
+                segmentIndex: pending[cursor] + 1,
+                resourceUsage,
+              }),
+          );
+          adaptiveState = gate;
+          let waveSize = Math.min(gate.currentJobs, pending.length - cursor);
+          if (runtimePolicy.maximumRenderTempBytes) {
+            waveSize = affordableWaveSize(
+              pending
+                .slice(cursor, cursor + waveSize)
+                .map((index) =>
+                  estimatedIntermediateBytes(
+                    segmentMs(index),
+                    job.resolution,
+                    runtimePolicy.resourceProfile ?? "BALANCED",
+                  ),
+                ),
+              runtimePolicy.maximumRenderTempBytes - (resources.renderWorkingBytes ?? 0),
+            );
+            if (waveSize < 1)
+              throw new DiskSpacePauseError(
+                "Render TEMP 已達到使用者設定上限；已完成的分段都保留。請提高 TEMP 上限或清理可重建工作檔後繼續。",
+                await job.captureDiskSnapshot("TEMP_BUDGET_WAIT"),
+              );
+          }
+          const wave = pending.slice(cursor, cursor + waveSize);
+          const waveStartedAt = Date.now();
+          peakResources = undefined;
+          let failure: { reason: unknown } | undefined;
+          await Promise.all(
+            wave.map((index) =>
+              renderSegment(index).catch((reason: unknown) => {
+                // One failed segment stops its siblings; the finished ones are already recorded. Only the first error
+                // is the cause: the siblings then fail because they were stopped.
+                failure ??= { reason };
+                controller.abort();
+              }),
+            ),
+          );
+          if (failure) throw (failure as { reason: unknown }).reason;
+          cursor += waveSize;
+          if (cursor >= pending.length || controller.signal.aborted) break;
+          const elapsedMs = Math.max(1, Date.now() - waveStartedAt);
+          const throughput = wave.reduce((sum, index) => sum + segmentMs(index), 0) / elapsedMs;
+          const measured = peakResources as SystemResourceSnapshot | undefined;
+          adaptiveState = decideAdaptiveConcurrency(
+            runtimePolicy,
+            adaptiveState,
+            { ...(measured ?? resources), currentJobs: waveSize },
+            throughput,
+          );
+        }
+      } catch (error) {
+        // A user cancel surfaces as an abort inside the wave; the finished prefix is still published below.
+        if (!job.signal?.aborted) throw error;
+      }
 
       const cancelled = Boolean(job.signal?.aborted);
       let usable = status.findIndex((item) => item !== "COMPLETED");
       if (usable === -1) usable = segmentCount;
-      else if (status[usable] === "PARTIAL") usable += 1;
+      let usableMs = plan.segments.slice(0, usable).reduce((sum, _segment, index) => sum + segmentMs(index), 0);
+      if (status[usable] === "PARTIAL") {
+        // A segment stopped before its first frames may not be a readable file; the finished ones still are.
+        const partialMs = (await new MediaProbe().probe(segmentPaths[usable]).catch(() => undefined))?.durationMs ?? 0;
+        if (partialMs >= 300) {
+          usable += 1;
+          usableMs += partialMs;
+        }
+      }
       if (usable === 0) throw new DOMException("串連預覽已取消。", "AbortError");
+      if (!cancelled) await job.assertDiskBoundary("BEFORE_BASE_MASTER_JOIN", "串接分段");
       const listPath = `${stem}.single-pass-list.txt`;
       workFiles.push(listPath);
       await writeFile(listPath, concatListFileContent(segmentPaths.slice(0, usable)), { encoding: "utf8", flag: "wx" });
@@ -2378,8 +2879,10 @@ export class ConcatRenderService {
           "0",
           "-i",
           listPath,
+          // The sound spans the whole timeline; a cancelled picture ends earlier.
+          ...(usable < segmentCount || cancelled ? ["-t", ffmpegNumber(usableMs / 1000)] : []),
           "-i",
-          audioPath,
+          audio.outputPath,
           "-map",
           "0:v:0",
           "-map",
@@ -2400,7 +2903,11 @@ export class ConcatRenderService {
         cancelled ? undefined : job.signal,
         () => undefined,
       );
-      return { cancelled: cancelled || Boolean(muxResult && muxResult.cancelled), segmentCount };
+      return {
+        cancelled: cancelled || Boolean(muxResult && muxResult.cancelled),
+        segmentCount,
+        resumedSegmentCount,
+      };
     } finally {
       job.signal?.removeEventListener("abort", forwardAbort);
       await Promise.all(
@@ -2431,6 +2938,10 @@ export class ConcatRenderService {
     onProgress: (progress: ConcatRenderProgress) => void,
   ): Promise<{ inputs: ConcatInput[]; stageCount: number; resumedSegmentCount: number }> {
     await mkdir(checkpoint.workRoot, { recursive: true });
+    // Stage files hold the clip sound too. Legacy (v2) keys never said how it was ducked.
+    const ducking = voiceDuckingKey(audioProtection);
+    const duckingKey = ducking.voiceDuckingVersion === undefined ? {} : { ...ducking, sourceAudioVolumePercent };
+    const legacySoundMatches = !("voiceDuckingVersion" in duckingKey);
     let current = originalInputs;
     let level = 0;
     let completedJobs = 0;
@@ -2475,6 +2986,7 @@ export class ConcatRenderService {
           transitionSeconds,
           resolution,
           portrait,
+          ...duckingKey,
         }),
       );
       const expectedLegacyIds = groupedLegacyKeys.map((inputs) =>
@@ -2506,6 +3018,7 @@ export class ConcatRenderService {
       const expectedIds = expectedIdsByLevel[candidateLevel - 1];
       const v3KeysMatch = sourceContinuity && candidates.every((segment, index) => segment.id === expectedIds[index]);
       const legacySourceEvidenceValid =
+        legacySoundMatches &&
         sourceContinuity &&
         (checkpoint.checkpointProducer !== "v0.82" || Boolean(checkpoint.recoveryMigration)) &&
         originalInputs.every(
@@ -2550,7 +3063,8 @@ export class ConcatRenderService {
       const next = new Array<ConcatInput>(groups.length);
       const renderGroup = async (groupIndex: number) => {
         if (signal?.aborted) throw new DOMException("分段轉檔已取消。", "AbortError");
-        const stageInputs = withLocalPhotoSoundIndexes(groups[groupIndex]);
+        let stageInputs = withLocalPhotoSoundIndexes(groups[groupIndex]);
+        let reducedVoiceFiles: string[] = [];
         const decodeBackend = hardwareDecodeBackendFor(videoCodec);
         let qsvIndexes = hardwareDecodeIndexes(stageInputs, Boolean(decodeBackend), portrait);
         const stagePlanFor = (decodeIndexes: ReadonlySet<number>) =>
@@ -2577,6 +3091,7 @@ export class ConcatRenderService {
           transitionSeconds,
           resolution,
           portrait,
+          ...duckingKey,
         });
         let preserveStagePartial = false;
         let segment = checkpoint.segments.find((item) => item.id === segmentId);
@@ -2686,6 +3201,7 @@ export class ConcatRenderService {
             fps: "30000/1001",
             pixelFormat: "yuv420p",
             audioFormat: INTERMEDIATE_AUDIO_FORMAT,
+            ...(ducking.voiceDuckingVersion === undefined ? {} : { voiceDuckingVersion: ducking.voiceDuckingVersion }),
           };
           checkpoint.segments.push(segment);
         } else {
@@ -2700,8 +3216,29 @@ export class ConcatRenderService {
         await this.checkpoints.save(checkpoint);
         await rm(partialStagePath, { force: true });
         await rm(filterScriptPath, { force: true });
-        await writeFile(filterScriptPath, stagePlan.filterGraph, { encoding: "utf8", flag: "wx" });
         try {
+          if (level === 0) {
+            const reduced = await this.withReducedVoices(
+              stageInputs,
+              audioProtection,
+              path.join(locationRoot, `.${stem}-${segmentId}`),
+              signal,
+              (currentSegment) => {
+                const percent = stageProgress.report(segmentId, 0, completedJobs, totalJobs);
+                onProgress({
+                  phase: "RENDERING",
+                  percent,
+                  outTimeMs: Math.round((percent / 100) * overallExpectedDurationMs),
+                  expectedDurationMs: overallExpectedDurationMs,
+                  currentSegment,
+                });
+              },
+            );
+            stageInputs = reduced.inputs;
+            reducedVoiceFiles = reduced.files;
+            stagePlan = stagePlanFor(qsvIndexes);
+          }
+          await writeFile(filterScriptPath, stagePlan.filterGraph, { encoding: "utf8", flag: "wx" });
           const runStage = async () =>
             this.ffmpegRunner(
               this.ffmpegExecutable,
@@ -2777,28 +3314,7 @@ export class ConcatRenderService {
                 decoderName: decoderName(qsvIndexes, decodeBackend),
                 onResourceSnapshot: async (snapshot) => {
                   checkpoint.latestResources = snapshot;
-                  wavePeakResources = {
-                    ...(wavePeakResources ?? snapshot),
-                    ...snapshot,
-                    cpuUsagePercent: Math.max(wavePeakResources?.cpuUsagePercent ?? 0, snapshot.cpuUsagePercent ?? 0),
-                    gpuUsagePercent: Math.max(wavePeakResources?.gpuUsagePercent ?? 0, snapshot.gpuUsagePercent ?? 0),
-                    gpuEncodeUsagePercent: Math.max(
-                      wavePeakResources?.gpuEncodeUsagePercent ?? 0,
-                      snapshot.gpuEncodeUsagePercent ?? 0,
-                    ),
-                    gpuDecodeUsagePercent: Math.max(
-                      wavePeakResources?.gpuDecodeUsagePercent ?? 0,
-                      snapshot.gpuDecodeUsagePercent ?? 0,
-                    ),
-                    gpuComputeUsagePercent: Math.max(
-                      wavePeakResources?.gpuComputeUsagePercent ?? 0,
-                      snapshot.gpuComputeUsagePercent ?? 0,
-                    ),
-                    ffmpegPrivateBytes: Math.max(
-                      wavePeakResources?.ffmpegPrivateBytes ?? 0,
-                      snapshot.ffmpegPrivateBytes ?? 0,
-                    ),
-                  };
+                  wavePeakResources = peakSystemResources(wavePeakResources, snapshot);
                   if (snapshot.currentJobs && snapshot.ffmpegPrivateBytes) {
                     adaptiveState.observedPeakPerJobBytes = Math.max(
                       adaptiveState.observedPeakPerJobBytes ?? 0,
@@ -2923,6 +3439,7 @@ export class ConcatRenderService {
           );
           if (!preserveStagePartial) await rm(partialStagePath, { force: true });
           await rm(filterScriptPath, { force: true });
+          await Promise.all(reducedVoiceFiles.map((file) => rm(file, { force: true })));
         }
       };
 
@@ -2969,81 +3486,43 @@ export class ConcatRenderService {
           });
           throw error;
         }
-        let resources = await captureSystemResources(checkpoint.outputPath, {
-          ffmpegPids: [...activeFfmpegPids],
-          currentJobs: activeFfmpegPids.size,
-          workingPaths: [checkpoint.workRoot],
-          tempPath: checkpoint.workRoot,
-        });
-        while (resources.availableRamBytes < runtimePolicy.pauseNewStageBelowAvailableBytes) {
-          checkpoint.latestResources = resources;
-          await this.checkpoints.appendDiagnostic(checkpoint, { event: "WAITING_FOR_MEMORY", resources });
-          onProgress({
-            phase: "WAITING_FOR_MEMORY",
-            percent: totalJobs ? Math.min(70, (completedJobs / totalJobs) * 70) : 0,
-            outTimeMs: Math.round((completedJobs / Math.max(1, totalJobs)) * overallExpectedDurationMs),
-            expectedDurationMs: overallExpectedDurationMs,
-            currentSegment: "可用 RAM 接近安全門檻，暫停送入新工作",
-            segmentIndex: completedJobs + 1,
-            segmentCount: totalJobs,
-            resourceUsage: resources,
-          });
-          await waitWithAbort(5_000, signal);
-          resources = await captureSystemResources(checkpoint.outputPath, {
-            workingPaths: [checkpoint.workRoot],
-            tempPath: checkpoint.workRoot,
-          });
-        }
-
-        let gate = decideAdaptiveConcurrency(runtimePolicy, adaptiveState, resources);
-        while (gate.pauseNewJobs) {
-          checkpoint.latestResources = resources;
-          await this.checkpoints.appendDiagnostic(checkpoint, {
-            event: "ADAPTIVE_PAUSED",
-            decision: gate.reason,
-            resources,
-          });
-          onProgress({
-            phase: "WAITING_FOR_MEMORY",
-            percent: totalJobs ? Math.min(70, (completedJobs / totalJobs) * 70) : 0,
-            outTimeMs: Math.round((completedJobs / Math.max(1, totalJobs)) * overallExpectedDurationMs),
-            expectedDurationMs: overallExpectedDurationMs,
-            currentSegment: gate.reason,
-            segmentIndex: completedJobs + 1,
-            segmentCount: totalJobs,
-            resourceUsage: resources,
-          });
-          await waitWithAbort(5_000, signal);
-          resources = await captureSystemResources(checkpoint.outputPath, {
-            workingPaths: [checkpoint.workRoot],
-            tempPath: checkpoint.workRoot,
-          });
-          gate = decideAdaptiveConcurrency(runtimePolicy, adaptiveState, resources);
-        }
+        const { resources, gate } = await this.waitForRenderResources(
+          checkpoint,
+          runtimePolicy,
+          adaptiveState,
+          activeFfmpegPids,
+          signal,
+          (reason, resourceUsage) =>
+            onProgress({
+              phase: "WAITING_FOR_MEMORY",
+              percent: totalJobs ? Math.min(70, (completedJobs / totalJobs) * 70) : 0,
+              outTimeMs: Math.round((completedJobs / Math.max(1, totalJobs)) * overallExpectedDurationMs),
+              expectedDurationMs: overallExpectedDurationMs,
+              currentSegment: reason,
+              segmentIndex: completedJobs + 1,
+              segmentCount: totalJobs,
+              resourceUsage,
+            }),
+        );
         adaptiveState = gate;
         let waveSize = Math.min(adaptiveState.currentJobs, groups.length - groupCursor);
         if (runtimePolicy.maximumRenderTempBytes) {
-          const currentWorkingBytes = resources.renderWorkingBytes ?? 0;
-          while (waveSize > 0) {
-            const predictedWaveBytes = groups
+          waveSize = affordableWaveSize(
+            groups
               .slice(groupCursor, groupCursor + waveSize)
-              .reduce(
-                (sum, group) =>
-                  sum +
-                  estimatedIntermediateBytes(
-                    Math.max(
-                      0,
-                      group.reduce((duration, item) => duration + item.durationMs, 0) -
-                        transitionSeconds * 1000 * Math.max(0, group.length - 1),
-                    ),
-                    resolution,
-                    runtimePolicy.resourceProfile ?? "BALANCED",
+              .map((group) =>
+                estimatedIntermediateBytes(
+                  Math.max(
+                    0,
+                    group.reduce((duration, item) => duration + item.durationMs, 0) -
+                      transitionSeconds * 1000 * Math.max(0, group.length - 1),
                   ),
-                0,
-              );
-            if (currentWorkingBytes + predictedWaveBytes <= runtimePolicy.maximumRenderTempBytes) break;
-            waveSize -= 1;
-          }
+                  resolution,
+                  runtimePolicy.resourceProfile ?? "BALANCED",
+                ),
+              ),
+            runtimePolicy.maximumRenderTempBytes - (resources.renderWorkingBytes ?? 0),
+          );
           if (waveSize < 1) {
             const snapshot = await diskMonitor.snapshot("TEMP_BUDGET_WAIT", `${completedJobs + 1}/${totalJobs}`);
             throw new DiskSpacePauseError(
@@ -3131,7 +3610,11 @@ export class ConcatRenderService {
     outputPath: string,
     signal?: AbortSignal,
     onProgress: (progress: ConcatRenderProgress) => void = () => undefined,
-    options: { allowOverwrite?: boolean } = {},
+    options: {
+      allowOverwrite?: boolean;
+      /** The sound the caller already looked up; present but undefined means there is none. */
+      photoSound?: PhotoSoundFile;
+    } = {},
   ): Promise<ConcatRenderResult> {
     // No-clobber is the default: only an explicit, user-confirmed overwrite may replace an existing file.
     const allowOverwrite = options.allowOverwrite === true;
@@ -3177,6 +3660,9 @@ export class ConcatRenderService {
     const introTargetDurationMs = project.introTargetDurationMs ?? DEFAULT_INTRO_TARGET_DURATION_MS;
     const outputIntroSegments = introSegmentsForOutput(project.introSegments, project.introSegmentMaxDurationMs);
     if (purpose === "CONCAT") {
+      // Without this check an unread clip simply disappears from the finished video.
+      const missingDuration = missingDurationMessage(project);
+      if (missingDuration) throw new Error(missingDuration);
       const introPrefix = request.prependIntro ? outputIntroSegments : [];
       if (request.prependIntro) {
         if (!introPrefix.length) throw new Error("已選擇自動串接片頭，但目前沒有已確認的 Intro 片段。");
@@ -3187,6 +3673,13 @@ export class ConcatRenderService {
           throw new Error(`Intro 總長超過目前設定的 ${Math.round(introTargetDurationMs / 1000)} 秒。`);
       }
       const expected = [...introPrefix, ...mainRenderSelections(project)];
+      const transitionMs = request.transitionSeconds * 1000;
+      const tooShort = expected.findIndex((clip) => isTooShortForTransition(clip.outMs - clip.inMs, transitionMs));
+      if (expected.length > 1 && tooShort >= 0) {
+        const { assetId, inMs, outMs } = expected[tooShort];
+        const fileName = project.sources.find((asset) => asset.id === assetId)?.fileName ?? assetId;
+        throw new Error(tooShortClipMessage(tooShort + 1, fileName, outMs - inMs, transitionMs));
+      }
       const requested = request.clipSelections;
       if (
         !requested ||
@@ -3311,13 +3804,13 @@ export class ConcatRenderService {
     );
     if ([...sourceStatMatchesManifest.values()].some((matches) => !matches))
       throw new Error("轉檔預檢期間來源檔案已變更，請重新整理素材後再試。");
-    if (
-      assets.some(
-        (asset) => asset.metadataState !== "READY" || (asset.kind === "VIDEO" && !asset.mediaInfo?.durationMs),
-      )
-    ) {
-      throw new Error("至少一項素材無法取得有效媒體資訊，請先確認格式或 codec 是否受支援。");
-    }
+    const unread = assets.find(
+      (asset) => asset.metadataState !== "READY" || (asset.kind === "VIDEO" && !asset.mediaInfo?.durationMs),
+    );
+    if (unread)
+      throw new Error(
+        `「${unread.fileName}」無法輸出：${unread.metadataError ?? "無法取得有效的媒體資訊，請先確認格式是否受支援。"}`,
+      );
     // Every project source (including excluded ones) and BGM file is protected, by file identity.
     await assertOutputPathNotProtected(outputPath, protectedProjectPaths(project), { failClosed: true });
     const preserveNativeAsset = audioProcessing.mode === "PRESERVE_MULTICHANNEL" ? assets[0] : undefined;
@@ -3442,7 +3935,7 @@ export class ConcatRenderService {
       });
     }
     const currentProject = project;
-    const insertionAudioPlan = buildInsertionAudioPlan(currentProject, {
+    const plannedAudio = buildInsertionAudioPlan(currentProject, {
       purpose,
       transitionSeconds: request.transitionSeconds,
       prependIntro: request.prependIntro,
@@ -3452,14 +3945,29 @@ export class ConcatRenderService {
       includeBgm: request.includeBgm,
       shortsBgm: validateShortsBgm(request, currentProject),
     });
-    const timedSfxInputs = insertionAudioPlan.sfxEvents;
-    const photoShutterAppliedCount = timedSfxInputs.filter((event) => event.source === "PACKAGED_SHUTTER").length;
-    if (photoShutterAppliedCount > 0 && !this.photoSoundPath) {
-      throw new Error("找不到已驗證的相機快門效果音（SFX），已阻擋含照片的輸出；請重新封裝或確認內建音效仍存在。");
-    }
+    // One sound for the whole render, also when the user chooses another one meanwhile.
+    const photoSound = "photoSound" in options ? options.photoSound : await this.photoSound?.find();
+    const photoShutterCount = plannedAudio.sfxEvents.filter((event) => event.source === "PACKAGED_SHUTTER").length;
+    // Without any sound file the film is still made; the result says how many photos stayed silent.
+    const insertionAudioPlan = photoSound
+      ? plannedAudio
+      : {
+          ...plannedAudio,
+          sfxEvents: plannedAudio.sfxEvents.filter((event) => event.source !== "PACKAGED_SHUTTER"),
+        };
     let shutterInputIndex = inputs.length;
     for (const input of inputs) {
       if (input.photoSoundEnabled) input.photoSoundInputIndex = shutterInputIndex++;
+    }
+    // The keys identify the original photo, and say so when FFmpeg has to read a copy instead.
+    const readablePaths = new Map<ConcatInput, string>();
+    delete request.photoCopyVersion;
+    for (const input of inputs) {
+      if (!input.isImage) continue;
+      const readable = await this.sources.readablePath(assetsById.get(input.assetId!)!, signal);
+      if (readable === input.sourcePath) continue;
+      readablePaths.set(input, readable);
+      input.photoCopyVersion = request.photoCopyVersion = DECODED_COPY_VERSION;
     }
     inputs.forEach((input, index) => {
       const {
@@ -3492,6 +4000,7 @@ export class ConcatRenderService {
       });
       input.legacyCheckpointKey = legacyInputCheckpointKey(input, index);
     });
+    for (const [input, readable] of readablePaths) input.sourcePath = readable;
     const requestedBgmScopes = validateBgmScopeSelection(request.bgmScopes);
     const bgmScopesApplied: BgmScopeSelection =
       purpose === "CLIP" || request.includeBgm === false
@@ -3616,7 +4125,7 @@ export class ConcatRenderService {
     const postBgmTracks = [...bgmTracks, ...autoDubTracks];
     for (const track of [...postBgmTracks, ...insertionBgmTracks]) {
       if (track.resolutionStatus === "NEEDS_LOCAL_FILE" || !track.sourcePath) {
-        throw new Error(`配樂「${track.fileName}」只有 YouTube 參考連結，尚未指定自有或已授權的本機 MP3，已阻擋輸出。`);
+        throw new Error(`配樂「${track.fileName}」還沒有可用的本機 MP3，已阻擋輸出。請到配樂頁指定檔案。`);
       }
       try {
         if (!(await stat(track.sourcePath)).isFile()) throw new Error();
@@ -3628,7 +4137,13 @@ export class ConcatRenderService {
       });
     }
     const sourceAudioVolumePercent = currentProject.sourceAudioVolumePercent ?? DEFAULT_SOURCE_AUDIO_VOLUME_PERCENT;
-    const audioProtection = validateAudioProtectionOptions(request.audioProtection);
+    const requestedProtection = validateAudioProtectionOptions(request.audioProtection);
+    // Native multichannel output copies the source sound, so voices lowered by the model would be thrown away.
+    const audioProtection = preserveNativeAsset
+      ? { ...requestedProtection, aiVoiceSeparation: undefined }
+      : requestedProtection;
+    // Say so before the picture is rendered for hours.
+    if (usesAiVoice(audioProtection) && this.voiceSeparation) await this.voiceSeparation.assertReady();
     const basePlan = buildConcatFilterGraph(
       inputs,
       request.transitionSeconds,
@@ -3652,14 +4167,38 @@ export class ConcatRenderService {
 
     let partialPath = "";
     let filterScriptPath = "";
+    let reducedVoiceFiles: string[] = [];
     let audioPartialPath = "";
     let audioFilterScriptPath = "";
+    const existing = await this.checkpoints.load(currentProject.id);
+    const existingHoldsSamePicture = Boolean(existing && checkpointHoldsSamePicture(currentProject, request, existing));
     const runtimePolicy = runtimePolicyFor(request, inputs.length);
+    // Segments are keyed by how clips were grouped. Keep the grouping of the unfinished job, or a different
+    // amount of free RAM would make every finished segment unusable.
+    const storedStageInputs = existing?.request.runtimePolicy?.maxVisualInputsPerStage;
+    if (
+      existingHoldsSamePicture &&
+      storedStageInputs &&
+      existing!.segments.some((segment) => segment.status === "COMPLETED")
+    )
+      runtimePolicy.maxVisualInputsPerStage = Math.max(3, Math.min(16, Math.floor(storedStageInputs)));
     request.runtimePolicy = runtimePolicy;
-    if (request.segmentedSinglePass === undefined && process.env.SCENERYWALKER_SEGMENTED_RENDER === "1")
-      request.segmentedSinglePass = true;
-    const singlePassActive = request.segmentedSinglePass === true && segmentedSinglePassEligible(inputs);
     const segmentedActive = inputs.length > runtimePolicy.maxVisualInputsPerStage;
+    // Not written back to the request: the choice of renderer is not picture content, so either one may reuse
+    // the other's finished picture master.
+    const singlePassRequested =
+      request.segmentedSinglePass ?? (segmentedActive && process.env.SCENERYWALKER_SEGMENTED_RENDER !== "0");
+    const singlePassActive =
+      singlePassRequested &&
+      segmentedSinglePassEligible(inputs, request.transitionSeconds, runtimePolicy.maxVisualInputsPerStage) &&
+      // An unfinished job started by the intermediate-tree render continues that way, or its segments are wasted.
+      !(existing?.segments ?? []).some(
+        (segment) =>
+          segment.level !== SINGLE_PASS_SEGMENT_LEVEL &&
+          !hasOutdatedSound(segment, validateAudioProtectionOptions(request.audioProtection)) &&
+          (segment.status === "COMPLETED" || segment.status === "RELEASED") &&
+          (existingHoldsSamePicture || Boolean(request.resumeCheckpointId)),
+      );
     const lowMemoryActive = request.lowMemorySegmented === true && segmentedActive;
     const signature = renderRequestSignature(currentProject.id, currentProject.updatedAt, request);
     let pictureBaseSignature = pictureBaseRenderSignature(currentProject, request);
@@ -3668,12 +4207,12 @@ export class ConcatRenderService {
       insertionAudioPlan,
       request,
       activePostBgmTracks,
+      photoSound,
     );
     let checkpoint: RenderCheckpointRecord | undefined;
     let resumeRequiresSegmentValidation = false;
     let resumeStoredPictureSignature: string | undefined;
     let resumeStoredProjectUpdatedAt: string | undefined;
-    const existing = await this.checkpoints.load(currentProject.id);
     if (request.resumeCheckpointId) {
       checkpoint = existing;
       if (!checkpoint || checkpoint.checkpointId !== request.resumeCheckpointId)
@@ -3683,13 +4222,7 @@ export class ConcatRenderService {
       const originalSignatureMatches = checkpoint.pictureBaseSignature
         ? checkpoint.pictureBaseSignature === pictureBaseSignature
         : checkpoint.signature === signature && checkpoint.projectUpdatedAt === currentProject.updatedAt;
-      // v0.79/v0.80 included TEMP paths in the picture hash. Permit a
-      // copy-on-write continuation when the project revision is unchanged and
-      // the canonical picture request (excluding only storage settings) matches.
-      const samePictureAfterTempChange =
-        checkpoint.projectUpdatedAt === currentProject.updatedAt &&
-        pictureBaseRenderSignature(currentProject, checkpoint.request) === pictureBaseSignature;
-      resumeRequiresSegmentValidation = !originalSignatureMatches && !samePictureAfterTempChange;
+      resumeRequiresSegmentValidation = !originalSignatureMatches && !existingHoldsSamePicture;
       if (checkpoint.pictureBaseSignature && !resumeRequiresSegmentValidation) {
         // Keep the verified legacy base-master key. Re-keying would discard a
         // reusable picture master and could re-encode many hours of video.
@@ -3699,13 +4232,11 @@ export class ConcatRenderService {
           insertionAudioPlan,
           request,
           activePostBgmTracks,
+          photoSound,
         );
       }
     } else if (existing) {
-      const samePictureAfterTempChange =
-        existing.projectUpdatedAt === currentProject.updatedAt &&
-        pictureBaseRenderSignature(currentProject, existing.request) === pictureBaseSignature;
-      if (existing.pictureBaseSignature !== pictureBaseSignature && !samePictureAfterTempChange) {
+      if (!existingHoldsSamePicture) {
         // Never delete a pre-v0.82 recovery checkpoint merely because a broad
         // legacy hash changed. A new v0.82 record is written beside it; only a
         // v0.82-owned superseded job may be cleaned through the normal path.
@@ -3735,6 +4266,7 @@ export class ConcatRenderService {
             insertionAudioPlan,
             request,
             activePostBgmTracks,
+            photoSound,
           );
         }
       }
@@ -3900,8 +4432,13 @@ export class ConcatRenderService {
     const estimatedBaseStageBytes =
       recoveryDiskEstimate?.baseMasterBytes ??
       Math.max(request.estimatedFinalOutputBytes ?? 0, runtimePolicy.estimatedWorkingBytesPerJob ?? 0);
-    const persistentBase = await this.checkpoints.loadVideoBaseMaster(currentProject.id, pictureBaseSignature);
+    const persistentBase = await this.checkpoints.loadVideoBaseMaster(
+      currentProject.id,
+      baseMasterKey(pictureBaseSignature, audioProtection),
+    );
     if (pictureBaseStageRequired(persistentBase)) {
+      // A master that cannot be reused must not count as finished in the disk estimate.
+      checkpoint.audioMaster = undefined;
       const baseStageLocation = await allocateStageRoot("base-master", estimatedBaseStageBytes);
       partialPath = path.join(baseStageLocation.root, `.${parsed.name}.${renderId}.base.partial.mkv`);
       filterScriptPath = path.join(baseStageLocation.root, `.${parsed.name}.${renderId}.filtergraph.txt`);
@@ -4091,20 +4628,20 @@ export class ConcatRenderService {
         });
       } else {
         let baseExpectedDurationMs = basePlan.expectedDurationMs;
+        const overlays: string[] = [];
+        if (subtitleAssPath) overlays.push(`ass=filename='${escapeFfmpegFilterPath(subtitleAssPath)}'`);
+        if (watermarkActive && watermarkTextPaths) {
+          const fonts = resolveWatermarkFonts();
+          overlays.push(
+            buildWatermarkFilterChain(watermarkSettings, basePlan.width, basePlan.height, {
+              chineseTextFilePath: watermarkTextPaths.chinese,
+              englishTextFilePath: watermarkTextPaths.english,
+              chineseFontFilePath: fonts.chinese,
+              englishFontFilePath: fonts.english,
+            }),
+          );
+        }
         if (singlePassActive) {
-          const overlays: string[] = [];
-          if (subtitleAssPath) overlays.push(`ass=filename='${escapeFfmpegFilterPath(subtitleAssPath)}'`);
-          if (watermarkActive && watermarkTextPaths) {
-            const fonts = resolveWatermarkFonts();
-            overlays.push(
-              buildWatermarkFilterChain(watermarkSettings, basePlan.width, basePlan.height, {
-                chineseTextFilePath: watermarkTextPaths.chinese,
-                englishTextFilePath: watermarkTextPaths.english,
-                chineseFontFilePath: fonts.chinese,
-                englishFontFilePath: fonts.english,
-              }),
-            );
-          }
           await assertDiskBoundary("BEFORE_BASE_MASTER", "畫面／基礎原音 master");
           await this.renderCommands?.waitAtSafeBoundary(signal, "畫面／基礎原音 master 尚未啟動，已在安全邊界暫停。");
           const singlePass = await this.renderSinglePassBaseMaster({
@@ -4116,10 +4653,16 @@ export class ConcatRenderService {
             sourceAudioVolumePercent,
             audioProtection,
             overlays,
+            overlayKey: checkpointKey({
+              subtitles: subtitleAssPath ? await readFile(subtitleAssPath, "utf8") : null,
+              watermark: watermarkActive ? watermarkSettings : null,
+            }),
             outputPath: partialPath,
             expectedDurationMs: basePlan.expectedDurationMs,
             runtimePolicy,
             checkpoint,
+            assertDiskBoundary,
+            captureDiskSnapshot: (stage) => diskMonitor.snapshot(stage, "單次編碼分段"),
             signal,
             emitProgress,
             activeFfmpegPids,
@@ -4127,6 +4670,7 @@ export class ConcatRenderService {
           });
           runResult = singlePass;
           singlePassSegmentCount = singlePass.segmentCount;
+          resumedSegmentCount = singlePass.resumedSegmentCount;
         } else {
           let finalInputs = inputs;
           if (segmentedActive && checkpoint) {
@@ -4152,6 +4696,23 @@ export class ConcatRenderService {
             finalInputs = staged.inputs;
             lowMemoryStageCount = staged.stageCount;
             resumedSegmentCount = staged.resumedSegmentCount;
+          } else {
+            const reduced = await this.withReducedVoices(
+              inputs,
+              audioProtection,
+              filterScriptPath,
+              signal,
+              (currentSegment) =>
+                emitProgress({
+                  phase: "RENDERING",
+                  percent: 0,
+                  outTimeMs: 0,
+                  expectedDurationMs: basePlan.expectedDurationMs,
+                  currentSegment,
+                }),
+            );
+            finalInputs = reduced.inputs;
+            reducedVoiceFiles = reduced.files;
           }
           const plan = buildConcatFilterGraph(
             finalInputs,
@@ -4167,20 +4728,9 @@ export class ConcatRenderService {
             throw new Error("分段時間線驗證失敗，已停止且不會留下不完整成品。");
           let filterGraph = plan.filterGraph;
           let videoOutputLabel = plan.videoOutputLabel;
-          if (subtitleAssPath) {
-            filterGraph = `${filterGraph};[${videoOutputLabel}]ass=filename='${escapeFfmpegFilterPath(subtitleAssPath)}'[vsub]`;
-            videoOutputLabel = "vsub";
-          }
-          if (watermarkActive && watermarkTextPaths) {
-            const fonts = resolveWatermarkFonts();
-            const watermarkFilter = buildWatermarkFilterChain(watermarkSettings, plan.width, plan.height, {
-              chineseTextFilePath: watermarkTextPaths.chinese,
-              englishTextFilePath: watermarkTextPaths.english,
-              chineseFontFilePath: fonts.chinese,
-              englishFontFilePath: fonts.english,
-            });
-            filterGraph = `${filterGraph};[${videoOutputLabel}]${watermarkFilter}[vwatermark]`;
-            videoOutputLabel = "vwatermark";
+          if (overlays.length) {
+            filterGraph = `${filterGraph};[${videoOutputLabel}]${overlays.join(",")}[voverlay]`;
+            videoOutputLabel = "voverlay";
           }
           const args = [
             "-hide_banner",
@@ -4299,7 +4849,7 @@ export class ConcatRenderService {
         if (!cancelledBase) {
           const saved = await this.checkpoints.saveVideoBaseMaster(
             currentProject.id,
-            pictureBaseSignature,
+            baseMasterKey(pictureBaseSignature, audioProtection),
             partialPath,
             baseExpectedDurationMs,
             videoCodec,
@@ -4463,7 +5013,7 @@ export class ConcatRenderService {
           plan: insertionAudioPlan,
           tracks: currentProject.bgmTracks,
           additionalBgmTracks: activePostBgmTracks,
-          shutterPath: this.photoSoundPath,
+          shutterPath: photoSound?.path,
           audioProcessing,
           audioProtection,
           filterScriptPath: audioFilterScriptPath,
@@ -4576,6 +5126,8 @@ export class ConcatRenderService {
       if (!outputStat.isFile() || outputStat.size <= 0) throw new Error("輸出檔案驗證失敗。");
       if (outputFileVersion && !sameFileVersion(outputStat, outputFileVersion)) outputFileVersion = null;
       const terminalTiming = await elapsedTracker.finish(cancelled ? "CANCELLED" : "COMPLETED");
+      // Native multichannel output copies the source sound, so nothing was applied to it.
+      const audioProtectionApplied = audioProtection.enabled && !preserveNativeAsset;
       const result: ConcatRenderResult = {
         jobId: randomUUID(),
         outputPath,
@@ -4590,10 +5142,12 @@ export class ConcatRenderService {
         bgmAppliedCount: activePostBgmTracks.length + insertionAudioPlan.bgmRanges.length,
         bgmScopesApplied,
         autoDubClipCount: autoDubTracks.length,
-        photoShutterAppliedCount,
-        mixPolicy: audioProtection.enabled ? "VOICE_DUCK_EQ_COMPRESS_LIMIT" : "ORIGINAL_PLUS_BGM_LIMITED_0_95",
-        audioProtectionApplied: audioProtection.enabled,
-        audioPeakCeilingDb: audioProtection.enabled ? audioProtection.peakCeilingDb : undefined,
+        photoShutterAppliedCount: photoSound ? photoShutterCount : 0,
+        ...(!photoSound && photoShutterCount ? { photoShutterMissingCount: photoShutterCount } : {}),
+        mixPolicy: audioProtectionApplied ? "VOICE_DUCK_EQ_COMPRESS_LIMIT" : "ORIGINAL_PLUS_BGM_LIMITED_0_95",
+        audioProtectionApplied,
+        ...(audioProtectionApplied && usesAiVoice(audioProtection) ? { aiVoiceApplied: true as const } : {}),
+        audioPeakCeilingDb: audioProtectionApplied ? audioProtection.peakCeilingDb : undefined,
         audioProcessing,
         audioCodec: finalAudioInfo.audioCodec,
         audioChannels: finalAudioInfo.audioChannels,
@@ -4629,7 +5183,15 @@ export class ConcatRenderService {
       // The final output is already committed and validated. An inaccessible
       // state/TEMP volume must not turn it into a failed render or rewrite an
       // already completed checkpoint as FAILED.
-      if (checkpoint)
+      if (checkpoint && cancelled && checkpoint.segments.some((segment) => segment.status === "COMPLETED")) {
+        // The user stopped during the final join: only a playable beginning was published, so the finished
+        // segments are still needed to continue.
+        checkpoint.outputPath = freeResumeOutputPath(outputPath);
+        checkpoint.lastError = "上次由使用者取消；已完成的片段都保留，可從這裡繼續。";
+        await this.checkpoints.save(checkpoint).catch((error: unknown) => {
+          console.warn("已取消輸出，但無法更新續轉資料。", error);
+        });
+      } else if (checkpoint)
         await this.checkpoints.complete(currentProject.id, checkpoint.checkpointId).catch((error: unknown) => {
           console.warn("影片已完成，但無法清理續轉資料。", error);
         });
@@ -4663,7 +5225,15 @@ export class ConcatRenderService {
           enospc,
           stage: existsSync(audioPartialPath) ? "FINAL_AUDIO_MUX" : existsSync(partialPath) ? "BASE_MASTER" : "UNKNOWN",
         });
-        if (error instanceof DOMException && error.name === "AbortError") {
+        const userCancelled = error instanceof DOMException && error.name === "AbortError";
+        const completedSegmentCount = checkpoint.segments.filter((segment) => segment.status === "COMPLETED").length;
+        if (userCancelled && completedSegmentCount > 0) {
+          // Cancelling stops the job; it must not throw away hours of finished segments.
+          // 「捨棄舊進度」 is the explicit way to delete them.
+          checkpoint.concatStatus = "PENDING";
+          checkpoint.lastError = `上次由使用者取消；已保留 ${completedSegmentCount} 個完成片段，可從這裡繼續。`;
+          await this.checkpoints.save(checkpoint);
+        } else if (userCancelled) {
           await this.checkpoints.discard(currentProject.id, checkpoint.checkpointId);
         } else {
           if (diskPause || enospc) {
@@ -4753,6 +5323,7 @@ export class ConcatRenderService {
       };
       if (!preserveBasePartial) await cleanup(partialPath);
       await cleanup(filterScriptPath);
+      await Promise.all(reducedVoiceFiles.map((file) => cleanup(file)));
       if (!preserveAudioPartial) await cleanup(audioPartialPath);
       await cleanup(audioFilterScriptPath);
       if (mainStartTextPaths) await Promise.all([cleanup(mainStartTextPaths.line1), cleanup(mainStartTextPaths.line2)]);

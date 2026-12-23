@@ -75,7 +75,7 @@ export function resourceProfileFromLegacy(input: {
  * Conservative FLAC 48 kHz stereo budget, the same 250 kB/s the reusable base
  * master estimate uses. FLAC never meaningfully exceeds raw 24-bit PCM (2.3 Mbps).
  */
-export const INTERMEDIATE_FLAC_AUDIO_MBPS = 2;
+const INTERMEDIATE_FLAC_AUDIO_MBPS = 2;
 
 export function estimatedIntermediateBytes(
   durationMs: number,

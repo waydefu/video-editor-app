@@ -1,5 +1,5 @@
 import type { ProjectManifest, SourceAsset } from "../../shared/domain";
-import { projectScopeNeedsReview } from "./selectors";
+import { projectScopeNeedsReview } from "../../shared/subtitle-review-state";
 
 interface PendingPlacementSectionProps {
   assets: SourceAsset[];
@@ -74,22 +74,5 @@ export function SubtitleReviewBanner({ project, onOpen }: { project: ProjectMani
     <button className="subtitle-review-banner" onClick={onOpen}>
       ⚠ 片頭或正片時間線已改變，對應字幕需要複核
     </button>
-  );
-}
-
-export function AppFooter({ project, projectFilePath }: { project: ProjectManifest; projectFilePath?: string }) {
-  return (
-    <footer className="app-footer">
-      <span title={projectFilePath}>
-        專案：{project.name}
-        {projectFilePath ? " · 已連結專案檔" : " · App Data 自動恢復"}
-      </span>
-      {project.sources.length > 0 && (
-        <>
-          <span>預覽快取：可重建的衍生檔，不能當作正式成品</span>
-          <span>串連預覽：低解析交接檢查，不是正式成品</span>
-        </>
-      )}
-    </footer>
   );
 }

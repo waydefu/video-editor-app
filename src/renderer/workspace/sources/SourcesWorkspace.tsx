@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { ProjectManifest, SourceAsset, ViewMode } from "../../../shared/domain";
+import type { PreviewRange, ProjectManifest, SourceAsset, ViewMode } from "../../../shared/domain";
 import { AssetGrid, type AssetGridProps } from "../../app/AssetGrid";
 import { NO_CARD_INSERTIONS, type AssetInsertionData } from "../../app/selectors";
 import type { AssetOutputRange } from "../../app/types";
+import type { FilmClock } from "../../film/film-clock";
+import { clipIndexAt, filmClips, filmTimeOf, type TimelineOverviewModel } from "../../film/film-model";
+import { activeModal } from "../../modal-focus";
+import { userErrorMessage } from "../../user-error";
+import { ClipBar } from "./ClipBar";
 import { ClipInspector } from "./ClipInspector";
-import { ClipViewer } from "./ClipViewer";
+import { FilmViewer } from "./FilmViewer";
 import { useClipEditing } from "./useClipEditing";
 
 type GridPassThrough = Pick<
@@ -24,13 +29,17 @@ type GridPassThrough = Pick<
 export interface SourcesWorkspaceProps extends GridPassThrough {
   project: ProjectManifest;
   assets: SourceAsset[];
+  film: TimelineOverviewModel;
+  clock: FilmClock;
   viewMode: ViewMode;
+  /** The library takes the whole width; the film is hidden until it is made small again. */
+  wideLibrary: boolean;
   selectedAssetId?: string;
   onSelectedAssetChange(assetId: string): void;
   insertionDataByAsset: Map<string, AssetInsertionData>;
   outputRangesByAsset: Map<string, AssetOutputRange[]>;
   gridOutputIncludeIntro: boolean;
-  /** Library panel header (stats + import) and toolbar (sort, view mode, shortcuts). */
+  /** Library panel header (count + import) and toolbar (sort, view mode). */
   header: ReactNode;
   toolbar: ReactNode;
   /** Below the grid, inside the library scroll area (待決定區、最近移除…). */
@@ -41,110 +50,134 @@ export interface SourcesWorkspaceProps extends GridPassThrough {
   onOpenMediaInsertion(asset: SourceAsset): void;
   onProjectUpdated(project: ProjectManifest): void;
   onMove(assetId: string, delta: -1 | 1): void;
+  /** Leaves the full-width library so the film is visible. */
+  onShowFilm(): void;
+  onError(message: string): void;
 }
 
-/** Selected clip's viewer + inspector; remounted per clip so range / busy state never leaks between clips. */
+/** The film with the selected clip's tools under it, and 更多設定 on demand. */
 function SelectedClip({
   asset,
+  onlyInIntro,
   index,
   assets,
-  autoPlay,
-  onAutoPlayHandled,
-  inspectorOpen,
-  onToggleInspector,
-  onCloseInspector,
+  moreOpen,
+  onToggleMore,
+  onClipReached,
   props,
 }: {
   asset: SourceAsset;
+  onlyInIntro: boolean;
   index: number;
   assets: SourceAsset[];
-  autoPlay: boolean;
-  onAutoPlayHandled(): void;
-  inspectorOpen: boolean;
-  onToggleInspector(): void;
-  onCloseInspector(): void;
+  moreOpen: boolean;
+  onToggleMore(): void;
+  onClipReached(assetId: string): void;
   props: SourcesWorkspaceProps;
 }) {
-  const videoRef = useRef<HTMLVideoElement>(null);
+  const { film, clock } = props;
   const editing = useClipEditing({
     asset,
-    videoRef,
+    onShowFrame: (sourceMs) => clock.showFrame({ assetId: asset.id, sourceMs }),
     onAssetUpdated: props.onAssetUpdated,
     onProjectUpdated: props.onProjectUpdated,
   });
   const insertionData = props.insertionDataByAsset.get(asset.id);
   return (
     <>
-      <ClipViewer
-        asset={asset}
-        videoRef={videoRef}
-        range={editing.range}
-        originalMuted={editing.mainAudioGates.original === false}
-        autoPlay={autoPlay}
-        onAutoPlayHandled={onAutoPlayHandled}
-        inspectorOpen={inspectorOpen}
-        onToggleInspector={onToggleInspector}
-        hasPrevious={index > 0}
-        hasNext={index < assets.length - 1}
-        onStep={(delta) => {
-          const target = assets[index + delta];
-          if (target) props.onSelectedAssetChange(target.id);
-        }}
+      <FilmViewer
+        project={props.project}
+        film={film}
+        clock={clock}
+        selectedAssetId={asset.id}
+        onClipReached={onClipReached}
         onEnlarge={() => props.onOpen(asset)}
-      />
-      <aside
-        id="sw-inspector-pane"
-        className={`sw-inspector-pane ${inspectorOpen ? "is-open" : ""}`}
-        aria-label="片段設定"
       >
-        <ClipInspector
-          asset={asset}
-          index={index}
-          editing={editing}
-          canMoveUp={index > 0}
-          canMoveDown={index < assets.length - 1}
-          externalOpening={props.externalOpeningId === asset.id}
-          mediaInsertions={insertionData?.insertions ?? NO_CARD_INSERTIONS}
-          availableMediaCount={Math.max(
-            0,
-            props.project.timelineOrder.length + props.project.pendingAssetIds.length - 1,
-          )}
-          insertionOccurrenceCount={insertionData?.occurrences ?? 0}
-          outputRanges={props.outputRangesByAsset.get(asset.id)}
-          outputRangeScopeLabel={
-            props.gridOutputIncludeIntro
-              ? "串聯成品時間（含片頭＋即將開始提示頁，依目前轉出預設估算）"
-              : "串聯成品時間（正片內相對時間，不含片頭＋提示頁）"
-          }
-          onClose={onCloseInspector}
-          onMove={props.onMove}
-          onOpen={props.onOpen}
-          onOpenExternalDirect={props.onOpenExternalDirect}
-          onOpenExternalOptions={props.onOpenExternalOptions}
-          onOpenVolume={props.onOpenVolume}
-          onOpenMaterialAnalysis={props.onOpenMaterialAnalysis}
-          onOpenMediaInsertion={props.onOpenMediaInsertion}
-          onRemove={props.onRemove}
-        />
-      </aside>
+        {onlyInIntro ? (
+          <p className="clip-bar clip-bar__notice" role="status">
+            這一段只用在片頭，請到「片頭」分頁調整。
+          </p>
+        ) : (
+          /* Remounted per clip so a half-typed time or an open trim bar never carries over to another clip. */
+          <ClipBar
+            key={asset.id}
+            asset={asset}
+            editing={editing}
+            clock={clock}
+            canMoveUp={index > 0}
+            canMoveDown={index < assets.length - 1}
+            moreOpen={moreOpen}
+            playheadSourceMs={() => {
+              const clips = filmClips(film);
+              const { timeMs, peek } = clock.get();
+              if (peek) return peek.assetId === asset.id ? peek.sourceMs : undefined;
+              const clip = clips[clipIndexAt(clips, timeMs)];
+              return clip?.sourceId === asset.id && film.main.includes(clip)
+                ? clip.sourceInMs + timeMs - clip.startMs
+                : undefined;
+            }}
+            onToggleMore={onToggleMore}
+            onMove={props.onMove}
+            onRemove={props.onRemove}
+            onOpenVolume={props.onOpenVolume}
+            onAssetUpdated={props.onAssetUpdated}
+            onCopied={(project, assetId) => {
+              props.onProjectUpdated(project);
+              props.onSelectedAssetChange(assetId);
+            }}
+          />
+        )}
+      </FilmViewer>
+      {moreOpen && !onlyInIntro && (
+        <aside id="sw-inspector-pane" className="sw-inspector-pane is-open" aria-label="更多設定">
+          <ClipInspector
+            asset={asset}
+            index={index}
+            editing={editing}
+            externalOpening={props.externalOpeningId === asset.id}
+            mediaInsertions={insertionData?.insertions ?? NO_CARD_INSERTIONS}
+            availableMediaCount={Math.max(
+              0,
+              props.project.timelineOrder.length + props.project.pendingAssetIds.length - 1,
+            )}
+            insertionOccurrenceCount={insertionData?.occurrences ?? 0}
+            outputRanges={props.outputRangesByAsset.get(asset.id)}
+            outputRangeScopeLabel={
+              props.gridOutputIncludeIntro
+                ? "串聯成品時間（含片頭＋即將開始提示頁，依目前轉出預設估算）"
+                : "串聯成品時間（正片內相對時間，不含片頭＋提示頁）"
+            }
+            onClose={onToggleMore}
+            onOpen={props.onOpen}
+            onOpenExternalDirect={props.onOpenExternalDirect}
+            onOpenExternalOptions={props.onOpenExternalOptions}
+            onOpenVolume={props.onOpenVolume}
+            onOpenMaterialAnalysis={props.onOpenMaterialAnalysis}
+            onOpenMediaInsertion={props.onOpenMediaInsertion}
+          />
+        </aside>
+      )}
     </>
   );
 }
 
 /**
- * 01 素材 as a three-column workspace: 素材庫 (grid or list) | 檢視器 | 片段設定.
- * Below 1280px the inspector is an overlay drawer toggled from the viewer header.
+ * 剪輯: 素材 (cards or list) | the film and the selected clip's tools | 更多設定 (only when opened).
+ * Below 1280px 更多設定 is an overlay.
  */
 export function SourcesWorkspace(props: SourcesWorkspaceProps) {
-  const { assets, selectedAssetId, onSelectedAssetChange } = props;
-  const [inspectorOpen, setInspectorOpen] = useState(false);
-  const [autoPlayId, setAutoPlayId] = useState<string>();
+  const { assets, film, clock, selectedAssetId, onSelectedAssetChange, wideLibrary } = props;
+  const [moreOpen, setMoreOpen] = useState(false);
   // Nothing selected yet (or the selection was removed): the first clip is shown.
   const selectedIndex = Math.max(
     0,
     assets.findIndex((asset) => asset.id === selectedAssetId),
   );
   const selected = assets[selectedIndex];
+  /** The playhead is over an intro clip whose footage is not in the main film, so there is nothing here to edit. */
+  const onlyInIntro =
+    !assets.some((asset) => asset.id === selectedAssetId) &&
+    film.intro.some((clip) => clip.assetId === selectedAssetId);
 
   const subtitleCountByAsset = useMemo(() => {
     const counts = new Map<string, number>();
@@ -153,28 +186,71 @@ export function SourcesWorkspace(props: SourcesWorkspaceProps) {
     return counts;
   }, [props.project.subtitleCues]);
 
-  const handlePlay = useCallback(
+  // The cards are memoized: they get handlers that never change and read the newest props through this.
+  const latest = useRef(props);
+  latest.current = props;
+  const showClip = useCallback((assetId: string) => {
+    const { film: shown, clock: playback, onSelectedAssetChange: select } = latest.current;
+    select(assetId);
+    const clip = shown.main.find((item) => item.assetId === assetId);
+    if (clip) playback.seek(clip.startMs);
+    // Completely cut out, or its length is not known yet: it has no place in the film, so show its own picture.
+    else playback.showFrame({ assetId, sourceMs: 0 });
+  }, []);
+  const playClip = useCallback(
     (assetId: string) => {
-      onSelectedAssetChange(assetId);
-      setAutoPlayId(assetId);
+      showClip(assetId);
+      if (!latest.current.film.main.some((item) => item.assetId === assetId)) return;
+      latest.current.onShowFilm();
+      latest.current.clock.play();
     },
-    [onSelectedAssetChange],
+    [showClip],
   );
-  const handleAutoPlayHandled = useCallback(() => setAutoPlayId(undefined), []);
-  const closeInspector = useCallback(() => setInspectorOpen(false), []);
+  const previewTrim = useCallback((assetId: string, sourceMs: number) => {
+    if (latest.current.selectedAssetId !== assetId) latest.current.onSelectedAssetChange(assetId);
+    latest.current.clock.showFrame({ assetId, sourceMs });
+  }, []);
+  const trim = useCallback(async (assetId: string, range: PreviewRange) => {
+    try {
+      const result = await window.sourceApp.setPreviewRange(assetId, range);
+      latest.current.onAssetUpdated(result.asset);
+      latest.current.onProjectUpdated(result.project);
+      return true;
+    } catch (reason) {
+      latest.current.onError(userErrorMessage(reason));
+      return false;
+    }
+  }, []);
+
+  // The film changed under a resting playhead (trim, reorder, copy, removal): stay with the clip that was edited.
+  useEffect(() => {
+    const { peek, playing, timeMs } = clock.get();
+    if (peek) {
+      const at = filmTimeOf(film.main, peek.assetId, peek.sourceMs);
+      if (at !== undefined) clock.seek(at);
+      return;
+    }
+    const clips = filmClips(film);
+    const reached = clips[clipIndexAt(clips, timeMs)]?.assetId;
+    const known = assets.some((asset) => asset.id === selectedAssetId);
+    // Nothing was chosen yet: leave the playhead at the start.
+    if (playing || !selectedAssetId || !reached || reached === selectedAssetId) return;
+    const clip = known && film.main.find((item) => item.assetId === selectedAssetId);
+    if (clip) clock.seek(clip.startMs);
+    else if (!known) onSelectedAssetChange(reached);
+  }, [clock, film]);
 
   useEffect(() => {
-    if (!inspectorOpen) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setInspectorOpen(false);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !activeModal()) setMoreOpen(false);
     };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [inspectorOpen]);
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   return (
-    <div className={`sw-workspace ${inspectorOpen ? "is-drawer-open" : ""}`}>
-      <section className="sw-library" aria-label="素材庫">
+    <div className={`sw-workspace${moreOpen ? " is-more-open" : ""}${wideLibrary ? " is-library-wide" : ""}`}>
+      <section className="sw-library" aria-label="素材">
         {props.header}
         {props.toolbar}
         <div className="sw-library__scroll">
@@ -182,14 +258,14 @@ export function SourcesWorkspace(props: SourcesWorkspaceProps) {
             project={props.project}
             assets={assets}
             viewMode={props.viewMode}
-            selectedAssetId={selected?.id}
+            selectedAssetId={onlyInIntro ? undefined : selected?.id}
             externalOpeningId={props.externalOpeningId}
             draggingAssetId={props.draggingAssetId}
             dragTargetAssetId={props.dragTargetAssetId}
             insertionDataByAsset={props.insertionDataByAsset}
             subtitleCountByAsset={subtitleCountByAsset}
-            onSelect={onSelectedAssetChange}
-            onPlay={handlePlay}
+            onSelect={showClip}
+            onPlay={playClip}
             onOpenExternalDirect={props.onOpenExternalDirect}
             onOpenExternalOptions={props.onOpenExternalOptions}
             onRemove={props.onRemove}
@@ -197,35 +273,36 @@ export function SourcesWorkspace(props: SourcesWorkspaceProps) {
             onGridDragStart={props.onGridDragStart}
             onGridDragEnter={props.onGridDragEnter}
             onGridDragEnd={props.onGridDragEnd}
+            onTrimPreview={previewTrim}
+            onTrim={trim}
           />
           {props.footer}
         </div>
       </section>
-      {selected ? (
+      {wideLibrary ? null : selected ? (
         <SelectedClip
-          key={selected.id}
           asset={selected}
+          onlyInIntro={onlyInIntro}
           index={selectedIndex}
           assets={assets}
-          autoPlay={autoPlayId === selected.id}
-          onAutoPlayHandled={handleAutoPlayHandled}
-          inspectorOpen={inspectorOpen}
-          onToggleInspector={() => setInspectorOpen((open) => !open)}
-          onCloseInspector={closeInspector}
+          moreOpen={moreOpen}
+          onToggleMore={() => setMoreOpen((open) => !open)}
+          onClipReached={onSelectedAssetChange}
           props={props}
         />
       ) : (
-        <>
-          <section className="sw-viewer" aria-label="檢視器">
-            <p className="sw-empty">選擇素材後可在此預覽。</p>
-          </section>
-          <aside id="sw-inspector-pane" className="sw-inspector-pane" aria-label="片段設定">
-            <p className="sw-empty">選擇素材後可在此調整片段設定。</p>
-          </aside>
-        </>
+        <section className="sw-viewer" aria-label="預覽">
+          <p className="sw-empty">把素材放進影片後，會在這裡連續播放。</p>
+        </section>
       )}
-      {inspectorOpen && (
-        <button className="sw-scrim" type="button" aria-hidden="true" tabIndex={-1} onClick={closeInspector} />
+      {moreOpen && !wideLibrary && (
+        <button
+          className="sw-scrim"
+          type="button"
+          aria-hidden="true"
+          tabIndex={-1}
+          onClick={() => setMoreOpen(false)}
+        />
       )}
     </div>
   );

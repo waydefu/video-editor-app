@@ -1,13 +1,13 @@
 # CLAUDE.md
 
-SceneryWalker 素材整理（`package.json` name：`scenerywalker-source-organizer`）：Windows 優先的 Electron + React + TypeScript 影片素材整理／剪輯 App。目前版本 **0.88.0**（Node >= 22）。
+SceneryWalker 素材整理（`package.json` name：`scenerywalker-source-organizer`）：Windows 優先的 Electron + React + TypeScript 影片素材整理／剪輯 App。目前版本 **0.92.0**（Node >= 22）。
 
 ## 常用指令（取自 package.json scripts）
 
 | 指令                                 | 用途                                                 |
 | ------------------------------------ | ---------------------------------------------------- |
 | `npm ci`                             | 安裝相依（CI 同樣用這個）                            |
-| `npm run dev`                        | 開發模式（`node scripts/dev.mjs`）                   |
+| `npm run dev`                        | 開發模式；改主程序會自動重編並重開 App               |
 | `npm run build`                      | clean + `tsc -p tsconfig.main.json` + vite build     |
 | `npm run typecheck`                  | renderer、main、tests 三份 tsconfig 的型別檢查       |
 | `npm run format:check`               | prettier 檢查（改完檔先 `npx prettier --write`）     |
@@ -16,7 +16,7 @@ SceneryWalker 素材整理（`package.json` name：`scenerywalker-source-organiz
 | `npm run package:win`                | build 後打包 Windows 版（`scripts/package-win.mjs`） |
 | `npm run smoke:packaged`             | 打包版冒煙測試                                       |
 
-CI：`.github/workflows/ci.yml`（job `verify`，矩陣 ffmpeg `8.1.2` 與 `latest`，所以檢查名稱為 `verify (8.1.2)`）。步驟：npm ci、`npm audit --audit-level=high`、format:check、typecheck、`npx vitest run`、build。另有 `release.yml`。
+CI：`.github/workflows/ci.yml`（job `verify`，矩陣 ffmpeg `8.1.2` 與 `latest`，所以檢查名稱為 `verify (8.1.2)`）。步驟：npm ci、`node scripts/audit.mjs`（等同 `npm audit --audit-level=high`，只排除檔內列出的單一公告例外）、format:check、typecheck、`npx vitest run`、build。另有 `release.yml`。
 
 ## 雲端（Linux）容器注意事項（省額度用）
 
@@ -32,8 +32,8 @@ CI：`.github/workflows/ci.yml`（job `verify`，矩陣 ffmpeg `8.1.2` 與 `late
 
 ## 目錄地圖
 
-- `src/main/`：Electron 主程序。`main.ts` 啟動、`preload.ts` 橋接 API、`ipc.ts` 只負責組裝（258 行），各領域 IPC handler 在 `ipc/`（通道型別契約在 `src/shared/ipc-contract.ts`）、`services/` 約 90 個檔案（轉檔、字幕、AI、偏好設定、專案儲存等）。
-- `src/renderer/`：React UI。`App.tsx`、`styles.css`（只是依序 `@import` `styles/` 下 22 個分區 CSS 的入口；改樣式請改對應分區檔，色彩變數在 `styles/tokens.css`）、`components/`（約 36 個元件）。
+- `src/main/`：Electron 主程序。`main.ts` 啟動、`preload.ts` 橋接 API、`ipc.ts` 只負責組裝（約 320 行），`commands/`＋`agent/` 是給 AI 代理與手機用的指令層（見 `docs/AGENT_CONTROL.md`），各領域 IPC handler 在 `ipc/`（通道型別契約在 `src/shared/ipc-contract.ts`）、手機遠端是 `services/remote-*.ts`（ADR 0074）、更新是 `services/portable-update*.ts`（ADR 0075；讀寫 `app.asar` 要用 `real-fs.ts`）、`services/` 約 100 個檔案（轉檔、字幕、AI、偏好設定、專案儲存等）。
+- `src/renderer/`：React UI。`App.tsx`、`styles.css`（只是依序 `@import` `styles/` 下 22 個分區 CSS 的入口；改樣式請改對應分區檔，色彩變數在 `styles/tokens.css`）、`components/`（約 36 個元件）、`film/`（整部影片的播放器與播放位置 `FilmClock`）、`workspace/sources/`（剪輯畫面）。導覽與決策見 ADR 0073。
 - `src/shared/`：main 與 renderer 共用的型別（`domain.ts`）與純函式規則（排序、時間軸、字幕文字、輸出畫布等）。
 - `tests/`：vitest 測試（約 88 個項目）；`tests/renderer/` 是 React 元件測試、`tests/shared/` 是共用函式測試。
 - `docs/`：文件（見下）。
@@ -44,14 +44,15 @@ CI：`.github/workflows/ci.yml`（job `verify`，矩陣 ffmpeg `8.1.2` 與 `late
 
 | 檔案                                      | 行數              |
 | ----------------------------------------- | ----------------- |
-| `src/renderer/styles/subtitle-studio.css` | 1734              |
-| `src/renderer/styles/intro-studio.css`    | 1228              |
-| `src/main/services/concat-render.ts`      | 4754              |
+| `src/renderer/styles/subtitle-studio.css` | 1725              |
+| `src/renderer/styles/intro-studio.css`    | 1157              |
+| `src/main/services/concat-render.ts`      | 5094              |
 | `src/main/ipc/subtitle.ts`                | 1551              |
-| `src/shared/domain.ts`                    | 2639              |
-| `CURRENT_PRODUCT_SPEC.md`                 | 347 行（約 58KB） |
+| `src/shared/domain.ts`                    | 2732              |
+| `src/main/services/project-store.ts`      | 2836              |
+| `CURRENT_PRODUCT_SPEC.md`                 | 363 行（約 58KB） |
 
-（行數為 2026-12-07 以 `wc -l` 實測，之後會變動。）
+（行數為 2026-12-22 以 `wc -l` 實測，之後會變動。）
 
 ## docs/ 簡述
 

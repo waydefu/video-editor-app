@@ -42,7 +42,7 @@ async function setup(override?: (args: any[]) => void) {
   args[0] = store;
   args[16] = { getLastDirectory: () => root, rememberDirectory: async () => {} };
   args[24] = { setHandlers: () => {}, resetProject: () => {}, setProjectName: () => {} };
-  args[25] = { setStatusListener: () => {} };
+  args[25] = { setStatusListener: () => {}, setPhoneBackend: () => {}, projectChanged: () => {} };
   override?.(args);
   registerIpc(...(args as Parameters<typeof registerIpc>));
   const invoke = (name: string, ...a: unknown[]) =>

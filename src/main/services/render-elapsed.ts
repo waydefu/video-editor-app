@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { ConcatRenderProgress } from "../../shared/domain";
 import { RenderCheckpointStore, type RenderCheckpointRecord } from "./render-checkpoint";
 
-export const RENDER_TIMING_HEARTBEAT_MS = 5 * 60 * 1000;
+const RENDER_TIMING_HEARTBEAT_MS = 5 * 60 * 1000;
 
 export type RenderTimingStatus = NonNullable<ConcatRenderProgress["timingStatus"]>;
 

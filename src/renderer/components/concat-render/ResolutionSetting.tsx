@@ -1,4 +1,4 @@
-import type { PreviewResolution } from "../../../shared/domain";
+import type { PreviewResolution, UserPreferences } from "../../../shared/domain";
 import { RESOLUTIONS } from "./constants";
 import type { Dispatch, SetStateAction } from "react";
 
@@ -8,7 +8,7 @@ export interface ResolutionSettingProps {
   resolution: PreviewResolution;
   rendering: boolean;
   setResolution: Dispatch<SetStateAction<PreviewResolution>>;
-  rememberRenderDefaults: (update: any) => void;
+  rememberRenderDefaults: (update: Partial<UserPreferences["renderDefaults"]>) => void;
 }
 
 export function ResolutionSetting({

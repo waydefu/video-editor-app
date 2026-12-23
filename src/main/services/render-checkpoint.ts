@@ -36,6 +36,10 @@ export interface RenderCheckpointSegment {
   fps?: string;
   pixelFormat?: string;
   audioFormat?: string;
+  /** The timeline's sound only; every other segment holds a picture. */
+  audioOnly?: boolean;
+  /** The voice ducking filters whose sound is in this picture-and-sound file. */
+  voiceDuckingVersion?: number;
   sizeBytes?: number;
   sha256?: string;
   completedAt?: string;
@@ -109,7 +113,7 @@ export interface RenderCheckpointRecord {
   };
 }
 
-export interface RenderCheckpointAttemptTiming {
+interface RenderCheckpointAttemptTiming {
   attemptId: string;
   startedAt: string;
   lastHeartbeatAt: string;
@@ -117,7 +121,7 @@ export interface RenderCheckpointAttemptTiming {
   persistedElapsedMs: number;
 }
 
-export interface RenderCheckpointTiming {
+interface RenderCheckpointTiming {
   /** Finalized attempts only; an active attempt is stored separately. */
   cumulativeElapsedMs: number;
   lastAttemptElapsedMs?: number;
@@ -836,7 +840,7 @@ export class RenderCheckpointStore {
       const cached = this.segmentValidationCache.get(cacheKey);
       if (cached !== undefined) return cached;
       const info = await new MediaProbe().probe(segment.outputPath);
-      if (!info.videoCodec || Math.abs((info.durationMs ?? 0) - segment.durationMs) > 250) {
+      if ((!segment.audioOnly && !info.videoCodec) || Math.abs((info.durationMs ?? 0) - segment.durationMs) > 250) {
         this.segmentValidationCache.set(cacheKey, false);
         return false;
       }
@@ -846,7 +850,7 @@ export class RenderCheckpointStore {
           : segment.codec.startsWith("H265")
             ? "hevc"
             : undefined;
-        if (expectedCodec && info.videoCodec.toLowerCase() !== expectedCodec) return false;
+        if (expectedCodec && info.videoCodec?.toLowerCase() !== expectedCodec) return false;
       }
       if (segment.resolution) {
         const { width: expectedWidth, height: expectedHeight } = outputDimensions(segment.resolution);

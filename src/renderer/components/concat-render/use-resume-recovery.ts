@@ -19,6 +19,7 @@ import {
   selectWizardMoves,
   totalMoveBytes,
 } from "./storage-derivations";
+import { cancelledWithProgressMessage, renderFailureMessage } from "./render-plan";
 import { userErrorMessage } from "../../user-error";
 import { useConfirm } from "../../ui/ConfirmProvider";
 
@@ -113,12 +114,19 @@ export function useResumeRecovery({
       const completed = await window.sourceApp.resumeConcatRender(targetCheckpointId);
       if (!mountedRef.current) return;
       setResult(completed);
-      setResumeOffer(undefined);
+      setResumeOffer(
+        completed.cancelled ? await window.sourceApp.getConcatRenderResumeOffer?.().catch(() => undefined) : undefined,
+      );
+      if (!mountedRef.current) return;
       setHistoryRefreshKey((value) => value + 1);
     } catch (reason) {
       if (!mountedRef.current) return;
-      setError(userErrorMessage(reason));
-      setResumeOffer(await window.sourceApp.getConcatRenderResumeOffer?.());
+      const failure = renderFailureMessage(reason);
+      setError(failure.message);
+      const offer = await window.sourceApp.getConcatRenderResumeOffer?.();
+      if (!mountedRef.current) return;
+      setResumeOffer(offer);
+      if (failure.cancelled && offer?.completedSegmentCount) setError(cancelledWithProgressMessage(offer));
     } finally {
       if (mountedRef.current) setRendering(false);
     }

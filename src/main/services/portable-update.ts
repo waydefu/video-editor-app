@@ -1,17 +1,24 @@
-import { createHash, createPublicKey, randomUUID, verify } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { mkdir, open, readFile, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import type { AppUpdateStatus } from "../../shared/domain";
 import { finalizePartialOutput } from "./atomic-output";
-import { hashPortableTree, preparePortableVersion, type PreparedPortableVersion } from "./portable-update-install";
+import { onlyPageDiffers } from "./app-archive";
+import {
+  hashPortableTree,
+  hashRuntime,
+  preparePortableVersion,
+  type PortableInstallAdapter,
+  type PreparedPortableVersion,
+} from "./portable-update-install";
+import { APP_PACKAGE, COMPLETE_PACKAGE, type PortableManifest, verifyPortableManifest } from "./portable-manifest";
+import { compareVersions, versionParts } from "./version-number";
 
 const REPOSITORY = "waydefu/video-editor-app";
 const RELEASES = `https://github.com/${REPOSITORY}/releases`;
 const API = `https://api.github.com/repos/${REPOSITORY}/releases/latest`;
-const ARCHIVE = "scenerywalker-portable-win-x64.zip";
 const MANIFEST = "scenerywalker-portable-update.json";
-const MAX_ARCHIVE_BYTES = 1024 ** 3;
 const MAX_METADATA_BYTES = 256 * 1024;
 const ALLOWED_HOSTS = new Set([
   "api.github.com",
@@ -20,51 +27,13 @@ const ALLOWED_HOSTS = new Set([
   "objects.githubusercontent.com",
 ]);
 
-export interface PortableManifest {
-  schemaVersion: 1;
-  version: string;
-  file: string;
+interface Staged {
+  filePath: string;
   bytes: number;
   sha256: string;
-}
-
-function versionParts(version: string): number[] {
-  if (!/^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/.test(version)) throw new Error("不支援的版本格式。");
-  return version.split(".").map(Number);
-}
-
-export function compareVersions(left: string, right: string): number {
-  const a = versionParts(left);
-  const b = versionParts(right);
-  for (let i = 0; i < a.length; i++) {
-    if (a[i] !== b[i]) return a[i] - b[i];
-  }
-  return 0;
-}
-
-export function verifyPortableManifest(raw: string, publicKey: string, expectedVersion: string): PortableManifest {
-  const envelope = JSON.parse(raw) as { payload?: unknown; signature?: unknown };
-  if (typeof envelope.payload !== "string" || typeof envelope.signature !== "string")
-    throw new Error("更新簽章格式無效。");
-  const payload = Buffer.from(envelope.payload, "base64");
-  const signature = Buffer.from(envelope.signature, "base64");
-  const key = createPublicKey(publicKey);
-  if (key.asymmetricKeyType !== "ed25519" || signature.length !== 64 || !verify(null, payload, key, signature))
-    throw new Error("更新簽章驗證失敗。");
-  const manifest = JSON.parse(payload.toString("utf8")) as PortableManifest;
-  if (
-    manifest.schemaVersion !== 1 ||
-    manifest.version !== expectedVersion ||
-    manifest.file !== ARCHIVE ||
-    !Number.isSafeInteger(manifest.bytes) ||
-    manifest.bytes <= 0 ||
-    manifest.bytes > MAX_ARCHIVE_BYTES ||
-    typeof manifest.sha256 !== "string" ||
-    !/^[a-f0-9]{64}$/.test(manifest.sha256)
-  )
-    throw new Error("更新資訊與預期版本不符。");
-  versionParts(manifest.version);
-  return manifest;
+  manifest: PortableManifest;
+  /** The download is only the app itself. */
+  appOnly: boolean;
 }
 
 function assetUrl(version: string, name: string): string {
@@ -121,27 +90,45 @@ async function fileDigest(filePath: string): Promise<string> {
   return hash.digest("hex");
 }
 
+const appArchive = (directory: string) => path.join(directory, "resources", "app.asar");
+
 /** Only signed stable packages may be downloaded and prepared for explicit activation. */
 export class PortableUpdateService {
   private busy = false;
-  private staged?: { filePath: string; manifest: PortableManifest };
+  private staged?: Staged;
   private prepared?: PreparedPortableVersion;
   private armed = false;
   private last?: AppUpdateStatus;
+  private runtimeHash?: Promise<string>;
+  private canOpenPage = false;
 
   constructor(
-    private readonly currentVersion: string,
+    private currentVersion: string,
     private readonly enabled: boolean,
     private readonly root: string,
     private readonly publicKeyPath: string,
     private readonly fetcher: typeof fetch = fetch,
+    /** The folder this program runs from; without it only complete packages are used. */
+    private readonly installed?: string,
+    private readonly adapter?: PortableInstallAdapter,
   ) {}
 
   private result(state: AppUpdateStatus["state"], message: string, version?: string): AppUpdateStatus {
     return { state, currentVersion: this.currentVersion, latestVersion: version, message };
   }
 
-  private async discover(): Promise<{ status: AppUpdateStatus; manifest?: PortableManifest }> {
+  private ready(message: string, { manifest, appOnly }: Staged): AppUpdateStatus {
+    return { ...this.result("READY", message, manifest.version), ...(appOnly ? {} : { completePackage: true }) };
+  }
+
+  /** Whether this installation needs only the new app, not Electron and the bundled files again. */
+  private async appIsEnough(manifest: PortableManifest): Promise<boolean> {
+    if (!manifest.app || !this.installed) return false;
+    this.runtimeHash ??= hashRuntime(this.installed);
+    return (await this.runtimeHash.catch(() => undefined)) === manifest.app.runtimeHash;
+  }
+
+  private async discover(): Promise<{ status: AppUpdateStatus; manifest?: PortableManifest; appOnly?: boolean }> {
     if (!this.enabled) return { status: this.result("DISABLED", "僅正式 Windows 封裝支援更新檢查。") };
     const response = await getResponse(this.fetcher, API, 30_000);
     if (response.status === 404) return { status: this.result("CURRENT", "目前尚無正式發布版本。") };
@@ -157,7 +144,7 @@ export class PortableUpdateService {
     if (compareVersions(version, this.currentVersion) <= 0)
       return { status: this.result("CURRENT", "目前已是最新正式版本。", version) };
     const names = release.assets?.map((asset) => asset.name) ?? [];
-    if (!names.includes(ARCHIVE) || !names.includes(MANIFEST))
+    if (!names.includes(COMPLETE_PACKAGE) || !names.includes(MANIFEST))
       return { status: this.result("MANUAL", "新版尚未提供已簽署的 Windows 可攜套件。", version) };
     const publicKey = await readFile(this.publicKeyPath, "utf8").catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") return undefined;
@@ -169,10 +156,17 @@ export class PortableUpdateService {
     }
     const raw = await metadata(await getResponse(this.fetcher, assetUrl(version, MANIFEST), 30_000));
     const manifest = verifyPortableManifest(raw, publicKey, version);
-    return {
-      status: this.result("AVAILABLE", "已驗證新版資訊，可下載到獨立位置。", version),
-      manifest,
-    };
+    const appOnly = names.includes(APP_PACKAGE) && (await this.appIsEnough(manifest));
+    const megabytes = Math.max(1, Math.round((appOnly ? manifest.app!.bytes : manifest.bytes) / 1024 ** 2));
+    const message = `有新版可以更新，需要下載約 ${megabytes} MB。`;
+    return { status: this.result("AVAILABLE", message, version), manifest, appOnly };
+  }
+
+  private preparedStatus(prepared: PreparedPortableVersion): AppUpdateStatus {
+    const message = this.canOpenPage
+      ? "新版已準備好。這次只有畫面不同，可以立即套用，不必重新啟動。"
+      : "新版已準備好，並通過啟動檢查。重新啟動後就會使用新版，專案會照原樣開啟。";
+    return { ...this.result("PREPARED", message, prepared.version), withoutRestart: this.canOpenPage };
   }
 
   private remember(status: AppUpdateStatus): AppUpdateStatus {
@@ -195,11 +189,9 @@ export class PortableUpdateService {
   async check(): Promise<AppUpdateStatus> {
     if (this.prepared)
       return this.remember(
-        this.result(
-          this.armed ? "ARMED" : "PREPARED",
-          this.armed ? "下次正常關閉時將切換新版。" : "新版已解壓並通過隔離啟動檢查。",
-          this.prepared.version,
-        ),
+        this.armed
+          ? this.result("ARMED", "下次正常關閉時將切換新版。", this.prepared.version)
+          : this.preparedStatus(this.prepared),
       );
     if (this.busy) return this.last ?? this.result("AVAILABLE", "更新作業進行中，請稍候。");
     // Checking may delete a corrupt staged package and await the network. Exclude
@@ -223,8 +215,8 @@ export class PortableUpdateService {
         const message =
           newer && compareVersions(newer, staged.manifest.version) > 0
             ? `已驗證 v${staged.manifest.version} 更新套件可準備；已發現較新的 v${newer}，目前仍保留已驗證的套件。`
-            : "更新套件已下載及驗證，可在完成工作後手動切換。";
-        return this.remember(this.result("READY", message, staged.manifest.version));
+            : "更新套件已下載及驗證，可在完成工作後準備新版。";
+        return this.remember(this.ready(message, staged));
       }
       this.staged = undefined;
       await rm(staged.filePath, { force: true }).catch(() => undefined);
@@ -240,36 +232,40 @@ export class PortableUpdateService {
     this.busy = true;
     let partial: string | undefined;
     try {
-      const { status, manifest } = await this.discover();
+      const { status, manifest, appOnly = false } = await this.discover();
       if (!manifest) return this.remember(status);
       if (this.prepared) throw new Error("已有準備完成的新版，請先完成切換。");
       await mkdir(this.root, { recursive: true });
-      const filePath = path.join(this.root, `SceneryWalker-v${manifest.version}-${manifest.sha256.slice(0, 12)}.zip`);
+      const { file: asset, bytes: size, sha256 } = appOnly ? manifest.app! : manifest;
+      // Not named .asar: Electron would treat the download as a folder.
+      const name = `SceneryWalker-v${manifest.version}-${sha256.slice(0, 12)}.${appOnly ? "app" : "zip"}`;
+      const filePath = path.join(this.root, name);
+      const next: Staged = { filePath, bytes: size, sha256, manifest, appOnly };
       const existing = await stat(filePath).catch(() => undefined);
-      if (existing?.isFile() && existing.size === manifest.bytes && (await fileDigest(filePath)) === manifest.sha256) {
-        this.staged = { filePath, manifest };
-        return this.remember(this.result("READY", "已驗證更新套件，可在完成工作後手動切換。", manifest.version));
+      if (existing?.isFile() && existing.size === size && (await fileDigest(filePath)) === sha256) {
+        this.staged = next;
+        return this.remember(this.ready("已驗證更新套件，可在完成工作後準備新版。", next));
       }
       partial = `${filePath}.${randomUUID()}.partial`;
-      const response = await getResponse(this.fetcher, assetUrl(manifest.version, ARCHIVE), 20 * 60_000);
+      const response = await getResponse(this.fetcher, assetUrl(manifest.version, asset), 20 * 60_000);
       const file = await open(partial, "wx");
       const hash = createHash("sha256");
       let bytes = 0;
       try {
-        for await (const chunk of chunks(response, manifest.bytes)) {
+        for await (const chunk of chunks(response, size)) {
           hash.update(chunk);
           bytes += chunk.byteLength;
           await file.writeFile(chunk);
         }
-        if (bytes !== manifest.bytes || hash.digest("hex") !== manifest.sha256)
+        if (bytes !== size || hash.digest("hex") !== sha256)
           throw new Error("下載檔案大小或 SHA-256 不符，已拒絕更新。");
         await file.sync();
       } finally {
         await file.close();
       }
       await finalizePartialOutput(partial, filePath);
-      this.staged = { filePath, manifest };
-      return this.remember(this.result("READY", "更新套件已下載及驗證，可在完成工作後手動切換。", manifest.version));
+      this.staged = next;
+      return this.remember(this.ready("更新套件已下載及驗證，可在完成工作後準備新版。", next));
     } finally {
       if (partial) await rm(partial, { force: true }).catch(() => undefined);
       this.busy = false;
@@ -290,8 +286,21 @@ export class PortableUpdateService {
     this.busy = true;
     try {
       const archive = await this.verifiedArchive();
-      this.prepared = await preparePortableVersion(archive, this.staged!.manifest, path.join(this.root, "versions"));
-      return this.remember(this.result("PREPARED", "新版已解壓並通過隔離啟動檢查。", this.prepared.version));
+      const { manifest, appOnly } = this.staged!;
+      const prepared = await preparePortableVersion(
+        archive,
+        manifest,
+        path.join(this.root, "versions"),
+        this.adapter,
+        appOnly ? this.installed : undefined,
+      );
+      // Other bundled files (FFmpeg, for example) may also be new in a complete package; those need a restart.
+      this.canOpenPage =
+        appOnly && this.installed
+          ? await onlyPageDiffers(appArchive(this.installed), appArchive(prepared.directory)).catch(() => false)
+          : false;
+      this.prepared = prepared;
+      return this.remember(this.preparedStatus(prepared));
     } finally {
       this.busy = false;
     }
@@ -308,6 +317,29 @@ export class PortableUpdateService {
     return this.check();
   }
 
+  /**
+   * Checks the prepared version once more and lets `open` show its page in the running program. The caller remembers
+   * the version, so the next start uses it completely.
+   */
+  async applyPage(open: (page: string, version: string) => Promise<void>): Promise<PreparedPortableVersion> {
+    const prepared = this.prepared;
+    if (this.busy || !prepared || !this.canOpenPage) throw new Error("這個新版需要重新啟動才能套用。");
+    this.busy = true;
+    try {
+      if ((await hashPortableTree(prepared.directory)) !== prepared.treeHash)
+        throw new Error("新版未通過啟動前完整性驗證，目前版本不變。");
+      await open(path.join(appArchive(prepared.directory), "dist", "index.html"), prepared.version);
+      this.currentVersion = prepared.version;
+      this.prepared = undefined;
+      this.staged = undefined;
+      this.armed = false;
+      this.remember(this.result("CURRENT", "已套用新版畫面。", prepared.version));
+      return prepared;
+    } finally {
+      this.busy = false;
+    }
+  }
+
   async verifiedLaunch(): Promise<string> {
     const prepared = this.prepared;
     if (!this.armed || !prepared || this.busy || (await hashPortableTree(prepared.directory)) !== prepared.treeHash)
@@ -320,8 +352,8 @@ export class PortableUpdateService {
     const staged = this.staged;
     if (
       !staged ||
-      (await stat(staged.filePath)).size !== staged.manifest.bytes ||
-      (await fileDigest(staged.filePath)) !== staged.manifest.sha256
+      (await stat(staged.filePath)).size !== staged.bytes ||
+      (await fileDigest(staged.filePath)) !== staged.sha256
     )
       throw new Error("找不到完整的已驗證套件，請重新下載。");
     return staged.filePath;

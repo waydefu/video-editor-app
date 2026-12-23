@@ -9,7 +9,7 @@ import { PlayerSettingsStore } from "./player-settings";
 export type DefaultPathOpener = (targetPath: string) => Promise<string>;
 export type ExecutableStarter = (executablePath: string, args: string[]) => Promise<void>;
 
-export function startExternalExecutable(executablePath: string, args: string[]): Promise<void> {
+function startExternalExecutable(executablePath: string, args: string[]): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = spawn(executablePath, args, { shell: false, detached: true, stdio: "ignore", windowsHide: false });
     child.once("error", reject);

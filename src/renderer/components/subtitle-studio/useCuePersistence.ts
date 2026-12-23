@@ -11,11 +11,9 @@ export function useCuePersistence(
   ctx: Pick<SubtitleStudioProps, "onProjectUpdated" | "project"> &
     Pick<
       FromStudioState,
-      | "busy"
       | "cues"
       | "draftBaseSignatureRef"
       | "latestSubtitleSignatureRef"
-      | "localDirty"
       | "overlappingIds"
       | "savedSubtitleSignatureRef"
       | "setBusy"
@@ -23,16 +21,13 @@ export function useCuePersistence(
       | "setError"
       | "setLocalDirty"
       | "setNotice"
-      | "standaloneDraft"
       | "subtitleSignature"
     >,
 ) {
   const {
-    busy,
     cues,
     draftBaseSignatureRef,
     latestSubtitleSignatureRef,
-    localDirty,
     onProjectUpdated,
     overlappingIds,
     project,
@@ -42,7 +37,6 @@ export function useCuePersistence(
     setError,
     setLocalDirty,
     setNotice,
-    standaloneDraft,
     subtitleSignature,
   } = ctx;
   const patchCue = (id: string, field: "startMs" | "endMs" | "text", value: string | number) => {

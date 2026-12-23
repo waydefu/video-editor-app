@@ -4,7 +4,7 @@ import {
   buildRenderItems,
   estimateItemsDurationMs,
   estimateTotalDurationMs,
-  remoteModeWarnings,
+  outputBlocker,
   renderFailureMessage,
   resourceProfileFor,
   selectedModeEstimate,
@@ -16,8 +16,8 @@ import {
   defaultTempReserveBytes,
   largestDiskContributors,
   progressLabel,
-  suggestedFileName,
 } from "../../src/renderer/components/concat-render/render-format";
+import { suggestedFileName } from "../../src/shared/render-request";
 import {
   isRegisteredTempPath,
   projectedFreeAfter,
@@ -181,7 +181,7 @@ describe("render-plan", () => {
     expect(withTemp.generatedInputCount).toBe(0);
   });
 
-  it("selects the mode estimate with legacy fallbacks and keeps remote warnings fallback-free", () => {
+  it("selects the mode estimate with legacy fallbacks", () => {
     const mode = (name: string) => ({ warnings: [name] }) as never;
     const legacyModes = { lowMemory: mode("lowMemory"), normal: mode("normal") };
     const legacy = { modeEstimates: legacyModes } as never;
@@ -199,9 +199,6 @@ describe("render-plan", () => {
     expect(selectedModeEstimate(modern, "LOW_DISK").warnings).toEqual(["lowDisk"]);
     expect(selectedModeEstimate(modern, "HIGH_SPEED").warnings).toEqual(["highSpeed"]);
     expect(selectedModeEstimate(modern, "BALANCED").warnings).toEqual(["balanced"]);
-    expect(remoteModeWarnings(legacy, "LOW_DISK")).toBeUndefined();
-    expect(remoteModeWarnings(modern, "BALANCED")).toEqual(["balanced"]);
-    expect(remoteModeWarnings(undefined, "BALANCED")).toBeUndefined();
   });
 
   it("maps cancellation failures to the friendly message", () => {
@@ -336,5 +333,37 @@ describe("storage-derivations", () => {
     expect(fromEstimate.roughPrimaryTempBytes).toBe(10);
     expect(fromEstimate.roughFallbackTempBytes).toBe(0);
     expect(summarizePreflightTemps(undefined, []).roughPrimaryTempBytes).toBe(0);
+  });
+
+  it("explains a clip that is too short for the transition before the render starts", () => {
+    const item = (fileName: string, outMs: number) => ({ key: fileName, assetId: fileName, fileName, inMs: 0, outMs });
+    const base = { project: undefined, isMain: true, generatesStartCard: false };
+    const items = [item("a.mp4", 5_000), item("b.mp4", 500)] as never;
+    expect(outputBlocker({ ...base, renderItems: items, transitionSeconds: 0.3 })).toBeUndefined();
+    expect(outputBlocker({ ...base, renderItems: items, transitionSeconds: 0.5 })).toMatch(
+      /第 2 個片段「b\.mp4」只有 0\.5 秒/,
+    );
+    // A single clip has nothing to cross-fade with, unless a start card is generated in front of it.
+    const single = [item("b.mp4", 500)] as never;
+    expect(outputBlocker({ ...base, renderItems: single, transitionSeconds: 0.5 })).toBeUndefined();
+    expect(
+      outputBlocker({ ...base, renderItems: single, transitionSeconds: 0.5, generatesStartCard: true }),
+    ).toBeDefined();
+  });
+
+  it("refuses to output while a timeline video is still unread", () => {
+    const video = (id: string, metadataState: string, durationMs?: number) => ({
+      id,
+      kind: "VIDEO",
+      fileName: `${id}.mp4`,
+      metadataState,
+      mediaInfo: durationMs ? { durationMs } : undefined,
+    });
+    const project = (state: string) =>
+      ({ timelineOrder: ["a", "b"], sources: [video("a", "READY", 5_000), video("b", state)] }) as never;
+    const rest = { isMain: true, renderItems: [], transitionSeconds: 0.3, generatesStartCard: false };
+    expect(outputBlocker({ ...rest, project: project("PENDING") })).toMatch(/還在讀取.*b\.mp4/);
+    expect(outputBlocker({ ...rest, project: project("FAILED") })).toMatch(/讀不到.*b\.mp4/);
+    expect(outputBlocker({ ...rest, project: project("PENDING"), isMain: false })).toBeUndefined();
   });
 });

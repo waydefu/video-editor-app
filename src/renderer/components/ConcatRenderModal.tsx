@@ -52,13 +52,14 @@ interface ConcatRenderModalProps {
 }
 
 import { DEFAULT_SUBTITLE_STYLE_PROFILE } from "./concat-render/constants";
-import { defaultMainStartCard, resolveRenderDefaults } from "./concat-render/render-defaults";
+import { defaultMainStartCard, resolveRenderDefaults } from "../../shared/render-defaults";
 import {
   buildRenderItems,
   buildRenderRequest,
   estimateItemsDurationMs,
   estimateTotalDurationMs,
   resourceProfileFor,
+  outputBlocker,
 } from "./concat-render/render-plan";
 import type { RenderRequestSettings } from "./concat-render/render-plan";
 import { summarizePreflightTemps } from "./concat-render/storage-derivations";
@@ -76,6 +77,7 @@ import { useTempLocations } from "./concat-render/use-temp-locations";
 import { RenderOrderAside } from "./concat-render/RenderOrderAside";
 import { RenderFooterActions } from "./concat-render/RenderFooterActions";
 import { RenderProgressPanel } from "./concat-render/RenderProgressPanel";
+import { PhotoSoundMissingNotice } from "./PhotoSoundPicker";
 import { RenderStatusNotices } from "./concat-render/RenderStatusNotices";
 import { YoutubeUploadSetting } from "./concat-render/YoutubeUploadSetting";
 import { RenderPreflightSection } from "./concat-render/RenderPreflightSection";
@@ -275,6 +277,13 @@ export function ConcatRenderModal({
       transitionSeconds,
     ],
   );
+  const blocker = outputBlocker({
+    project,
+    isMain,
+    renderItems,
+    transitionSeconds,
+    generatesStartCard: isMain && prependIntro,
+  });
   const requestSettings: RenderRequestSettings = {
     outputToken: output?.token,
     renderItems,
@@ -419,6 +428,7 @@ export function ConcatRenderModal({
     currentRenderRequest,
     mainStartCardConfirmed,
     autoUploadEnabled,
+    resumeOffer,
     setShowMainStartCard,
     setError,
     setRenderEstimate,
@@ -550,6 +560,7 @@ export function ConcatRenderModal({
               renderItems={renderItems}
               estimateBusy={estimateBusy}
               estimateError={estimateError}
+              blocked={Boolean(blocker)}
               prepareRemoteRender={prepareRemoteRender}
               remotePreparedAt={remotePreparedAt}
               resumeOffer={resumeOffer}
@@ -637,6 +648,7 @@ export function ConcatRenderModal({
         ) : (
           <div className="concat-layout">
             <div className="concat-settings">
+              {!rendering && <PhotoSoundMissingNotice plan={() => insertionAudioPlan} />}
               {isMain && (
                 <PrimaryOutputSetting
                   introClips={introClips}
@@ -820,6 +832,7 @@ export function ConcatRenderModal({
               )}
 
               <RenderStatusNotices
+                blocker={rendering ? undefined : blocker}
                 error={error}
                 progress={progress}
                 displayedAttemptElapsedMs={displayedAttemptElapsedMs}

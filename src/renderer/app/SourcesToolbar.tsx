@@ -1,6 +1,5 @@
-import { ArrowLeftRight, Captions, Ellipsis, LayoutGrid, List, Music, Play, Scissors, Sparkles } from "lucide-react";
+import { LayoutGrid, List, Maximize2, Minimize2 } from "lucide-react";
 import type { SortMode, ViewMode } from "../../shared/domain";
-import { MenuButton, type MenuEntry } from "../ui/MenuButton";
 
 const SORT_LABELS: Record<SortMode, string> = {
   MANUAL_ORDER: "自訂順序",
@@ -15,68 +14,21 @@ const ICON = { size: 16, strokeWidth: 1.5, "aria-hidden": true } as const;
 interface SourcesToolbarProps {
   sortMode: SortMode;
   viewMode: ViewMode;
-  hasAssets: boolean;
-  hasMainClips: boolean;
-  bgmTrackCount: number;
-  subtitleCueCount: number;
+  /** The library fills the window, for sorting many clips at once. */
+  wide: boolean;
   onSortChange(sortMode: SortMode): void;
   onViewModeChange(viewMode: ViewMode): void;
-  onOpenMaterialWorkspace(): void;
-  onOpenPlaylist(): void;
-  onOpenConcatRender(): void;
-  onOpenIntroStudio(): void;
-  onOpenBgm(): void;
-  onOpenSubtitles(): void;
+  onWideChange(wide: boolean): void;
 }
 
 export function SourcesToolbar({
   sortMode,
   viewMode,
-  hasAssets,
-  hasMainClips,
-  bgmTrackCount,
-  subtitleCueCount,
+  wide,
   onSortChange,
   onViewModeChange,
-  onOpenMaterialWorkspace,
-  onOpenPlaylist,
-  onOpenConcatRender,
-  onOpenIntroStudio,
-  onOpenBgm,
-  onOpenSubtitles,
+  onWideChange,
 }: SourcesToolbarProps) {
-  const moreItems: MenuEntry[] = [
-    {
-      id: "material",
-      label: "素材工作區",
-      icon: <Scissors {...ICON} />,
-      disabled: !hasAssets,
-      onSelect: onOpenMaterialWorkspace,
-    },
-    {
-      id: "concat",
-      label: "輸出串連預覽",
-      icon: <ArrowLeftRight {...ICON} />,
-      disabled: !hasMainClips,
-      title: hasMainClips ? undefined : "正片沒有可供輸出的保留影片片段",
-      onSelect: onOpenConcatRender,
-    },
-    { id: "sep", kind: "separator" },
-    { id: "intro", label: "AI 精彩片頭", icon: <Sparkles {...ICON} />, onSelect: onOpenIntroStudio },
-    {
-      id: "bgm",
-      label: `配樂${bgmTrackCount ? ` (${bgmTrackCount})` : ""}`,
-      icon: <Music {...ICON} />,
-      onSelect: onOpenBgm,
-    },
-    {
-      id: "subtitles",
-      label: `CC 字幕${subtitleCueCount ? ` (${subtitleCueCount})` : ""}`,
-      icon: <Captions {...ICON} />,
-      onSelect: onOpenSubtitles,
-    },
-  ];
-
   return (
     <div className="library-toolbar">
       <div className="toolbar-actions">
@@ -113,23 +65,15 @@ export function SourcesToolbar({
           </button>
         </div>
         <button
-          className="btn btn--secondary btn--md"
+          className="btn btn--quiet btn--md"
           type="button"
-          title="總體預覽"
-          disabled={!hasMainClips}
-          onClick={onOpenPlaylist}
+          aria-pressed={wide}
+          title={wide ? "回到剪輯畫面" : "素材佔滿整個視窗，方便一次排很多段"}
+          onClick={() => onWideChange(!wide)}
         >
-          <Play {...ICON} />
-          <span className="collapse-label">總體預覽</span>
+          {wide ? <Minimize2 {...ICON} /> : <Maximize2 {...ICON} />}
+          {wide ? "縮小" : "放大"}
         </button>
-        <MenuButton
-          label="更多"
-          icon={<Ellipsis {...ICON} />}
-          items={moreItems}
-          align="end"
-          collapseLabel
-          triggerClassName="btn btn--secondary btn--md"
-        />
       </div>
     </div>
   );

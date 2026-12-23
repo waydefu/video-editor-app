@@ -47,6 +47,17 @@ describe("segmented render plan", () => {
     ]);
   });
 
+  it("ends a segment at an earlier clip instead of exceeding the clip limit", () => {
+    const clips = [true, true, false, false, true, true, true].map((cuttable) => ({ durationMs: 4_000, cuttable }));
+    const { segments } = planRenderSegments(clips, 0.5, { maxClipsPerSegment: 3, targetSegmentFrames: 100_000 });
+    // Clips 2 and 3 hold no cut: the first segment stops at clip 1, the next one can only reach clip 4.
+    expect(segments.map((segment) => [segment.firstClip, segment.lastClip])).toEqual([
+      [0, 1],
+      [1, 4],
+      [4, 6],
+    ]);
+  });
+
   it("keeps one segment when nothing can be cut", () => {
     const clips = [3_000, 3_000, 3_000].map((durationMs) => ({ durationMs, cuttable: false }));
     expect(planRenderSegments(clips, 0.5, { maxClipsPerSegment: 2, targetSegmentFrames: 1 }).segments).toEqual([

@@ -16,8 +16,8 @@ export interface SingleInstanceLockOptions {
   maxWaitMs?: number;
 }
 
-export const SINGLE_INSTANCE_RETRY_INTERVAL_MS = 250;
-export const SINGLE_INSTANCE_HANDOFF_MAX_WAIT_MS = 15_000;
+const SINGLE_INSTANCE_RETRY_INTERVAL_MS = 250;
+const SINGLE_INSTANCE_HANDOFF_MAX_WAIT_MS = 15_000;
 
 /**
  * Resolves true when this process holds the lock. Without the handoff marker a

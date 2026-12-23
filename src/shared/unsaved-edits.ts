@@ -1,4 +1,4 @@
-import { DEFAULT_PROJECT_COLOR_SETTINGS } from "../shared/color-presets";
+import { DEFAULT_PROJECT_COLOR_SETTINGS } from "./color-presets";
 import {
   DEFAULT_INTRO_SEGMENT_MAX_DURATION_MS,
   DEFAULT_INTRO_TARGET_DURATION_MS,
@@ -6,8 +6,8 @@ import {
   DEFAULT_SOURCE_AUDIO_VOLUME_PERCENT,
   DUNES_SHUTTER_EFFECT_ID,
   type ProjectManifest,
-} from "../shared/domain";
-import { DEFAULT_WATERMARK_SETTINGS } from "../shared/watermark";
+} from "./domain";
+import { DEFAULT_WATERMARK_SETTINGS } from "./watermark";
 
 /**
  * User-editable project fields, normalized so that a missing optional field compares

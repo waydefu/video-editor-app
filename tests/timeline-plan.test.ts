@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  buildMainTimelineGroups,
-  buildTimelinePlan,
-  findClipsTooShortForTransition,
-} from "../src/shared/timeline-plan";
+import { buildMainTimelineGroups, buildTimelinePlan, isTooShortForTransition } from "../src/shared/timeline-plan";
 import type { ProjectManifest } from "../src/shared/domain";
 
 function project(): ProjectManifest {
@@ -236,10 +232,8 @@ describe("transition overlap clamping", () => {
     expect(plan.clips[1].outputStartMs).toBeGreaterThanOrEqual(plan.clips[0].outputStartMs);
     expect(plan.durationMs).toBe(5000);
   });
-  it("reports clips the renderer would reject (duration <= transition + 50 ms, 2+ clips)", () => {
-    const short = findClipsTooShortForTransition(spansProject([550, 5000]), 500);
-    expect(short).toEqual([expect.objectContaining({ index: 0, assetId: "a0", durationMs: 550 })]);
-    expect(findClipsTooShortForTransition(spansProject([551, 5000]), 500)).toEqual([]);
-    expect(findClipsTooShortForTransition(spansProject([100]), 500)).toEqual([]);
+  it("reports clips the renderer would reject (duration <= transition + 50 ms)", () => {
+    expect(isTooShortForTransition(550, 500)).toBe(true);
+    expect(isTooShortForTransition(551, 500)).toBe(false);
   });
 });

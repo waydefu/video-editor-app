@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, rename, rm, stat, utimes, writeFile } from "node:fs/pro
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { fileVersion } from "../src/main/services/file-version";
 import { MediaProbe } from "../src/main/services/media-probe";
 import { ProjectStore } from "../src/main/services/project-store";
 import { SourceService } from "../src/main/services/source-service";
@@ -162,7 +163,60 @@ it("invalidates persisted metadata and proxy key after a same-size, same-mtime r
   expect(refreshed.previewCacheKey).not.toBe(asset.previewCacheKey);
   expect(refreshed.metadataState).toBe("PENDING");
   expect(refreshed.mediaInfo).toBeUndefined();
-  expect(refreshed.previewRange).toBeUndefined();
+  // The trim is the user's work: it survives and is fitted to the new length by the next probe.
+  expect(refreshed.previewRange).toEqual({ inMs: 100, outMs: 1000 });
+});
+
+describe("user trims when the source file changes", () => {
+  const info = (durationMs: number) => ({
+    width: 640,
+    height: 360,
+    displayWidth: 640,
+    displayHeight: 360,
+    durationMs,
+    rotationDegrees: 0,
+  });
+
+  async function trimmedVideo() {
+    const { root, store } = await makeService();
+    const sourcePath = path.join(root, "trimmed.mp4");
+    await writeFile(sourcePath, "old bytes");
+    const probe = new MediaProbe();
+    const measure = vi.spyOn(probe, "probe").mockResolvedValue(info(10_000));
+    const service = new SourceService(store, probe);
+    const { id } = (await service.importSelected([sourcePath])).project.sources[0];
+    await service.ensureMetadata(id);
+    await store.setPreviewRange(id, 1_000, 9_000);
+    await store.setSubtitleCues([
+      { id: "cue", startMs: 0, endMs: 1_000, timelineScope: "MAIN", text: "A", reviewStatus: "CONFIRMED" },
+    ]);
+    return { sourcePath, store, service, id, measure };
+  }
+
+  it("keeps the trim, the metadata and the reviewed subtitles when only attributes changed", async () => {
+    const { sourcePath, store, service, id, measure } = await trimmedVideo();
+    // Same bytes, mtime and file id; only the change time moved, as after a permission or attribute change.
+    const asset = store.getAsset(id)!;
+    const version = asset.sourceFileVersion!;
+    await store.updateAsset({ ...asset, sourceFileVersion: { ...version, ctimeMs: version.ctimeMs - 5_000 } });
+    const refreshed = await service.ensureMetadata(id);
+    expect(refreshed.previewRange).toEqual({ inMs: 1_000, outMs: 9_000 });
+    expect(refreshed.metadataState).toBe("READY");
+    expect(store.getProject().subtitleCues[0].reviewStatus).toBe("CONFIRMED");
+    expect(measure).toHaveBeenCalledOnce();
+    expect(refreshed.sourceFileVersion).toEqual(fileVersion(await stat(sourcePath)));
+  });
+
+  it("cuts the trim to a shorter replacement, in the undo history too", async () => {
+    const { sourcePath, store, service, id, measure } = await trimmedVideo();
+    await store.setMainExclusionRanges(id, [{ id: "cut", startMs: 6_000, endMs: 8_000 }]);
+    await writeFile(sourcePath, "new and shorter footage");
+    measure.mockResolvedValue(info(7_000));
+    const refreshed = await service.ensureMetadata(id);
+    expect(refreshed.previewRange).toEqual({ inMs: 1_000, outMs: 7_000 });
+    expect(refreshed.mainExclusionRanges).toMatchObject([{ startMs: 6_000, endMs: 7_000 }]);
+    expect((await store.undo()).sources[0].previewRange).toEqual({ inMs: 1_000, outMs: 7_000 });
+  });
 });
 
 it("lets simultaneous refreshes adopt the same newly recorded file version", async () => {

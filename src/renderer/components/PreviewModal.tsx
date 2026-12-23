@@ -6,7 +6,6 @@ import {
   INTRO_MAX_SEGMENTS,
   MAX_ZOOM_PERCENT,
   MIN_ZOOM_PERCENT,
-  PHOTO_SOUND_PREVIEW_URL,
   type IntroSuggestion,
   type MainExclusionRange,
   type PreviewResult,
@@ -26,6 +25,7 @@ import { SafeDefaultButton } from "./SafeDefaultButton";
 import { buildInsertionAudioPlan } from "../../shared/insertion-audio-plan";
 import { useConfirm } from "../ui/ConfirmProvider";
 import { userErrorMessage } from "../user-error";
+import { useSoundUrls } from "../film/sound-urls";
 
 function formatPlayerTime(milliseconds: number): string {
   const value = Math.max(0, Math.round(milliseconds));
@@ -74,6 +74,7 @@ export function PreviewModal({
   outputAspect = "LANDSCAPE_16_9",
   outputResolution = "1080P",
 }: PreviewModalProps) {
+  const sounds = useSoundUrls();
   const confirm = useConfirm();
   const [preview, setPreview] = useState<PreviewResult>();
   const [previewError, setPreviewError] = useState<string>();
@@ -590,13 +591,11 @@ export function PreviewModal({
                   · {selectedAudioItem.continuousWithPrevious ? "BGM 延續前一實例" : "BGM 新範圍／關閉"}
                 </small>
               )}
-              {selectedAudioItem?.sfxEnabled && (
-                <audio ref={insertionSfxRef} src={PHOTO_SOUND_PREVIEW_URL} preload="auto" />
-              )}
+              {selectedAudioItem?.sfxEnabled && <audio ref={insertionSfxRef} src={sounds.photo} preload="auto" />}
               {selectedBgmTrack && selectedAudioItem?.bgmEnabled && (
                 <audio
                   ref={insertionBgmRef}
-                  src={`preview-media://bgm/${encodeURIComponent(selectedBgmTrack.id)}`}
+                  src={sounds.bgm(selectedBgmTrack.id)}
                   preload="auto"
                   onLoadedMetadata={(event) => {
                     event.currentTarget.currentTime =

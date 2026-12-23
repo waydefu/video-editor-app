@@ -1,4 +1,5 @@
 import type { InsertionAudioPlan, MainStartCueSettings } from "../../../shared/domain";
+import { usePhotoSound } from "../../film/sound-urls";
 import { formatDuration } from "../../format";
 import type { RenderItem } from "./render-plan";
 
@@ -27,6 +28,7 @@ export function RenderOrderAside({
   mainStartCue,
   totalEstimatedDurationMs,
 }: RenderOrderAsideProps) {
+  const photoSound = usePhotoSound();
   return (
     <aside className="concat-order">
       <span className="eyebrow">目前排序</span>
@@ -98,7 +100,14 @@ export function RenderOrderAside({
                         {item.gates.bgm ? "✓" : "–"}　SFX {item.gates.sfx ? "✓" : "–"}
                       </span>
                       <span>原始音軌：{item.hasSourceAudio ? "有" : "無"}</span>
-                      <span>SFX：{item.sfxEnabled ? `${item.sfxName} · ${item.sfxVolumePercent}%` : "關閉"}</span>
+                      <span>
+                        SFX：
+                        {!item.sfxEnabled
+                          ? "關閉"
+                          : photoSound?.kind === "NONE"
+                            ? "找不到音效檔，沒有聲音"
+                            : `${photoSound?.name ?? item.sfxName} · ${item.sfxVolumePercent}%`}
+                      </span>
                       <span>
                         BGM：
                         {item.bgmEnabled

@@ -9,7 +9,6 @@ import type {
 } from "../../shared/domain";
 
 export const GIB = 1024 ** 3;
-export const DISK_MONITOR_INTERVAL_MS = 30_000;
 /** Advisory defaults. These are intentionally not fatal disk limits. */
 export const DEFAULT_DATA_VOLUME_SOFT_RESERVE_BYTES = 1 * GIB;
 export const DEFAULT_SYSTEM_VOLUME_SOFT_RESERVE_BYTES = 2 * GIB;
@@ -18,11 +17,8 @@ export const DEFAULT_SYSTEM_VOLUME_SOFT_RESERVE_BYTES = 2 * GIB;
  * writer can safely reach its next checkpoint. It is separate from the user's
  * soft reserve and never participates in render identity.
  */
-export const MINIMUM_FILESYSTEM_HEADROOM_BYTES = 256 * 1024 ** 2;
-export const MINIMUM_SYSTEM_VOLUME_HEADROOM_BYTES = 512 * 1024 ** 2;
-/** @deprecated Compatibility alias for callers that have not supplied a location reserve. */
-export const ABSOLUTE_DISK_SAFETY_RESERVE_BYTES = DEFAULT_DATA_VOLUME_SOFT_RESERVE_BYTES;
-export const EMERGENCY_FREE_BYTES = MINIMUM_FILESYSTEM_HEADROOM_BYTES;
+const MINIMUM_FILESYSTEM_HEADROOM_BYTES = 256 * 1024 ** 2;
+const MINIMUM_SYSTEM_VOLUME_HEADROOM_BYTES = 512 * 1024 ** 2;
 
 export interface ResumeAdditionalPeakInput {
   legacyPeakBytes: number;
@@ -600,24 +596,4 @@ export class RenderDiskMonitor {
     }
     return snapshot;
   }
-}
-
-export async function cleanupOwnedDisposableTemp(
-  ownedRoot: string,
-  preservePaths: ReadonlySet<string>,
-): Promise<number> {
-  const root = path.resolve(ownedRoot);
-  let reclaimed = 0;
-  const entries = await readdir(root, { withFileTypes: true }).catch(() => []);
-  for (const entry of entries) {
-    if (!entry.isFile()) continue;
-    const target = path.join(root, entry.name);
-    if (preservePaths.has(path.resolve(target))) continue;
-    if (!/(?:\.partial(?:\.[^.]+)?$|\.filtergraph\.txt$|\.tmp$)/i.test(entry.name)) continue;
-    const item = await stat(target).catch(() => undefined);
-    if (!item?.isFile()) continue;
-    await rm(target, { force: true });
-    reclaimed += item.size;
-  }
-  return reclaimed;
 }

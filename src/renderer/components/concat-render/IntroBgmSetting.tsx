@@ -1,4 +1,4 @@
-import type { BgmScopeSelection } from "../../../shared/domain";
+import type { BgmScopeSelection, UserPreferences } from "../../../shared/domain";
 import type { Dispatch, SetStateAction } from "react";
 
 export interface IntroBgmSettingProps {
@@ -8,7 +8,7 @@ export interface IntroBgmSettingProps {
   setIncludeBgm: Dispatch<SetStateAction<boolean>>;
   bgmScopes: BgmScopeSelection;
   updateBgmScopes: (patch: Partial<BgmScopeSelection>) => void;
-  rememberRenderDefaults: (update: any) => void;
+  rememberRenderDefaults: (update: Partial<UserPreferences["renderDefaults"]>) => void;
   isIntro: boolean;
   prependIntro: boolean;
 }

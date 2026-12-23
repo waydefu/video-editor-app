@@ -1,12 +1,12 @@
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useState } from "react";
 import type { PreviewRange, ProjectManifest, SourceAsset } from "../../../shared/domain";
 import { normalizeAudioTrackGates } from "../../../shared/insertion-audio-plan";
 import { userErrorMessage } from "../../user-error";
 
 interface Options {
   asset: SourceAsset;
-  /** The viewer's <video>; seeked when the IN/OUT handles move. */
-  videoRef: RefObject<HTMLVideoElement | null>;
+  /** Shows the frame at a moment of the source while an IN/OUT handle moves. */
+  onShowFrame(sourceMs: number): void;
   onAssetUpdated(asset: SourceAsset): void;
   onProjectUpdated(project: ProjectManifest): void;
 }
@@ -23,7 +23,7 @@ function rangeOf(asset: SourceAsset): PreviewRange | undefined {
  * Editing state and handlers of the selected clip. These are the handlers that used to live inside
  * AssetCard (same IPC calls, same notices); the inspector and the viewer share one instance.
  */
-export function useClipEditing({ asset, videoRef, onAssetUpdated, onProjectUpdated }: Options) {
+export function useClipEditing({ asset, onShowFrame, onAssetUpdated, onProjectUpdated }: Options) {
   const [range, setRange] = useState<PreviewRange | undefined>(() => rangeOf(asset));
   const [notice, setNotice] = useState<string>();
   const [error, setError] = useState<string>();
@@ -37,17 +37,27 @@ export function useClipEditing({ asset, videoRef, onAssetUpdated, onProjectUpdat
     setError(undefined);
   }, [asset.id]);
 
-  useEffect(() => {
+  // Adopt a new stored range while rendering, not in an effect: the effect also ran once after mount and could
+  // overwrite a drag that had already started.
+  const storedRange = [asset.id, asset.mediaInfo?.durationMs, asset.previewRange?.inMs, asset.previewRange?.outMs].join(
+    "|",
+  );
+  const [adoptedRange, setAdoptedRange] = useState(storedRange);
+  if (adoptedRange !== storedRange) {
+    setAdoptedRange(storedRange);
     setRange(rangeOf(asset));
-  }, [asset.id, asset.mediaInfo?.durationMs, asset.previewRange?.inMs, asset.previewRange?.outMs]);
+  }
 
   const updateRange = (next: PreviewRange, changed: "IN" | "OUT") => {
     setRange(next);
-    const player = videoRef.current;
-    if (player) player.currentTime = (changed === "IN" ? next.inMs : Math.max(next.inMs, next.outMs - 500)) / 1000;
+    onShowFrame(changed === "IN" ? next.inMs : Math.max(next.inMs, next.outMs - 100));
   };
 
   const commitRange = async (next: PreviewRange) => {
+    // Leaving a handle or field also ends up here; an unchanged range would cost the user their redo steps.
+    const stored = rangeOf(asset);
+    if (stored && next.inMs === stored.inMs && next.outMs === stored.outMs) return;
+    setError(undefined);
     try {
       const result = await window.sourceApp.setPreviewRange(asset.id, next);
       onAssetUpdated(result.asset);
@@ -59,6 +69,7 @@ export function useClipEditing({ asset, videoRef, onAssetUpdated, onProjectUpdat
       ].filter(Boolean);
       setNotice(adjustments.length ? `IN／OUT 已更新，並安全裁切或移除 ${adjustments.join("及")}。` : undefined);
     } catch (reason) {
+      setRange(rangeOf(asset));
       setError(userErrorMessage(reason));
     }
   };
@@ -82,7 +93,7 @@ export function useClipEditing({ asset, videoRef, onAssetUpdated, onProjectUpdat
     setError(undefined);
     try {
       onProjectUpdated(await window.sourceApp.setPhotoSoundEnabled(asset.id, enabled));
-      setNotice(enabled ? "已啟用沙丘前案相機快門音效；輸出時於照片出現點播放。" : "已關閉這張照片的相機快門音效。");
+      setNotice(enabled ? "已開啟這張照片的拍照音效；照片出現時播放。" : "已關閉這張照片的拍照音效。");
     } catch (reason) {
       setError(userErrorMessage(reason));
     } finally {

@@ -1,7 +1,7 @@
 import { stat } from "node:fs/promises";
 import path from "node:path";
 import { app, BrowserWindow, clipboard, dialog, shell as electronShell } from "electron";
-import type { BgmTrack, MusicSuggestionRequest } from "../../shared/domain";
+import type { BgmImportResult, BgmTrack, MusicSuggestionRequest } from "../../shared/domain";
 import type { BgmService } from "../services/bgm-service";
 import type { ExternalPlayerService } from "../services/external-player";
 import type { MusicSuggestionService } from "../services/music-suggestion";
@@ -23,6 +23,7 @@ export interface BgmIpcDeps {
 }
 
 export interface BgmIpcStatus {
+  importFiles: (paths: string[]) => Promise<BgmImportResult>;
   hasActiveMusicSuggestion: () => boolean;
 }
 
@@ -129,5 +130,11 @@ export function registerBgmIpc(deps: BgmIpcDeps): BgmIpcStatus {
   });
   ipcMain.handle("bgm:ai-suggest-cancel", () => musicSuggestionController?.abort());
   ipcMain.handle("bgm:open-suggestion", (_event, url: string) => musicSuggestions.open(url));
-  return { hasActiveMusicSuggestion: () => Boolean(musicSuggestionController) };
+  return {
+    hasActiveMusicSuggestion: () => Boolean(musicSuggestionController),
+    importFiles: (paths) => {
+      const context = store.getProjectContext();
+      return runProjectScopedJob(context, () => bgm.importSelected(paths, undefined, context));
+    },
+  };
 }

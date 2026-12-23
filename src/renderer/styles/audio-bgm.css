@@ -21,6 +21,23 @@
   font-size: var(--fs-xs);
   line-height: 1.45;
 }
+.voice-method {
+  display: grid;
+  gap: 8px;
+  padding-left: 24px;
+  color: #c5d0d5;
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+}
+.voice-method label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.voice-method input {
+  flex: 0 0 auto;
+  accent-color: var(--accent);
+}
 .audio-protection-controls input[type="checkbox"] {
   flex: 0 0 auto;
   accent-color: var(--accent);
@@ -78,8 +95,7 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
 }
-.audio-advanced-grid label,
-.audio-preset-select {
+.audio-advanced-grid label {
   display: grid;
   gap: 6px;
   font-weight: 650;
@@ -392,4 +408,46 @@
   .bgm-scope-options {
     margin-left: 0;
   }
+}
+
+.agent-control {
+  display: grid;
+  gap: 12px;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.agent-control h3 {
+  margin: 0;
+}
+
+.remote-pairing-grid + .agent-control-switch {
+  margin-block: 16px;
+}
+.agent-control-switch {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.agent-control-switch span,
+.agent-control-setup {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+}
+
+.agent-control-setup code {
+  overflow-wrap: anywhere;
+}
+
+.agent-control-recent {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agent-control-failed {
+  color: var(--danger-text);
 }

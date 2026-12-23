@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ProjectManifest, SourceAsset, SubtitleBurnInOptions } from "../src/shared/domain";
-import { buildSubtitleAss, escapeFfmpegFilterPath, wrapSubtitleText } from "../src/main/services/subtitle-burn-in";
+import { buildSubtitleAss, escapeFfmpegFilterPath } from "../src/main/services/subtitle-burn-in";
+import { wrapSubtitleText } from "../src/shared/subtitle-text";
 
 const asset: SourceAsset = {
   id: "a".repeat(64),

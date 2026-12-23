@@ -6,10 +6,10 @@
     "src/renderer/main.tsx",
     "scripts/*.{mjs,cjs}",
     "tests/**/*.test.{ts,tsx}",
-    "vite.config.mts",
-    "vitest.config.mts"
+    "tests/bench/*.harness.{ts,tsx}",
+    "tests/helpers/subtitle-store-crash-child.ts"
   ],
   "project": ["src/**/*.{ts,tsx}", "scripts/**/*.{mjs,cjs}", "tests/**/*.{ts,tsx,mts}"],
-  "ignoreDependencies": ["@swc/core"],
+  "ignoreDependencies": ["@swc/core", "original-fs", "rolldown"],
   "ignoreBinaries": ["ffmpeg"]
 }

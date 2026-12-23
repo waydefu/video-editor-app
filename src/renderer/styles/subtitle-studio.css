@@ -729,8 +729,7 @@
 /* banners */
 .subtitle-global-warning,
 .subtitle-overlap-warning,
-.subtitle-intro-ai-state,
-.subtitle-result-notice {
+.subtitle-intro-ai-state {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -755,14 +754,6 @@
   border-color: var(--line);
   color: var(--t2);
   background: var(--s1);
-}
-.subtitle-result-notice {
-  color: var(--success);
-  background: var(--success-bg);
-}
-.subtitle-result-notice.is-error {
-  color: var(--danger-text);
-  background: var(--danger-bg);
 }
 .subtitle-global-warning svg,
 .subtitle-overlap-warning svg {

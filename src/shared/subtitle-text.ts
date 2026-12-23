@@ -7,31 +7,22 @@
 /** Reference canvas width the subtitle-page preview is defined against. */
 export const SUBTITLE_WRAP_REFERENCE_WIDTH = 854;
 /** Lower bound of the automatic width-derived wrap. */
-export const SUBTITLE_WRAP_AUTO_MIN = 8;
+const SUBTITLE_WRAP_AUTO_MIN = 8;
 /** Bounds of the manual per-line override (same in UI, sanitize and burn-in). */
 export const SUBTITLE_WRAP_MANUAL_MIN = 6;
 export const SUBTITLE_WRAP_MANUAL_MAX = 60;
 /** Safe canonical canvas bounds for cue-specific subtitle placement. */
-export const SUBTITLE_CUE_POSITION_MIN_PERCENT = 5;
-export const SUBTITLE_CUE_POSITION_MAX_PERCENT = 95;
-export const SUBTITLE_CUE_POSITION_NUDGE_PERCENT = 1;
-export const SUBTITLE_CUE_POSITION_LARGE_NUDGE_PERCENT = 5;
-export const SUBTITLE_WRAP_CHINESE_DEFAULT = 12;
-export const SUBTITLE_WRAP_ENGLISH_MIXED_DEFAULT = 20;
+const SUBTITLE_CUE_POSITION_MIN_PERCENT = 5;
+const SUBTITLE_CUE_POSITION_MAX_PERCENT = 95;
+const SUBTITLE_CUE_POSITION_NUDGE_PERCENT = 1;
+const SUBTITLE_CUE_POSITION_LARGE_NUDGE_PERCENT = 5;
+const SUBTITLE_WRAP_CHINESE_DEFAULT = 12;
+const SUBTITLE_WRAP_ENGLISH_MIXED_DEFAULT = 20;
 
 const glyphSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 function glyphs(text: string): string[] {
   return Array.from(glyphSegmenter.segment(text), ({ segment }) => segment);
-}
-
-export function splitLongToken(token: string, maxLength: number): string[] {
-  const limit = Number.isFinite(maxLength) ? Math.max(1, Math.floor(maxLength)) : SUBTITLE_WRAP_CHINESE_DEFAULT;
-  const characters = glyphs(token);
-  const parts: string[] = [];
-  for (let index = 0; index < characters.length; index += limit)
-    parts.push(characters.slice(index, index + limit).join(""));
-  return parts;
 }
 
 /**
@@ -67,7 +58,7 @@ function textWeight(parts: string[]): number {
  * True when full-width glyphs make up at least half of the weighted width of
  * the non-space glyphs. Pure CJK is always true, pure Latin always false.
  */
-export function isCjkDominantText(text: string): boolean {
+function isCjkDominantText(text: string): boolean {
   let full = 0;
   let half = 0;
   for (const glyph of glyphs(text)) {

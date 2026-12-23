@@ -6,6 +6,8 @@ import type { ProjectStore } from "./useProjectStore";
 interface ProjectSyncOptions {
   store: ProjectStore;
   setNotice(value: string | undefined): void;
+  /** Marks a notice that must not go away by itself. */
+  setLastingNotice(value: string): void;
   setError(value: string | undefined): void;
   setViewMode(mode: ViewMode): void;
   setRenderDefaults(defaults: UserPreferences["renderDefaults"]): void;
@@ -21,6 +23,7 @@ interface ProjectSyncOptions {
 export function useProjectSync({
   store,
   setNotice,
+  setLastingNotice,
   setError,
   setViewMode,
   setRenderDefaults,
@@ -51,7 +54,10 @@ export function useProjectSync({
           activeProjectIdRef.current = restored.id;
           setProjectState(restored);
           setProjectFilePath(fileState.filePath);
-          if (fileState.recoveryNotice) setNotice(fileState.recoveryNotice);
+          if (fileState.recoveryNotice) {
+            setNotice(fileState.recoveryNotice);
+            setLastingNotice(fileState.recoveryNotice);
+          }
         }
         setAppInfo(info);
         setViewMode(preferences.viewMode);
@@ -87,7 +93,6 @@ export function useProjectSync({
       setProjectFilePath(change.filePath);
       setSaveState("SAVED");
       setSavedAt(change.updatedAt);
-      setNotice(`專案「${change.project.name}」已儲存。`);
     });
     return () => offProjectChanged?.();
   }, []);

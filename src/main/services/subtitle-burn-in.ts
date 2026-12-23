@@ -24,8 +24,6 @@ import {
 } from "../../shared/subtitle-text";
 import { outputDimensions } from "../../shared/render-profile";
 
-export { subtitleFrameFontSize, wrapSubtitleText };
-
 const FONT_NAMES: Record<SubtitleRenderLanguage, string> = {
   "zh-TW": "Microsoft JhengHei",
   "zh-CN": "Microsoft YaHei",

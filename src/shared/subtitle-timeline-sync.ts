@@ -47,10 +47,13 @@ function anchorCue(cue: SubtitleCue, clips: TimelinePlanClip[]): CueAnchor | und
   return { cue, clip, sourceStartMs };
 }
 
-function sameLogicalClip(anchor: CueAnchor, clip: TimelinePlanClip): boolean {
+/** The source that now holds this moment of `assetId`, when an edit moved part of a clip to another source. */
+export type MovedSource = (assetId: string, sourceMs: number) => string;
+
+function sameLogicalClip(anchor: CueAnchor, clip: TimelinePlanClip, movedTo: MovedSource): boolean {
   if (
     anchor.clip.scope !== clip.scope ||
-    anchor.clip.assetId !== clip.assetId ||
+    movedTo(anchor.clip.assetId, anchor.sourceStartMs) !== clip.assetId ||
     !containsSource(clip, anchor.sourceStartMs)
   )
     return false;
@@ -105,6 +108,7 @@ export function syncSubtitlesToTimeline(
   scopes: SubtitleTimelineScope[],
   previousTransitionSeconds = previous.timelineTransitionSeconds ?? 0.3,
   nextTransitionSeconds = next.timelineTransitionSeconds ?? 0.3,
+  movedTo: MovedSource = (assetId) => assetId,
 ): SubtitleTimelineSyncResult {
   const scopeSet = new Set(scopes);
   const untouched = next.subtitleCues.filter((cue) => !scopeSet.has(cue.timelineScope ?? "MAIN"));
@@ -119,7 +123,7 @@ export function syncSubtitlesToTimeline(
     const mapped: SubtitleCue[] = [];
     for (const originalCue of scopedCues) {
       const anchor = anchorCue(originalCue, oldClips);
-      const target = anchor && newClips.find((clip) => sameLogicalClip(anchor, clip));
+      const target = anchor && newClips.find((clip) => sameLogicalClip(anchor, clip, movedTo));
       if (!anchor || !target) {
         fullyMapped[scope] = false;
         mapped.push({

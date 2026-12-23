@@ -1,6 +1,6 @@
 import type { ConcatRenderRequest, ProjectManifest, ShortsBgmSelection } from "./domain";
 
-export const SHORTS_BGM_MAX_VOLUME_PERCENT = 300;
+const SHORTS_BGM_MAX_VOLUME_PERCENT = 300;
 
 /**
  * Validates the Shorts-only whole-track BGM choice at the IPC/render boundary.

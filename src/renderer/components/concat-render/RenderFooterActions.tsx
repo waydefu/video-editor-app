@@ -11,6 +11,7 @@ export interface RenderFooterActionsProps {
   renderItems: RenderItem[];
   estimateBusy: boolean;
   estimateError: string | undefined;
+  blocked: boolean;
   prepareRemoteRender: () => Promise<void>;
   remotePreparedAt: string | undefined;
   resumeOffer: RenderResumeOffer | undefined;
@@ -27,6 +28,7 @@ export function RenderFooterActions({
   renderItems,
   estimateBusy,
   estimateError,
+  blocked,
   prepareRemoteRender,
   remotePreparedAt,
   resumeOffer,
@@ -51,16 +53,19 @@ export function RenderFooterActions({
           <button
             className="btn btn--secondary btn--md"
             type="button"
-            disabled={!output || !renderEstimate || renderItems.length < 1 || estimateBusy || Boolean(estimateError)}
+            disabled={
+              blocked || !output || !renderEstimate || renderItems.length < 1 || estimateBusy || Boolean(estimateError)
+            }
             onClick={() => void prepareRemoteRender()}
           >
-            {remotePreparedAt ? "已準備 iPhone 啟動" : "準備 iPhone 遠端啟動"}
+            {remotePreparedAt ? "已準備手機啟動" : "準備手機遠端啟動"}
           </button>
           <button
             className={`btn btn--md ${resumeOffer ? "btn--secondary" : "btn--primary"}`}
             type="button"
             aria-busy={estimateBusy}
             disabled={
+              blocked ||
               !output ||
               renderItems.length < 1 ||
               estimateBusy ||

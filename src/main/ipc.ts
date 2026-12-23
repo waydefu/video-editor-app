@@ -1,6 +1,8 @@
 import { IpcActivityGate } from "./services/ipc-activity-gate";
 import { ipcTrust } from "./services/ipc-trust";
+import path from "node:path";
 import { app, BrowserWindow, ipcMain as electronIpcMain } from "electron";
+import { isLocalAbsolutePath } from "../shared/local-path";
 import { ConcatRenderService } from "./services/concat-render";
 import { IntroAnalyzer } from "./services/intro-analyzer";
 import { PreviewCache } from "./services/preview-cache";
@@ -21,12 +23,15 @@ import { SubtitleTranslationService } from "./services/subtitle-translation";
 import { SubtitlePreviewService } from "./services/subtitle-preview";
 import { MusicSuggestionService } from "./services/music-suggestion";
 import { AiPublishAssetsService } from "./services/ai-publish-assets";
+import type { VoiceSeparation } from "./services/voice-separation";
+import type { PhotoSound } from "./services/photo-sound";
 import { RenderPowerGuard } from "./services/render-power-guard";
 import { RenderHardwareService } from "./services/render-hardware";
 import { RenderBenchmarkService } from "./services/render-benchmark";
 import { AudioPreviewService } from "./services/audio-preview";
 import { RenderCommandState } from "./services/render-command-state";
 import { RemoteControlServer } from "./services/remote-control-server";
+import { createPhoneBackend } from "./services/remote-phone";
 import { PostSuccessPowerScheduler } from "./services/post-success-power";
 import { activityBlockReason } from "./services/activity-gate";
 import { createTypedIpcMain, sendIpcEvent } from "./ipc/typed";
@@ -42,6 +47,8 @@ import { registerAiIpc } from "./ipc/ai";
 import { registerBgmIpc } from "./ipc/bgm";
 import { SubtitleState } from "./ipc/subtitle-state";
 import { registerSubtitleIpc } from "./ipc/subtitle";
+import { createAppCommands, type AppCommandDeps } from "./commands/app-commands";
+import { CommandRegistry } from "./commands/command-registry";
 
 export function registerIpc(
   store: ProjectStore,
@@ -71,25 +78,30 @@ export function registerIpc(
   renderCommands: RenderCommandState,
   remoteControl: RemoteControlServer,
   postSuccessPower: PostSuccessPowerScheduler,
+  photoSound: PhotoSound,
+  voiceSeparation: VoiceSeparation,
 ): {
   sealForUpdate: () => () => void;
   blockingWorkReason: (options?: { ignoreRenderAdmission?: boolean }) => string | undefined;
+  commands: CommandRegistry;
 } {
   const activity = new IpcActivityGate();
+  // The window reaches a handler through Electron IPC (sender checked by ipcTrust); the command layer reaches the same
+  // handler through this map after its own checks. Both pass the activity gate and project admission.
+  const handlers = new Map<string, (event: Electron.IpcMainInvokeEvent, ...args: unknown[]) => Promise<unknown>>();
+  const register: Parameters<typeof createTypedIpcMain>[0]["handle"] = (channel, listener) => {
+    const handler = (event: Electron.IpcMainInvokeEvent, ...args: unknown[]) =>
+      activity.run(() => listener(event, ...args));
+    handlers.set(channel, handler);
+    electronIpcMain.handle(channel, ipcTrust.guardHandle(handler));
+  };
   const ipcMain = createTypedIpcMain({
-    handle: (channel, listener) =>
-      electronIpcMain.handle(
-        channel,
-        ipcTrust.guardHandle((event, ...args) => activity.run(() => listener(event, ...args))),
-      ),
+    handle: register,
     // Direct project edits must claim the same admission as longer-running import jobs:
     // a queued mutation during new/open might otherwise be applied to the replacement project.
     handleProject: (channel, listener) =>
-      electronIpcMain.handle(
-        channel,
-        ipcTrust.guardHandle((event, ...args) =>
-          activity.run(() => runProjectScopedJob(store.getProjectContext(), async () => listener(event, ...args))),
-        ),
+      register(channel, (event, ...args) =>
+        runProjectScopedJob(store.getProjectContext(), async () => listener(event, ...args)),
       ),
   });
   const aiModels = new AiModelCatalogService(app.getPath("userData"));
@@ -115,6 +127,7 @@ export function registerIpc(
       subtitleState.resetForProjectChange();
     }
     renderCommands.setProjectName(change.project.name);
+    remoteControl.projectChanged(change.project.updatedAt);
     for (const window of BrowserWindow.getAllWindows())
       if (!window.isDestroyed()) sendIpcEvent(window.webContents, "project:changed", change);
   });
@@ -149,6 +162,7 @@ export function registerIpc(
     remoteControl,
     playerSettings,
     externalPlayers,
+    voiceSeparation,
   });
   const projectIpc = registerProjectIpc({
     ipcMain,
@@ -156,6 +170,7 @@ export function registerIpc(
     sources,
     previews,
     userPreferences,
+    photoSound,
     admission,
     assertNoRunningProjectJobs,
   });
@@ -191,6 +206,7 @@ export function registerIpc(
   const publishIpc = registerPublishIpc({
     ipcMain,
     store,
+    sources,
     admission,
     backgroundJobs,
     renderCoordinator,
@@ -213,6 +229,26 @@ export function registerIpc(
     bgm,
     externalPlayers,
     musicSuggestions,
+  });
+  ipcMain.handle("source:import-dropped", async (event, paths: string[]) => {
+    if (!paths.length || !paths.every((item) => typeof item === "string" && isLocalAbsolutePath(item)))
+      throw new Error("只能拖入這台電腦上的檔案或資料夾，不支援網路路徑。");
+    const isMusic = (item: string) => path.extname(item).toLowerCase() === ".mp3";
+    const music = paths.filter(isMusic);
+    const footage = paths.filter((item) => !isMusic(item));
+    const media = footage.length
+      ? await projectIpc.files.importMedia(footage, (progress) => {
+          if (!event.sender.isDestroyed())
+            sendIpcEvent(event.sender, "import:progress", { ...progress, ...store.getProjectContext() });
+        })
+      : undefined;
+    const added = music.length ? await bgmIpc.importFiles(music) : undefined;
+    return {
+      project: store.getProject(),
+      media,
+      music: added,
+      errors: [...(media?.errors ?? []), ...(added?.errors ?? [])],
+    };
   });
   registerSubtitleIpc({
     ipcMain,
@@ -254,5 +290,35 @@ export function registerIpc(
     if (blockingWorkReason()) throw new Error("目前還有匯入、預覽、AI 或上傳工作，請完成後再切換版本。");
     return activity.seal();
   };
-  return { sealForUpdate, blockingWorkReason };
+  const { importMedia, openProject, saveProjectAs, relinkFolder } = projectIpc.files;
+  const gated =
+    <A, R>(operation: (argument: A) => Promise<R>) =>
+    (argument: A): Promise<R> =>
+      activity.run(() => operation(argument));
+  const commands = new CommandRegistry(
+    createAppCommands({
+      store,
+      preferences: () => userPreferences.snapshot(),
+      renderCommands,
+      // Commands only use handlers that never touch the calling window (no dialogs, no progress events).
+      invoke: ((channel: string, ...args: unknown[]) =>
+        handlers.get(channel)!(undefined as never, ...args)) as AppCommandDeps["invoke"],
+      files: {
+        importMedia: gated(importMedia),
+        openProject: gated(openProject),
+        saveProjectAs: gated(saveProjectAs),
+        relinkFolder: gated(relinkFolder),
+        importMusic: gated(bgmIpc.importFiles),
+      },
+    }),
+  );
+  remoteControl.setPhoneBackend(
+    createPhoneBackend({
+      run: (name, args) => commands.run("PHONE", name, args),
+      find: (clipId, variant) => previews.resolveExisting(clipId, variant),
+      make: async (clipId, variant) => handlers.get("preview:ensure")!(undefined as never, clipId, variant),
+      cancel: (clipId, variant) => handlers.get("preview:cancel")!(undefined as never, clipId, variant),
+    }),
+  );
+  return { sealForUpdate, blockingWorkReason, commands };
 }

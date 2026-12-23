@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import type { AppUpdateStatus } from "../../shared/domain";
 import { Modal } from "../ui/Modal";
-import { SafeDefaultButton } from "./SafeDefaultButton";
 import { userErrorMessage } from "../user-error";
 
 interface UpdateCenterProps {
@@ -47,7 +46,9 @@ export function UpdateCenter({ version, open, onOpenChange, hideTrigger, onAvail
     };
   }, []);
 
-  const run = async (action: "CHECK" | "DOWNLOAD" | "SHOW" | "RELEASE" | "PREPARE" | "ARM" | "DISARM") => {
+  const run = async (
+    action: "CHECK" | "DOWNLOAD" | "SHOW" | "RELEASE" | "PREPARE" | "ARM" | "DISARM" | "RESTART" | "APPLY",
+  ) => {
     if (busy) return;
     setBusy(true);
     setError(undefined);
@@ -56,11 +57,21 @@ export function UpdateCenter({ version, open, onOpenChange, hideTrigger, onAvail
         const next = await window.sourceApp.checkAppUpdate?.();
         if (next) setStatus(next);
       } else if (action === "DOWNLOAD") {
-        const next = await window.sourceApp.downloadAppUpdate?.();
+        const downloaded = await window.sourceApp.downloadAppUpdate?.();
+        if (downloaded) setStatus(downloaded);
+        // One press is enough; when the computer is busy, preparing waits for the next one.
+        const next = downloaded?.state === "READY" ? await window.sourceApp.prepareAppUpdate?.() : undefined;
         if (next) setStatus(next);
       } else if (action === "PREPARE") {
         const next = await window.sourceApp.prepareAppUpdate?.();
         if (next) setStatus(next);
+      } else if (action === "APPLY") {
+        await window.sourceApp.applyAppUpdatePage?.();
+      } else if (action === "RESTART") {
+        const next = await window.sourceApp.armAppUpdate?.();
+        if (next) setStatus(next);
+        // The usual way to close, so unsaved work and running jobs are still asked about.
+        window.close();
       } else if (action === "ARM") {
         const next = await window.sourceApp.armAppUpdate?.();
         if (next) setStatus(next);
@@ -113,7 +124,7 @@ export function UpdateCenter({ version, open, onOpenChange, hideTrigger, onAvail
               >
                 官方發布頁
               </button>
-              {status?.state === "READY" && (
+              {status?.state === "READY" && status.completePackage && (
                 <button
                   className="btn btn--secondary btn--md"
                   type="button"
@@ -148,7 +159,7 @@ export function UpdateCenter({ version, open, onOpenChange, hideTrigger, onAvail
                   disabled={busy}
                   onClick={() => void run("DOWNLOAD")}
                 >
-                  下載已簽署新版
+                  下載並準備更新
                 </button>
               )}
               {status?.state === "READY" && (
@@ -158,18 +169,28 @@ export function UpdateCenter({ version, open, onOpenChange, hideTrigger, onAvail
                   disabled={busy}
                   onClick={() => void run("PREPARE")}
                 >
-                  準備新版並檢查啟動
+                  準備新版
                 </button>
               )}
               {status?.state === "PREPARED" && (
-                <button
-                  className="btn btn--primary btn--md"
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void run("ARM")}
-                >
-                  下次正常關閉時切換
-                </button>
+                <>
+                  <button
+                    className="btn btn--secondary btn--md"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void run("ARM")}
+                  >
+                    關閉時再更新
+                  </button>
+                  <button
+                    className="btn btn--primary btn--md"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void run(status.withoutRestart ? "APPLY" : "RESTART")}
+                  >
+                    {status.withoutRestart ? "立即套用，不用重新啟動" : "重新啟動並更新"}
+                  </button>
+                </>
               )}
             </>
           }
@@ -182,8 +203,8 @@ export function UpdateCenter({ version, open, onOpenChange, hideTrigger, onAvail
             {error && <p role="alert">{error}</p>}
           </div>
           <p className="update-center-note">
-            新版會解壓至獨立目錄並以隔離資料測試啟動。請先保存所有編輯，完成轉檔與上傳，再正常關閉舊版切換。
-            舊程式保留；若新版已修改資料格式，不能保證直接降版相容。
+            新版會放在獨立位置，先用空白資料試開，成功才會切換。更新前請先存好正在編輯的字幕，並等轉檔與上傳完成。
+            之後從原來的捷徑開啟也會是新版；新版打不開時會自動改回舊版。
           </p>
         </Modal>
       )}

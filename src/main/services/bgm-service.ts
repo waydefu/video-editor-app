@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { realpath, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import path from "node:path";
 import { DEFAULT_BGM_VOLUME_PERCENT, type BgmImportResult, type BgmTrack } from "../../shared/domain";
+import { localRealpath } from "./local-realpath";
 import { MediaProbe } from "./media-probe";
+import { MediaRelink } from "./media-relink";
 import { isStaleProjectContextError, ProjectStore, type ProjectContext } from "./project-store";
 
 export class BgmService {
@@ -20,10 +22,19 @@ export class BgmService {
     const tracks: BgmTrack[] = [];
     const errors: string[] = [];
     let timelineCursor = 0;
+    let relinkedCount = 0;
+    const relink = new MediaRelink(this.store);
     for (const selected of paths) {
       if (signal?.aborted) throw new DOMException("配樂匯入已取消。", "AbortError");
       try {
-        const sourcePath = await realpath(selected);
+        const sourcePath = await localRealpath(selected);
+        const lost = await relink.lostMusic(sourcePath);
+        if (lost) {
+          // The song the project was looking for: put it back in its place instead of adding a second one.
+          await relink.relinkFile(lost, sourcePath, context);
+          relinkedCount += 1;
+          continue;
+        }
         if (path.extname(sourcePath).toLowerCase() !== ".mp3") throw new Error("本版配樂匯入只支援 MP3。");
         const sourceStat = await stat(sourcePath);
         if (!sourceStat.isFile()) throw new Error("選取項目不是檔案。");
@@ -53,8 +64,12 @@ export class BgmService {
       }
     }
     try {
-      const { project, addedCount } = await this.store.appendImportedBgmTracks(tracks, context, signal);
-      return { cancelled: false, addedCount, errors, project };
+      const { project, addedCount, restoredUseCount } = await this.store.appendImportedBgmTracks(
+        tracks,
+        context,
+        signal,
+      );
+      return { cancelled: false, addedCount, relinkedCount, restoredUseCount, errors, project };
     } catch (error) {
       if (isStaleProjectContextError(error) || (error as Error).name === "AbortError")
         return { cancelled: true, addedCount: 0, errors, project: this.store.getProject() };
@@ -159,7 +174,7 @@ export class BgmService {
     signal?: AbortSignal,
   ): Promise<BgmTrack> {
     if (signal?.aborted) throw new DOMException("配樂匯入已取消。", "AbortError");
-    const sourcePath = await realpath(selected);
+    const sourcePath = await localRealpath(selected);
     if (path.extname(sourcePath).toLowerCase() !== ".mp3") throw new Error("本版配樂匯入只支援 MP3。");
     const sourceStat = await stat(sourcePath);
     if (!sourceStat.isFile()) throw new Error("選取項目不是檔案。");

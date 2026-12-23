@@ -2,7 +2,7 @@ import { packager } from "@electron/packager";
 import { runtimePackageIgnore } from "./package-runtime-filter.mjs";
 import { createHash, createPublicKey } from "node:crypto";
 import { existsSync } from "node:fs";
-import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, cp, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -62,6 +62,24 @@ if (updatePublicKeyPath) {
   await writeFile(path.join(soundAssetDirectory, "update-public-key.pem"), key.export({ type: "spki", format: "pem" }));
 }
 await copyFile(dunesShutterSource, path.join(soundAssetDirectory, "camera-shutter-click-14671.mp3"));
+// AI voice lowering: the native runtime is shipped, the model is downloaded by the user inside the app.
+const voiceDirectory = path.join(outputPath, "resources", "voice-separator");
+for (const name of ["sherpa-onnx-node", "sherpa-onnx-win-x64"]) {
+  const source = path.join(appRoot, "node_modules", name);
+  if (!existsSync(source)) throw new Error(`找不到 AI 降低人聲的執行元件 ${name}，請先執行 npm ci。`);
+  await cp(source, path.join(voiceDirectory, "node_modules", name), { recursive: true });
+}
+await writeFile(
+  path.join(voiceDirectory, "來源與授權.txt"),
+  [
+    "sherpa-onnx (k2-fsa) — Apache License 2.0 — https://github.com/k2-fsa/sherpa-onnx",
+    "ONNX Runtime (Microsoft) — MIT License — https://github.com/microsoft/onnxruntime",
+    "模型不隨程式附上，由使用者在 App 內下載：",
+    "Spleeter 2 stems (Deezer) — https://github.com/deezer/spleeter",
+    "ONNX 轉換版 — https://huggingface.co/csukuangfj/sherpa-onnx-spleeter-2stems-fp16",
+  ].join("\r\n"),
+  "utf8",
+);
 await copyFile(
   path.join(appRoot, "scripts", "benchmark-render-modes.ps1"),
   path.join(soundAssetDirectory, "benchmark-render-modes.ps1"),
@@ -89,7 +107,7 @@ await writeFile(
     "- App 只讀取選取的影片與照片。",
     "- JPG／PNG／HEIC 等照片預設顯示 5 秒，每張可選 3–7 秒，並依原始橫直比例放大預覽。",
     "- 照片設定時長會用於總體預覽與串連 MP4；不裁切、不拉伸來源。",
-    "- 每張照片預設套用沙丘前案的相機快門音效，可在照片卡片個別關閉。",
+    "- 每張照片預設套用沙丘前案的相機快門音效，可在照片卡片個別關閉，也可換成自己的音效檔。",
     "- 影片卡片可把專案內照片或其他影片安插到指定保留時段；主影片會非破壞性拆分，插入素材不會重複播放。",
     "- 安插視窗可切換既有來源資料夾，也可直接加入其他資料夾；新素材先留在待決定，確認安插前不會混入正片。",
     "- 插入影片有獨立 IN／OUT 雙把手；同一安插點可接續多張照片／影片並調整先後。",
@@ -127,12 +145,13 @@ await writeFile(
     "- Virtual 5.1 可輸出 AAC／AC-3／E-AC-3、48 kHz；YouTube 預設 AAC 384 kbps。A/B 試聽在雙聲道設備使用清楚標示的 5.1→Stereo 相容性監聽。",
     "- Enhanced／Virtual 音訊是在已完成影片後獨立處理，影片 stream copy 不重新編碼；若音訊階段失敗，Resume 可沿用已完成的影片 master。",
     "- 正片安插與片頭的每次照片預設啟用相機快門 SFX；SFX 與 BGM 可獨立複選。同一首 BGM 會跨連續照片／影片延續播放，短曲會以平滑循環補足。",
-    "- 放大預覽若同一來源有多個插入實例，会要求明确选择实例后才套用该次 SFX／BGM，不会猜测或把一个实例设定套到另一个。",
-    "- 『iPhone 遠端』只在使用者主动开启时绑定一个私人 LAN IP；QR 为十分钟单次配对。手机可看转档状态并安全开始、分段边界暂停、继续或二次确认取消，断线不会中止 Windows 转档。",
-    "- 远端不提供来源／输出文件浏览，不直接控制 FFmpeg，也不开放 Internet；外网请使用 VPN／Tailscale 类型安全连接，不要直接做 port forwarding。",
-    "- Audio Processing 可复用既有 H.264 Proxy Video，并从当前播放头建立约 20 秒原始高品质音讯试听 cache；A/B 保留同一播放头，Preview cache 不用于正式输出。",
+    "- 放大預覽若同一來源有多個插入實例，會要求先選擇實例才套用該次 SFX／BGM，不會猜測，也不會把一個實例的設定套到另一個。",
+    "- 『遠端控制』由使用者開啟：手機掃 QR Code（十分鐘內有效、只能用一次）後可以剪輯、看預覽、開始輸出和控制進度；手機斷線不會中止輸出。",
+    "- 在家用同一個 Wi-Fi，外出時兩邊都開 Tailscale；不要把連接埠直接開放到網際網路。手機看不到這台電腦的資料夾。",
+    "- 更新：設定 → 版本與更新。更新後從原來的捷徑開啟也會是新版；想改回這個版本，請以 --this-version 參數啟動。",
+    "- Audio Processing 可沿用既有 H.264 Proxy Video，並從目前播放頭建立約 20 秒原始高品質音訊試聽 cache；A/B 保留同一播放頭，Preview cache 不用於正式輸出。",
     "- 正片、片頭與 Shorts 轉檔預設 H.265／HEVC；若舊裝置無法播放，可改選 H.264／AVC。",
-    "- 所有 MP4 轉檔預設啟用本機人聲／突發聲音保護：可調 3–6 dB 平滑壓低、1–4 kHz EQ 與 -1／-2 dB Peak Ceiling；只改新輸出，不改來源音軌。",
+    "- 所有 MP4 轉檔預設啟用本機人聲／突發聲音保護：可調 3–24 dB 平滑壓低（一般或 AI 降低人聲）、1–4 kHz EQ 與 -1／-2 dB Peak Ceiling；只改新輸出，不改來源音軌。",
     "- 這是聲學能量判斷，不會把音訊上傳，也不能理解談話內容是否真的私密；請在輸出後人工聽檢。",
     "- 串連預覽頁可切換『正片預覽』或『僅片頭預覽』；片頭也可選擇嵌入已確認字幕，完成後以 Chrome 拖放或 YouTube 官方 API 作不公開測試上傳。",
     "- 每次轉檔的浮水印預設勾選；取消只影響該次新 MP4，不清除專案浮水印設定。",
@@ -185,7 +204,7 @@ await writeFile(
     "- 勾選 Intro＋Main 串接時會強制確認 3–7 秒的正片開始提示頁；可輸入兩行文字、調整字級／間距／半透明暗色遮罩，並選柔和疊化、淡至黑或直接切換。設定會沿用到下次開啟。",
     "- 正片開始提示頁可挑選正片開場或任一已確認片頭片段；輸出時重讀唯讀原始素材，不使用 proxy 當背景來源。",
     "- 完整正片完成後預設倒數 60 秒開啟 YouTube 最後確認頁；可取消或事先取消勾選，MP4 仍保留，且不會跳過人工確認。",
-    "- 成功後電源動作預設關閉；可另行選擇轉檔成功或官方 YouTube API 上傳成功後，倒數 60 秒自动关机、休眠或睡眠。失败、取消、暂停、未完成缩图及浏览器拖放都不会触发；倒数期间可取消。",
+    "- 成功後電源動作預設關閉；可另行選擇轉檔成功或官方 YouTube API 上傳成功後，倒數 60 秒自動關機、休眠或睡眠。失敗、取消、暫停、未完成縮圖及瀏覽器拖放都不會觸發；倒數期間可取消。",
     "- YouTube 預設交接會開啟 Chrome 官方上傳頁、複製最新 MP4 路徑並在檔案總管選取；請自行拖入並確認發布。官方 API 保留為第二選項。",
     "- 正片預覽完成後也可交接到 BiliBili／TikTok 官方投稿頁；App 會複製路徑並選取 MP4，仍需在平台內確認後發布。",
     "- 關閉 App 時會先顯示第二確認與短提示音；預設焦點在繼續剪輯，確認後才關閉。",

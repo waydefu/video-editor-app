@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SourceAsset } from "../src/shared/domain";
+import { DEFAULT_AUDIO_PROTECTION_OPTIONS, DUNES_SHUTTER_EFFECT_SHA256 } from "../src/shared/domain";
 import type { ConcatRenderService } from "../src/main/services/concat-render";
 import { ProjectStore } from "../src/main/services/project-store";
 import { SubtitlePreviewService } from "../src/main/services/subtitle-preview";
@@ -63,6 +64,7 @@ describe("subtitle Intro preview cache", () => {
     const firstRoot = path.join(root, "temp-e", "cache", "subtitle-preview");
     const secondRoot = path.join(root, "temp-c", "cache", "subtitle-preview");
     let nextRoot = firstRoot;
+    let audioProtection = DEFAULT_AUDIO_PROTECTION_OPTIONS;
     const service = new SubtitlePreviewService(
       path.join(root, "cache"),
       store,
@@ -73,6 +75,7 @@ describe("subtitle Intro preview cache", () => {
         readRoots: () => [firstRoot, secondRoot],
         chooseWriteRoot: async () => nextRoot,
       },
+      () => audioProtection,
     );
     await service.initialize();
     const progress: number[] = [];
@@ -97,15 +100,108 @@ describe("subtitle Intro preview cache", () => {
     expect(withBgm.cacheKey).not.toBe(first.cacheKey);
     expect(await service.resolveExisting(withBgm.cacheKey)).toMatch(/intro-bgm-subtitle-preview-480p\.mp4$/);
     expect(render).toHaveBeenLastCalledWith(
-      expect.objectContaining({ includeBgm: true }),
+      expect.objectContaining({ includeBgm: true, audioProtection }),
       expect.any(String),
       undefined,
       expect.any(Function),
+      { photoSound: undefined },
+    );
+    // The preview must sound like the export: another suppression setting is another preview.
+    audioProtection = { ...DEFAULT_AUDIO_PROTECTION_OPTIONS, maxDuckingDb: 18 };
+    const louderSuppression = await service.ensureIntro480p(true);
+    expect(louderSuppression.cacheStatus).toBe("CREATED");
+    expect(louderSuppression.cacheKey).not.toBe(withBgm.cacheKey);
+    expect(render).toHaveBeenLastCalledWith(
+      expect.objectContaining({ audioProtection }),
+      expect.any(String),
+      undefined,
+      expect.any(Function),
+      { photoSound: undefined },
     );
     expect(
       createHash("sha256")
         .update(await readFile(sourcePath))
         .digest("hex"),
     ).toBe(before);
+    await rm(sourcePath);
+    await expect(service.ensureIntro480p()).rejects.toThrow("片頭來源不存在：");
+  });
+
+  it("does not reuse a preview with a photo after its camera sound changed or appeared", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "subtitle-preview-"));
+    roots.push(root);
+    const store = new ProjectStore(path.join(root, "app-data"));
+    await store.initialize();
+    const add = async (id: string, kind: SourceAsset["kind"]) => {
+      const sourcePath = path.join(root, kind === "IMAGE" ? "photo.jpg" : "clip.mp4");
+      await writeFile(sourcePath, kind);
+      await store.addAssets([
+        {
+          id: id.repeat(64),
+          sourcePath,
+          sourceIdentity: id.repeat(64),
+          fileName: path.basename(sourcePath),
+          extension: path.extname(sourcePath),
+          kind,
+          sizeBytes: 5,
+          fileCreatedAt: new Date(0).toISOString(),
+          fileModifiedAt: new Date(0).toISOString(),
+          addedAt: new Date(0).toISOString(),
+          addedOrder: 0,
+          sourcePolicy: "READ_ONLY",
+          previewPolicy: "DERIVED_CACHE_ONLY_NOT_MASTER",
+          previewCacheKey: id.repeat(64),
+          metadataState: "READY",
+          mediaInfo: { durationMs: 4_000, width: 1920, height: 1080 },
+        },
+      ]);
+    };
+    await add("a", "IMAGE");
+    await add("d", "VIDEO");
+    const useInIntro = (id: string) =>
+      store.setIntroSegments([
+        { id, assetId: id.repeat(64), fileName: id, inMs: 0, outMs: 3_000, score: 90, reasons: [] },
+      ]);
+    const rendered: unknown[] = [];
+    const render = async (
+      _request: unknown,
+      outputPath: string,
+      _signal: unknown,
+      _report: unknown,
+      options: unknown,
+    ) => {
+      rendered.push(options);
+      await writeFile(outputPath, "mp4");
+      return { sizeBytes: 3, expectedDurationMs: 3_000 };
+    };
+    const keyWith = async (sha256?: string) => {
+      const sound = { find: async () => (sha256 ? { path: "shutter", sha256 } : undefined) };
+      const service = new SubtitlePreviewService(
+        path.join(root, "cache"),
+        store,
+        { render } as unknown as ConcatRenderService,
+        undefined,
+        undefined,
+        sound,
+      );
+      return (await service.ensureIntro480p()).cacheKey;
+    };
+    await useInIntro("a");
+    const keys = [
+      await keyWith(),
+      await keyWith("ONE"),
+      await keyWith("TWO"),
+      await keyWith(DUNES_SHUTTER_EFFECT_SHA256),
+    ];
+    expect(new Set(keys).size).toBe(4);
+    // The render gets the very file the key was made from, even when the choice changes meanwhile.
+    expect(rendered.slice(0, 2)).toEqual([
+      { photoSound: undefined },
+      { photoSound: { path: "shutter", sha256: "ONE" } },
+    ]);
+    expect(await keyWith("ONE")).toBe(keys[1]);
+    // Without a photo the sound does not matter.
+    await useInIntro("d");
+    expect(await keyWith()).toBe(await keyWith("ONE"));
   });
 });

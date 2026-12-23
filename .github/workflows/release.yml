@@ -52,7 +52,7 @@ jobs:
         run: npm ci
 
       - name: Dependency audit (block high and critical advisories)
-        run: npm audit --audit-level=high
+        run: node scripts/audit.mjs
 
       - name: Format check (prettier)
         run: npm run format:check
@@ -97,6 +97,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Packaged smoke failed" }
           tar.exe -a -c -f scenerywalker-portable-win-x64.zip -C "release/v$version" SceneryWalkerSourceOrganizer-win32-x64
           if ($LASTEXITCODE -ne 0) { throw "Archive failed" }
+          Copy-Item "release/v$version/SceneryWalkerSourceOrganizer-win32-x64/resources/app.asar" scenerywalker-portable-app-win-x64.asar
 
       - name: Sign verified portable package
         if: vars.ENABLE_SIGNED_PORTABLE_RELEASE == 'true'
@@ -111,7 +112,7 @@ jobs:
             [IO.File]::WriteAllBytes($key, [Convert]::FromBase64String($env:SIGNING_KEY_BASE64))
             Remove-Item Env:SIGNING_KEY_BASE64
             $publicKey = Join-Path $env:RUNNER_TEMP "scenerywalker-update-public.pem"
-            node scripts/sign-portable-update.mjs scenerywalker-portable-win-x64.zip scenerywalker-portable-update.json $key $publicKey $env:GITHUB_REF_NAME
+            node scripts/sign-portable-update.mjs scenerywalker-portable-win-x64.zip scenerywalker-portable-update.json $key $publicKey $env:GITHUB_REF_NAME "release/$env:GITHUB_REF_NAME/SceneryWalkerSourceOrganizer-win32-x64" scenerywalker-portable-app-win-x64.asar
             if ($LASTEXITCODE -ne 0) { throw "Manifest signing failed" }
           } finally {
             Remove-Item $key -Force -ErrorAction SilentlyContinue
@@ -127,6 +128,7 @@ jobs:
           path: |
             scenerywalker-dist.zip
             scenerywalker-portable-*.zip
+            scenerywalker-portable-*.asar
             scenerywalker-portable-update.json
           if-no-files-found: error
           retention-days: 7

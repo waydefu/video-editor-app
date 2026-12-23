@@ -1,7 +1,15 @@
 import { existsSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { MusicSuggestionCandidate, StoryFrameAnalysis, StoryFrameRequest } from "./openai-provider";
+import {
+  MUSIC_SUGGESTIONS_SCHEMA,
+  musicSuggestions,
+  STORY_FRAME_PROPERTIES,
+  strictObject,
+  textList,
+  type MusicSuggestionCandidate,
+} from "./ai-response-schemas";
+import type { StoryFrameAnalysis, StoryFrameRequest } from "./openai-provider";
 import type { AiStoryContext } from "../../shared/domain";
 import {
   normalizePublishResponse,
@@ -49,15 +57,6 @@ function score(value: unknown): number {
   return Number.isFinite(numeric) ? Math.max(0, Math.min(100, Math.round(numeric))) : 0;
 }
 
-function strings(value: unknown): string[] {
-  return Array.isArray(value)
-    ? value
-        .filter((item): item is string => typeof item === "string" && Boolean(item.trim()))
-        .map((item) => item.trim())
-        .slice(0, 12)
-    : [];
-}
-
 function normalizeResult(value: unknown): CodexBatchItem {
   const item = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
   const index = Number(item.index);
@@ -67,14 +66,14 @@ function normalizeResult(value: unknown): CodexBatchItem {
     suggestedSubtitle: typeof item.suggestedSubtitle === "string" ? item.suggestedSubtitle.trim() : "",
     visualSummary: typeof item.visualSummary === "string" ? item.visualSummary.trim() : "",
     eventSummary: typeof item.eventSummary === "string" ? item.eventSummary.trim() : "",
-    peopleSummary: strings(item.peopleSummary),
-    locationSummary: strings(item.locationSummary),
-    animalSpecies: strings(item.animalSpecies),
+    peopleSummary: textList(item.peopleSummary),
+    locationSummary: textList(item.locationSummary),
+    animalSpecies: textList(item.animalSpecies),
     speciesExplanation: typeof item.speciesExplanation === "string" ? item.speciesExplanation.trim() : "",
     topicRelevanceScore: score(item.topicRelevanceScore),
     transcriptVisualMatchScore: score(item.transcriptVisualMatchScore),
     confidence: score(item.confidence),
-    warnings: strings(item.warnings),
+    warnings: textList(item.warnings),
   };
 }
 
@@ -101,52 +100,17 @@ function finalAgentMessage(stdout: string): string {
     .trim();
 }
 
-function batchSchema() {
-  return {
-    type: "object",
-    additionalProperties: false,
-    properties: {
-      results: {
-        type: "array",
-        minItems: 1,
-        maxItems: CODEX_BATCH_SIZE,
-        items: {
-          type: "object",
-          additionalProperties: false,
-          properties: {
-            index: { type: "integer", minimum: 0, maximum: CODEX_BATCH_SIZE - 1 },
-            suggestedSubtitle: { type: "string" },
-            visualSummary: { type: "string" },
-            eventSummary: { type: "string" },
-            peopleSummary: { type: "array", items: { type: "string" } },
-            locationSummary: { type: "array", items: { type: "string" } },
-            animalSpecies: { type: "array", items: { type: "string" } },
-            speciesExplanation: { type: "string" },
-            topicRelevanceScore: { type: "integer", minimum: 0, maximum: 100 },
-            transcriptVisualMatchScore: { type: "integer", minimum: 0, maximum: 100 },
-            confidence: { type: "integer", minimum: 0, maximum: 100 },
-            warnings: { type: "array", items: { type: "string" } },
-          },
-          required: [
-            "index",
-            "suggestedSubtitle",
-            "visualSummary",
-            "eventSummary",
-            "peopleSummary",
-            "locationSummary",
-            "animalSpecies",
-            "speciesExplanation",
-            "topicRelevanceScore",
-            "transcriptVisualMatchScore",
-            "confidence",
-            "warnings",
-          ],
-        },
-      },
-    },
-    required: ["results"],
-  };
-}
+const BATCH_SCHEMA = strictObject({
+  results: {
+    type: "array",
+    minItems: 1,
+    maxItems: CODEX_BATCH_SIZE,
+    items: strictObject({
+      index: { type: "integer", minimum: 0, maximum: CODEX_BATCH_SIZE - 1 },
+      ...STORY_FRAME_PROPERTIES,
+    }),
+  },
+});
 
 function promptFor(batch: CodexStoryRequest[]): string {
   const context = batch[0].request.context;
@@ -174,76 +138,6 @@ function promptFor(batch: CodexStoryRequest[]): string {
 function combinedSignal(signal?: AbortSignal): AbortSignal {
   const timeout = AbortSignal.timeout(CODEX_TIMEOUT_MS);
   return signal ? AbortSignal.any([signal, timeout]) : timeout;
-}
-
-function musicSchema() {
-  return {
-    type: "object",
-    additionalProperties: false,
-    properties: {
-      suggestions: {
-        type: "array",
-        minItems: 3,
-        maxItems: 13,
-        items: {
-          type: "object",
-          additionalProperties: false,
-          properties: {
-            platform: { type: "string", enum: ["YOUTUBE", "TIKTOK"] },
-            title: { type: "string" },
-            artist: { type: "string" },
-            reason: { type: "string" },
-            auditionUrl: { type: "string" },
-            evidenceUrl: { type: "string" },
-            observedAt: { type: "string" },
-            trendEvidence: { type: "string" },
-            rightsEvidence: { type: "string" },
-          },
-          required: [
-            "platform",
-            "title",
-            "artist",
-            "reason",
-            "auditionUrl",
-            "evidenceUrl",
-            "observedAt",
-            "trendEvidence",
-            "rightsEvidence",
-          ],
-        },
-      },
-      warnings: { type: "array", items: { type: "string" } },
-    },
-    required: ["suggestions", "warnings"],
-  };
-}
-
-function normalizeMusic(value: unknown): MusicSuggestionCandidate[] {
-  if (!Array.isArray(value)) throw new Error("Codex 配樂研究沒有回傳建議清單。");
-  return value.flatMap((entry): MusicSuggestionCandidate[] => {
-    if (!entry || typeof entry !== "object") return [];
-    const item = entry as Record<string, unknown>;
-    if (item.platform !== "YOUTUBE" && item.platform !== "TIKTOK") return [];
-    if (
-      ["title", "reason", "auditionUrl", "evidenceUrl"].some(
-        (field) => typeof item[field] !== "string" || !String(item[field]).trim(),
-      )
-    )
-      return [];
-    return [
-      {
-        platform: item.platform,
-        title: String(item.title).trim().slice(0, 160),
-        artist: typeof item.artist === "string" ? item.artist.trim().slice(0, 120) : "",
-        reason: String(item.reason).trim().slice(0, 500),
-        auditionUrl: String(item.auditionUrl).trim(),
-        evidenceUrl: String(item.evidenceUrl).trim(),
-        observedAt: typeof item.observedAt === "string" ? item.observedAt.trim().slice(0, 80) : "",
-        trendEvidence: typeof item.trendEvidence === "string" ? item.trendEvidence.trim().slice(0, 300) : "",
-        rightsEvidence: typeof item.rightsEvidence === "string" ? item.rightsEvidence.trim().slice(0, 400) : "",
-      },
-    ];
-  });
 }
 
 export class CodexCliStoryProvider {
@@ -356,7 +250,7 @@ export class CodexCliStoryProvider {
       const batch = requests.slice(offset, offset + CODEX_BATCH_SIZE);
       const schemaPath = path.join(this.cacheRoot, `.codex-subtitle-schema-${process.pid}-${offset}.json`);
       try {
-        await writeFile(schemaPath, JSON.stringify(batchSchema()), { encoding: "utf8", flag: "wx" });
+        await writeFile(schemaPath, JSON.stringify(BATCH_SCHEMA), { encoding: "utf8", flag: "wx" });
         const args = [
           "exec",
           "--ephemeral",
@@ -446,7 +340,7 @@ export class CodexCliStoryProvider {
       "使用繁體中文，嚴格依輸出 schema 回傳。",
     ].join("\n\n");
     try {
-      await writeFile(schemaPath, JSON.stringify(musicSchema()), { encoding: "utf8", flag: "wx" });
+      await writeFile(schemaPath, JSON.stringify(MUSIC_SUGGESTIONS_SCHEMA), { encoding: "utf8", flag: "wx" });
       const args = [
         "exec",
         "--ephemeral",
@@ -485,7 +379,8 @@ export class CodexCliStoryProvider {
       } catch (error) {
         throw new Error(`Codex 配樂研究結果格式無法解析：${error instanceof Error ? error.message : String(error)}`);
       }
-      return { suggestions: normalizeMusic(parsed.suggestions), warnings: strings(parsed.warnings) };
+      if (!Array.isArray(parsed.suggestions)) throw new Error("Codex 配樂研究沒有回傳建議清單。");
+      return { suggestions: musicSuggestions(parsed.suggestions), warnings: textList(parsed.warnings) };
     } finally {
       await rm(schemaPath, { force: true });
     }

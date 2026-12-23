@@ -1,5 +1,5 @@
 /*
- * Window shell: top bar (48px, one row), step bar, menus.
+ * Window shell: top bar (48px, one row), menus.
  * Page gutter (outer margin) is 16 / 24 / 32px at 980-1279 / 1280-1919 / >=1920px
  * and is shared by the top bar and the page content.
  */
@@ -188,7 +188,7 @@
   box-shadow: 0 0 0 2px #0a1118;
 }
 
-/* ---- Step bar (01-08) ---- */
+/* ---- Workspace tabs ---- */
 .topbar .workspace-nav {
   min-width: 0;
   margin: 0;
@@ -223,7 +223,7 @@
   color: #b4c1cb;
   background: transparent;
   box-shadow: none;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 500;
   white-space: nowrap;
 }
@@ -242,24 +242,55 @@
   background: transparent;
   box-shadow: inset 0 -2px 0 var(--accent);
 }
-.workspace-step-num {
-  color: #92a2af;
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
+.workspace-step svg {
+  flex: none;
 }
-.workspace-step.is-active .workspace-step-num {
+.topbar .workspace-nav .workspace-step.is-active svg {
   color: var(--accent);
 }
-.workspace-step-label {
-  display: none;
+/* This part already has something in it. */
+.workspace-step-done {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--success);
 }
 @media (min-width: 1280px) {
-  .workspace-step-label {
-    display: inline;
-  }
   .topbar .workspace-nav .workspace-step {
-    padding: 0 10px;
+    padding: 0 16px;
   }
+}
+.workspace-subnav {
+  flex: none;
+  display: flex;
+  gap: 4px;
+  width: 100%;
+  max-width: 1600px;
+  margin-inline: auto;
+  padding: 8px var(--page-gutter) 0;
+}
+.workspace-subnav button {
+  height: 32px;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: var(--r-control);
+  color: var(--t2);
+  background: transparent;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+.workspace-subnav button:hover {
+  background: var(--s3);
+}
+.workspace-subnav button.is-active {
+  border-color: var(--line-strong);
+  color: var(--t1);
+  background: var(--s2);
+  font-weight: 600;
+}
+.workspace-subnav button:focus-visible {
+  outline: 2px solid var(--focus-color);
+  outline-offset: -2px;
 }
 
 /* ---- Menus (portal popups; used by the top bar and the sources toolbar) ---- */
@@ -365,23 +396,4 @@
   font-size: var(--fs-xs);
   font-weight: 760;
   white-space: nowrap;
-}
-.bilibili-upload-button,
-.tiktok-upload-button {
-  cursor: pointer;
-}
-.bilibili-upload-button {
-  color: #f4fbff;
-  border: 1px solid rgba(0, 174, 236, 0.5);
-  background: rgba(0, 174, 236, 0.18);
-}
-.tiktok-upload-button {
-  color: #fff;
-  border: 1px solid rgba(37, 244, 238, 0.42);
-  background: linear-gradient(135deg, rgba(37, 244, 238, 0.14), rgba(254, 44, 85, 0.17));
-}
-.bilibili-upload-button:disabled,
-.tiktok-upload-button:disabled {
-  opacity: 0.5;
-  cursor: default;
 }

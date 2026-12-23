@@ -6,7 +6,7 @@ import { validateSubtitleCues } from "../../shared/editing-rules";
 import { resolveCueSubtitleWrapLimit, wrapSubtitleText } from "../../shared/subtitle-text";
 import { finalizePartialOutput } from "./atomic-output";
 
-export function srtTimestamp(milliseconds: number): string {
+function srtTimestamp(milliseconds: number): string {
   const value = Math.max(0, Math.round(milliseconds));
   const hours = Math.floor(value / 3_600_000);
   const minutes = Math.floor((value % 3_600_000) / 60_000);

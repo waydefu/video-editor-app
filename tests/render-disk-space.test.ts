@@ -3,7 +3,7 @@ import os from "node:os";
 import { mkdtemp, rm } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import {
-  ABSOLUTE_DISK_SAFETY_RESERVE_BYTES,
+  DEFAULT_DATA_VOLUME_SOFT_RESERVE_BYTES,
   diskPressureLevel,
   estimateResumeAdditionalPeak,
   estimatePeakDiskUsage,
@@ -92,7 +92,7 @@ describe("render disk reliability", () => {
       expect(estimate.segmentBuildPeakBytes).toBe(60 * GIB);
       expect(estimate.baseMasterBuildPeakBytes).toBe(70 * GIB);
       expect(estimate.peakWorkingBytes).toBe(70 * GIB);
-      expect(estimate.safetyReserveBytes).toBeGreaterThanOrEqual(ABSOLUTE_DISK_SAFETY_RESERVE_BYTES);
+      expect(estimate.safetyReserveBytes).toBeGreaterThanOrEqual(DEFAULT_DATA_VOLUME_SOFT_RESERVE_BYTES);
       expect(estimate.requiredPeakFreeBytes).toBe(estimate.peakWorkingBytes + estimate.safetyReserveBytes);
     },
   );

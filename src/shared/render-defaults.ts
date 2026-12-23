@@ -12,12 +12,12 @@ import type {
   TransitionDurationSec,
   UserPreferences,
   YoutubeHandoffMode,
-} from "../../../shared/domain";
+} from "./domain";
 import {
   DEFAULT_AUDIO_PROCESSING_OPTIONS,
   DEFAULT_AUDIO_PROTECTION_OPTIONS,
   DEFAULT_MAIN_START_CARD_OPTIONS,
-} from "../../../shared/domain";
+} from "./domain";
 
 export interface RenderDefaultsContext {
   isClip: boolean;

@@ -80,7 +80,7 @@ async function setupIpc(importSelected: (files: string[], signal: AbortSignal) =
   args[1] = { importSelected };
   args[16] = { getLastDirectory: () => root, rememberDirectory: async () => {} };
   args[24] = { setHandlers: () => {}, resetProject: () => {}, setProjectName: () => {} };
-  args[25] = { setStatusListener: () => {} };
+  args[25] = { setStatusListener: () => {}, setPhoneBackend: () => {}, projectChanged: () => {} };
   registerIpc(...(args as Parameters<typeof registerIpc>));
   mock.output = path.join(root, "picked.mp4");
   return (name: string, ...a: unknown[]) =>

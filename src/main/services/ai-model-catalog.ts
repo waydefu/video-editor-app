@@ -219,6 +219,19 @@ export class AiModelCatalogService {
     return pool[0].id;
   }
 
+  /** Like `resolve`, but looks for a working model right away when none has been tested yet. */
+  async resolveOrTest(provider: Provider, key: string, selectedModel: string): Promise<string> {
+    if (selectedModel.trim().toLowerCase() !== "auto") return selectedModel;
+    try {
+      return await this.resolve(provider, key, selectedModel);
+    } catch {
+      const result = await this.test(provider, key, "auto");
+      if (!result.ok || !result.modelId)
+        throw new Error(result.message || "Auto 找不到通過圖片與結構化輸出測試的模型。");
+      return result.modelId;
+    }
+  }
+
   private async listOpenAi(key: string): Promise<Array<{ id: string; created?: number }>> {
     const response = await this.fetcher(OPENAI_MODELS, {
       headers: { Authorization: `Bearer ${key}` },

@@ -10,7 +10,7 @@ import type {
   SubtitleCue,
 } from "../../shared/domain";
 
-export interface SubtitleAiCheckEvidence {
+interface SubtitleAiCheckEvidence {
   role: "START" | "MIDDLE" | "END" | "PREVIOUS" | "NEXT";
   timestampMs: number;
   imageDataUrl: string;

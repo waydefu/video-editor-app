@@ -25,6 +25,7 @@ describe("Windows packaging source reproducibility", () => {
       "/dist/.env.production",
       "/dist-electron/private.key",
       "/dist-electron/subdir/private.pem",
+      "/node_modules/sherpa-onnx-win-x64/sherpa-onnx.node",
     ]) {
       expect(ignored(name), name).toBe(true);
     }

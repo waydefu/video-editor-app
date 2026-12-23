@@ -1,5 +1,5 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { access, mkdir, open, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { createHash, randomBytes } from "node:crypto";
+import { access, mkdir, open, readFile, stat } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -16,8 +16,7 @@ import type {
 /** Main-process view of an upload: the renderer's `thumbnailToken` has already been resolved to a trusted local path. */
 export type YoutubeUploadServiceRequest = Omit<YoutubeUploadRequest, "thumbnailToken"> & { thumbnailPath?: string };
 import type { CredentialProtector } from "./ai-settings";
-import { finalizePartialOutput } from "./atomic-output";
-import { SettingsTransaction } from "./settings-transaction";
+import { SettingsTransaction, writeSettingsJson } from "./settings-transaction";
 import { validateYoutubeDescription, validateYoutubeTitle } from "../../shared/publish-rules";
 import { fileVersion, sameFileVersion } from "./file-version";
 
@@ -221,7 +220,6 @@ export class YoutubeSettingsStore {
   readonly credentialsPath: string;
   private settings = defaultSettings();
   private credentials = defaultCredentials();
-  private writeChain: Promise<void> = Promise.resolve();
   private readonly transaction: SettingsTransaction;
 
   constructor(
@@ -235,7 +233,6 @@ export class YoutubeSettingsStore {
       this.settingsPath,
       this.credentialsPath,
       (settings, credentials) => looksLikeSettings(settings) && looksLikeCredentials(credentials),
-      (filePath, value) => this.writeJson(filePath, value),
     );
   }
 
@@ -254,7 +251,7 @@ export class YoutubeSettingsStore {
       )
         throw error;
       this.settings = defaultSettings();
-      await this.writeJson(this.settingsPath, this.settings);
+      await writeSettingsJson(this.settingsPath, this.settings);
     }
     try {
       const parsed: unknown = JSON.parse(await readFile(this.credentialsPath, "utf8"));
@@ -268,7 +265,7 @@ export class YoutubeSettingsStore {
       )
         throw error;
       this.credentials = defaultCredentials();
-      await this.writeJson(this.credentialsPath, this.credentials);
+      await writeSettingsJson(this.credentialsPath, this.credentials);
     }
   }
 
@@ -376,37 +373,15 @@ export class YoutubeSettingsStore {
     return this.getSnapshot();
   }
 
-  private async mutate(mutator: () => void): Promise<void> {
-    const operation = this.writeChain.then(async () => {
-      const previousSettings = structuredClone(this.settings);
-      const previousCredentials = structuredClone(this.credentials);
-      let nextSettings: typeof this.settings;
-      let nextCredentials: typeof this.credentials;
-      try {
-        mutator();
-        nextSettings = this.settings;
-        nextCredentials = this.credentials;
-      } finally {
-        this.settings = previousSettings;
-        this.credentials = previousCredentials;
-      }
-      await this.transaction.commit(nextSettings, nextCredentials);
-      this.settings = nextSettings;
-      this.credentials = nextCredentials;
-    });
-    this.writeChain = operation.catch(() => undefined);
-    await operation;
-  }
-
-  private async writeJson(filePath: string, value: unknown): Promise<void> {
-    const partial = `${filePath}.${process.pid}.${randomUUID()}.partial`;
-    try {
-      await writeFile(partial, `${JSON.stringify(value, null, 2)}\n`, { encoding: "utf8", flag: "wx" });
-      await finalizePartialOutput(partial, filePath);
-    } catch (error) {
-      await rm(partial, { force: true });
-      throw error;
-    }
+  private mutate(mutator: () => void): Promise<void> {
+    return this.transaction.update(
+      () => ({ settings: this.settings, credentials: this.credentials }),
+      ({ settings, credentials }) => {
+        this.settings = settings;
+        this.credentials = credentials;
+      },
+      mutator,
+    );
   }
 }
 

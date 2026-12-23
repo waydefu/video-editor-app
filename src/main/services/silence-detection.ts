@@ -3,8 +3,8 @@ import { scaledJobTimeoutMs } from "./job-timeout";
 import { runProcess } from "./process-runner";
 import { TaskPool } from "./task-pool";
 
-export const SILENCE_ANALYZER_VERSION = "clip-volume-v1";
-export const SILENCE_MAX_VOLUME_THRESHOLD_DB = -50;
+const SILENCE_ANALYZER_VERSION = "clip-volume-v1";
+const SILENCE_MAX_VOLUME_THRESHOLD_DB = -50;
 
 export type SilenceProcessRunner = typeof runProcess;
 

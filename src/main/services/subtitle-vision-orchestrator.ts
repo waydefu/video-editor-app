@@ -1,7 +1,7 @@
 import { clampSubtitleSamplingBatchSize } from "./subtitle-video-selection";
 import { createHash } from "node:crypto";
 
-export type SubtitleVisionProviderKind = "OPENAI" | "GEMINI";
+type SubtitleVisionProviderKind = "OPENAI" | "GEMINI";
 export type SubtitleDensity = "LOW" | "STANDARD" | "DETAILED";
 export type SubtitleVisionLanguage = "zh-TW" | "zh-CN" | "en" | "ja" | "ko";
 

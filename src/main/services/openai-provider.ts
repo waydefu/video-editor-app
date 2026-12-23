@@ -1,3 +1,11 @@
+import {
+  MUSIC_SUGGESTIONS_SCHEMA,
+  musicSuggestions,
+  STORY_FRAME_PROPERTIES,
+  strictObject,
+  textList,
+  type MusicSuggestionCandidate,
+} from "./ai-response-schemas";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { AiAccountProfile, AiStoryContext, SubtitleRenderLanguage } from "../../shared/domain";
@@ -44,18 +52,6 @@ export interface OpenAiConnectionDiagnostic {
   checks: string[];
   requestIds: string[];
   providerLabel?: "OPENAI_API" | "CODEX_CHATGPT";
-}
-
-export interface MusicSuggestionCandidate {
-  platform: "YOUTUBE" | "TIKTOK";
-  title: string;
-  artist: string;
-  reason: string;
-  auditionUrl: string;
-  evidenceUrl: string;
-  observedAt: string;
-  trendEvidence: string;
-  rightsEvidence: string;
 }
 
 type FetchLike = typeof fetch;
@@ -164,15 +160,6 @@ function diagnosticWav(): Uint8Array {
 function score(value: unknown): number {
   const numeric = Number(value);
   return Number.isFinite(numeric) ? Math.max(0, Math.min(100, Math.round(numeric))) : 0;
-}
-
-function stringArray(value: unknown): string[] {
-  return Array.isArray(value)
-    ? value
-        .filter((item): item is string => typeof item === "string" && Boolean(item.trim()))
-        .map((item) => item.trim())
-        .slice(0, 12)
-    : [];
 }
 
 function outputText(value: unknown): string {
@@ -561,36 +548,7 @@ export class OpenAiProvider {
           type: "json_schema",
           name: "video_story_match",
           strict: true,
-          schema: {
-            type: "object",
-            additionalProperties: false,
-            properties: {
-              suggestedSubtitle: { type: "string" },
-              visualSummary: { type: "string" },
-              eventSummary: { type: "string" },
-              peopleSummary: { type: "array", items: { type: "string" } },
-              locationSummary: { type: "array", items: { type: "string" } },
-              animalSpecies: { type: "array", items: { type: "string" } },
-              speciesExplanation: { type: "string" },
-              topicRelevanceScore: { type: "integer", minimum: 0, maximum: 100 },
-              transcriptVisualMatchScore: { type: "integer", minimum: 0, maximum: 100 },
-              confidence: { type: "integer", minimum: 0, maximum: 100 },
-              warnings: { type: "array", items: { type: "string" } },
-            },
-            required: [
-              "suggestedSubtitle",
-              "visualSummary",
-              "eventSummary",
-              "peopleSummary",
-              "locationSummary",
-              "animalSpecies",
-              "speciesExplanation",
-              "topicRelevanceScore",
-              "transcriptVisualMatchScore",
-              "confidence",
-              "warnings",
-            ],
-          },
+          schema: strictObject(STORY_FRAME_PROPERTIES),
         },
       },
     };
@@ -613,14 +571,14 @@ export class OpenAiProvider {
       suggestedSubtitle: typeof parsed.suggestedSubtitle === "string" ? parsed.suggestedSubtitle.trim() : "",
       visualSummary: typeof parsed.visualSummary === "string" ? parsed.visualSummary.trim() : "",
       eventSummary: typeof parsed.eventSummary === "string" ? parsed.eventSummary.trim() : "",
-      peopleSummary: stringArray(parsed.peopleSummary),
-      locationSummary: stringArray(parsed.locationSummary),
-      animalSpecies: stringArray(parsed.animalSpecies),
+      peopleSummary: textList(parsed.peopleSummary),
+      locationSummary: textList(parsed.locationSummary),
+      animalSpecies: textList(parsed.animalSpecies),
       speciesExplanation: typeof parsed.speciesExplanation === "string" ? parsed.speciesExplanation.trim() : "",
       topicRelevanceScore: score(parsed.topicRelevanceScore),
       transcriptVisualMatchScore: score(parsed.transcriptVisualMatchScore),
       confidence: score(parsed.confidence),
-      warnings: stringArray(parsed.warnings),
+      warnings: textList(parsed.warnings),
     };
   }
 
@@ -667,45 +625,7 @@ export class OpenAiProvider {
             type: "json_schema",
             name: "music_suggestions",
             strict: true,
-            schema: {
-              type: "object",
-              additionalProperties: false,
-              properties: {
-                suggestions: {
-                  type: "array",
-                  minItems: 3,
-                  maxItems: 13,
-                  items: {
-                    type: "object",
-                    additionalProperties: false,
-                    properties: {
-                      platform: { type: "string", enum: ["YOUTUBE", "TIKTOK"] },
-                      title: { type: "string" },
-                      artist: { type: "string" },
-                      reason: { type: "string" },
-                      auditionUrl: { type: "string" },
-                      evidenceUrl: { type: "string" },
-                      observedAt: { type: "string" },
-                      trendEvidence: { type: "string" },
-                      rightsEvidence: { type: "string" },
-                    },
-                    required: [
-                      "platform",
-                      "title",
-                      "artist",
-                      "reason",
-                      "auditionUrl",
-                      "evidenceUrl",
-                      "observedAt",
-                      "trendEvidence",
-                      "rightsEvidence",
-                    ],
-                  },
-                },
-                warnings: { type: "array", items: { type: "string" } },
-              },
-              required: ["suggestions", "warnings"],
-            },
+            schema: MUSIC_SUGGESTIONS_SCHEMA,
           },
         },
       }),
@@ -720,26 +640,6 @@ export class OpenAiProvider {
       throw new Error("OpenAI 配樂建議回傳格式無法解析。");
     }
     if (!Array.isArray(parsed.suggestions)) throw new Error("OpenAI 配樂建議沒有回傳可用清單。");
-    const suggestions = parsed.suggestions.flatMap((value): MusicSuggestionCandidate[] => {
-      if (!value || typeof value !== "object") return [];
-      const item = value as Record<string, unknown>;
-      if (item.platform !== "YOUTUBE" && item.platform !== "TIKTOK") return [];
-      const fields = ["title", "reason", "auditionUrl", "evidenceUrl"] as const;
-      if (fields.some((field) => typeof item[field] !== "string" || !String(item[field]).trim())) return [];
-      return [
-        {
-          platform: item.platform,
-          title: String(item.title).trim().slice(0, 160),
-          artist: typeof item.artist === "string" ? item.artist.trim().slice(0, 120) : "",
-          reason: String(item.reason).trim().slice(0, 500),
-          auditionUrl: String(item.auditionUrl).trim(),
-          evidenceUrl: String(item.evidenceUrl).trim(),
-          observedAt: typeof item.observedAt === "string" ? item.observedAt.trim().slice(0, 80) : "",
-          trendEvidence: typeof item.trendEvidence === "string" ? item.trendEvidence.trim().slice(0, 300) : "",
-          rightsEvidence: typeof item.rightsEvidence === "string" ? item.rightsEvidence.trim().slice(0, 400) : "",
-        },
-      ];
-    });
-    return { suggestions, warnings: stringArray(parsed.warnings) };
+    return { suggestions: musicSuggestions(parsed.suggestions), warnings: textList(parsed.warnings) };
   }
 }

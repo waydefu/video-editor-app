@@ -1,21 +1,10 @@
-import type { ProjectManifest, SourceAsset, SubtitleTimelineScope, UserPreferences } from "../../shared/domain";
-import { buildMainTimelineGroups, buildTimelinePlan } from "../../shared/timeline-plan";
+import type { ProjectManifest, SourceAsset, SubtitleTimelineScope } from "../../shared/domain";
+import { buildMainTimelineGroups } from "../../shared/timeline-plan";
 import type { AssetCardInsertion } from "../components/AssetCard";
 import type { AssetOutputRange } from "./types";
+import { projectScopeNeedsReview } from "../../shared/subtitle-review-state";
 
 export const NO_CARD_INSERTIONS: AssetCardInsertion[] = [];
-
-export function projectScopeNeedsReview(project: ProjectManifest, scope: "MAIN" | "INTRO"): boolean {
-  const timelineRevision =
-    scope === "INTRO"
-      ? (project.introTimelineRevision ?? project.timelineRevision)
-      : (project.mainTimelineRevision ?? project.timelineRevision);
-  const reviewRevision =
-    scope === "INTRO"
-      ? (project.introSubtitleReviewRevision ?? project.subtitleTimelineRevision)
-      : (project.mainSubtitleReviewRevision ?? project.subtitleTimelineRevision);
-  return timelineRevision !== reviewRevision;
-}
 
 export interface AssetInsertionData {
   insertions: AssetCardInsertion[];
@@ -50,46 +39,19 @@ export function buildInsertionDataByAsset(
   return data;
 }
 
-/**
- * Lead time before the first Main clip in a CONCAT render: confirmed intro
- * output plus the main-start card, following the current render defaults.
- */
-export function computeGridOutputOffsetMs(
-  project: ProjectManifest | undefined,
-  renderDefaults: UserPreferences["renderDefaults"] | undefined,
-): number {
-  if (!project || !renderDefaults?.prependIntro) return 0;
-  try {
-    const plan = buildTimelinePlan(project, {
-      includeIntro: true,
-      transitionSeconds: project.timelineTransitionSeconds,
-    });
-    const firstMainStartMs = plan.clips.find((clip) => clip.scope === "MAIN")?.outputStartMs ?? 0;
-    const cardMs = Math.max(0, Math.round((renderDefaults.mainStartCard?.durationSeconds ?? 0) * 1000));
-    const transitionMs = Math.round(project.timelineTransitionSeconds * 1000);
-    const cardAdjustmentMs =
-      renderDefaults.mainStartCard?.transitionStyle === "HARD_CUT"
-        ? cardMs + transitionMs
-        : Math.max(0, cardMs - transitionMs);
-    return firstMainStartMs + cardAdjustmentMs;
-  } catch {
-    return 0;
-  }
-}
-
 /** Per-anchor output groups from the canonical Main plan, including inserted media. */
 export function computeAssetOutputRanges(
   project: ProjectManifest | undefined,
   showGridOutputTimes: boolean,
   gridOutputIncludeIntro: boolean,
-  gridOutputOffsetMs: number,
+  mainStartMs: number,
 ): Map<string, AssetOutputRange[]> {
   const ranges = new Map<string, AssetOutputRange[]>();
   if (!project || !showGridOutputTimes) return ranges;
   const groups = buildMainTimelineGroups(project, {
     transitionSeconds: project.timelineTransitionSeconds,
   });
-  const offset = gridOutputIncludeIntro ? gridOutputOffsetMs : 0;
+  const offset = gridOutputIncludeIntro ? mainStartMs : 0;
   for (const group of groups) {
     ranges.set(group.anchorAssetId, [
       {

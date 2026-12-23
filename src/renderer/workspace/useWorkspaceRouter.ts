@@ -2,9 +2,9 @@ import { useCallback, useRef, useState } from "react";
 import type { LeaveGuard, WorkspaceId } from "./types";
 
 /**
- * Holds which page is shown below the step bar ("SOURCES" by default) and the leave guard the
+ * Holds which page is shown below the tabs ("SOURCES" by default) and the leave guard the
  * current page registered. `leave` resolves whether the page may be left (and never lets two
- * guard prompts overlap). Dialog-kind workspaces do not change `page`; they overlay the home page.
+ * guard prompts overlap).
  */
 export function useWorkspaceRouter() {
   const [page, setPage] = useState<WorkspaceId>("SOURCES");

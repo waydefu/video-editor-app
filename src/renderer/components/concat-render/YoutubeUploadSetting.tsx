@@ -1,4 +1,4 @@
-import type { YoutubeHandoffMode } from "../../../shared/domain";
+import type { YoutubeHandoffMode, UserPreferences } from "../../../shared/domain";
 import type { Dispatch, SetStateAction } from "react";
 
 export interface YoutubeUploadSettingProps {
@@ -8,7 +8,7 @@ export interface YoutubeUploadSettingProps {
   rendering: boolean;
   youtubeFullAutoUploadEnabled: boolean;
   setYoutubeHandoffMode: Dispatch<SetStateAction<YoutubeHandoffMode>>;
-  rememberRenderDefaults: (update: any) => void;
+  rememberRenderDefaults: (update: Partial<UserPreferences["renderDefaults"]>) => void;
   setYoutubeFullAutoUploadEnabled: Dispatch<SetStateAction<boolean>>;
   setAutoUploadEnabled: Dispatch<SetStateAction<boolean>>;
   setAutoUploadStatus: Dispatch<SetStateAction<"DISABLED" | "ARMED" | "COUNTING" | "CANCELLED" | "OPENED">>;

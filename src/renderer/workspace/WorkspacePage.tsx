@@ -17,7 +17,7 @@ export interface WorkspacePageProps {
 /**
  * Layout of a full-page workspace: header (title + actions), scrolling body, optional right
  * inspector. Direct children of the body are panels; they are separated by 8px.
- * No backdrop, no modal frame; the top bar and step bar stay visible above it.
+ * No backdrop, no modal frame; the top bar stays visible above it.
  */
 export function WorkspacePage({
   title,

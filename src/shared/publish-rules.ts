@@ -1,9 +1,9 @@
 import type { AiPublishAssets, PublishChapterCue, PublishTitleCandidate } from "./domain";
 
-export const YOUTUBE_TITLE_LIMIT = 100;
-export const YOUTUBE_DESCRIPTION_LIMIT = 5_000;
-export const YOUTUBE_CHAPTER_MIN_COUNT = 3;
-export const YOUTUBE_CHAPTER_MIN_DURATION_MS = 10_000;
+const YOUTUBE_TITLE_LIMIT = 100;
+const YOUTUBE_DESCRIPTION_LIMIT = 5_000;
+const YOUTUBE_CHAPTER_MIN_COUNT = 3;
+const YOUTUBE_CHAPTER_MIN_DURATION_MS = 10_000;
 
 export function youtubeTextLength(value: string): number {
   return Array.from(value).length;

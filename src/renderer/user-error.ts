@@ -17,7 +17,7 @@ function rawMessage(error: unknown): string {
   return String(error);
 }
 
-export function stripErrorPrefixes(text: string): string {
+function stripErrorPrefixes(text: string): string {
   return text.trim().replace(IPC_PREFIX, "").replace(ERROR_PREFIX, "").trim();
 }
 
@@ -41,7 +41,7 @@ const RULES: Rule[] = [
 ];
 
 /** 判斷是否為使用者取消／中止（AbortError）。 */
-export function isAbortError(error: unknown): boolean {
+function isAbortError(error: unknown): boolean {
   return (
     (error instanceof Error && error.name === "AbortError") ||
     (typeof DOMException !== "undefined" && error instanceof DOMException && error.name === "AbortError")

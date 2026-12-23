@@ -1,4 +1,9 @@
-import type { IntroSuggestion, MainStartCardOptions, MainStartCueSettings } from "../../../shared/domain";
+import type {
+  IntroSuggestion,
+  MainStartCardOptions,
+  MainStartCueSettings,
+  UserPreferences,
+} from "../../../shared/domain";
 import type { Dispatch, SetStateAction } from "react";
 
 export interface PrimaryOutputSettingProps {
@@ -8,7 +13,7 @@ export interface PrimaryOutputSettingProps {
   setPrependIntro: Dispatch<SetStateAction<boolean>>;
   setMainStartCardConfirmed: Dispatch<SetStateAction<boolean>>;
   setShowMainStartCard: Dispatch<SetStateAction<boolean>>;
-  rememberRenderDefaults: (update: any) => void;
+  rememberRenderDefaults: (update: Partial<UserPreferences["renderDefaults"]>) => void;
   mainStartCardConfirmed: boolean;
   mainStartCard: MainStartCardOptions;
   mainStartCue: MainStartCueSettings;

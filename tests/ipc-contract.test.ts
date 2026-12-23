@@ -155,7 +155,7 @@ async function setup() {
     update: vi.fn(async () => ({})),
   };
   args[24] = { setHandlers: () => {}, resetProject: () => {}, setProjectName: () => {} };
-  args[25] = { setStatusListener: () => {} };
+  args[25] = { setStatusListener: () => {}, setPhoneBackend: () => {}, projectChanged: () => {} };
   registerIpc(...(args as Parameters<typeof registerIpc>));
   const invoke = (name: string, ...a: unknown[]) =>
     mock.handlers.get(name)!({ sender: { once: () => {}, removeListener: () => {}, isDestroyed: () => false } }, ...a);
@@ -165,8 +165,8 @@ async function setup() {
 describe("IPC boundary validation through the registered handlers", () => {
   it("registers every contract channel owned by registerIpc", async () => {
     await setup();
-    // The app:update-* handlers are registered by main.ts, which owns the updater.
-    const expected = Object.keys(IPC_CHANNELS).filter((channel) => !channel.startsWith("app:update-"));
+    // main.ts registers these itself: it owns the updater and the agent endpoint.
+    const expected = Object.keys(IPC_CHANNELS).filter((channel) => !/^(app:update-|agent-control:)/.test(channel));
     expect(new Set(mock.handlers.keys())).toEqual(new Set(expected));
   });
 

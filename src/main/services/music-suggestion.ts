@@ -7,7 +7,8 @@ import type {
 } from "../../shared/domain";
 import { AiSettingsStore } from "./ai-settings";
 import { CodexCliStoryProvider } from "./codex-cli-provider";
-import { OpenAiProvider, type MusicSuggestionCandidate } from "./openai-provider";
+import type { MusicSuggestionCandidate } from "./ai-response-schemas";
+import { OpenAiProvider } from "./openai-provider";
 import { ProjectStore } from "./project-store";
 
 const YOUTUBE_HOSTS = new Set(["youtube.com", "www.youtube.com", "music.youtube.com", "youtu.be"]);

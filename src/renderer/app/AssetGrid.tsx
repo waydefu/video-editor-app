@@ -26,6 +26,8 @@ export interface AssetGridProps {
   onGridDragStart: AssetCardHandler<"onGridDragStart">;
   onGridDragEnter: AssetCardHandler<"onGridDragEnter">;
   onGridDragEnd: AssetCardHandler<"onGridDragEnd">;
+  onTrimPreview: AssetCardHandler<"onTrimPreview">;
+  onTrim: AssetCardHandler<"onTrim">;
 }
 
 type AssetCardHandler<K extends keyof import("react").ComponentProps<typeof AssetCard>> = NonNullable<
@@ -70,6 +72,8 @@ export function AssetGrid({
   onGridDragStart,
   onGridDragEnter,
   onGridDragEnd,
+  onTrimPreview,
+  onTrim,
 }: AssetGridProps) {
   const selectedIndex = assets.findIndex((asset) => asset.id === selectedAssetId);
 
@@ -99,10 +103,6 @@ export function AssetGrid({
 
   return (
     <>
-      {viewMode === "GRID" && assets.length > 1 && (
-        <p className="grid-reorder-help">拖曳卡片把手調整順序，或用片段設定的上移／下移。</p>
-      )}
-
       {assets.length === 0 ? (
         // With no sources at all, ProjectHero already shows the single import drop zone.
         project.sources.length > 0 && (
@@ -142,6 +142,8 @@ export function AssetGrid({
               onGridDragStart={onGridDragStart}
               onGridDragEnter={onGridDragEnter}
               onGridDragEnd={onGridDragEnd}
+              onTrimPreview={onTrimPreview}
+              onTrim={onTrim}
             />
           ))}
         </div>

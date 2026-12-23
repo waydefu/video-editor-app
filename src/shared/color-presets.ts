@@ -60,7 +60,7 @@ export const COLOR_PRESETS: readonly ColorPreset[] = [
 
 export const DEFAULT_PROJECT_COLOR_SETTINGS: ProjectColorSettings = { introPresetId: "NATURAL", applyToMain: false };
 
-export function isColorPresetId(value: unknown): value is ColorPresetId {
+function isColorPresetId(value: unknown): value is ColorPresetId {
   return COLOR_PRESETS.some((preset) => preset.id === value);
 }
 

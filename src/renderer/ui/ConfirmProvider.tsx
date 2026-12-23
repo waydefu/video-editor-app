@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useMemo, useRef, useState, type
 import { SafeDefaultButton } from "../components/SafeDefaultButton";
 import { Modal } from "./Modal";
 
-export interface ConfirmOptions {
+interface ConfirmOptions {
   title: string;
   message: ReactNode;
   /** Explicit verb for the confirming button, e.g. 繼續轉檔、移除. */

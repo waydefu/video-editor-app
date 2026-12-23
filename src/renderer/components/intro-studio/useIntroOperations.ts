@@ -14,7 +14,6 @@ export function useIntroOperations(
       FromIntroState,
       | "busyRef"
       | "captureOperation"
-      | "notice"
       | "projectRef"
       | "setAssets"
       | "setBusy"
@@ -30,7 +29,6 @@ export function useIntroOperations(
   const {
     busyRef,
     captureOperation,
-    notice,
     onProjectUpdated,
     projectRef,
     setAssets,

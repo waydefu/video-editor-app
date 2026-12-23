@@ -1,7 +1,6 @@
 import path from "node:path";
 import type { RenderTempLocationConfig, RenderTempLocationStatus } from "../../shared/domain";
 import {
-  ABSOLUTE_DISK_SAFETY_RESERVE_BYTES,
   DEFAULT_DATA_VOLUME_SOFT_RESERVE_BYTES,
   DEFAULT_SYSTEM_VOLUME_SOFT_RESERVE_BYTES,
   validateRenderTemporaryFolder,
@@ -104,7 +103,7 @@ function safeLocationId(value: string): string {
   return value;
 }
 
-export function normalizeRenderTempLocation(config: RenderTempLocationConfig): RenderTempLocationConfig {
+function normalizeRenderTempLocation(config: RenderTempLocationConfig): RenderTempLocationConfig {
   if (!path.isAbsolute(config.path)) throw new Error("Render TEMP location 必須是絕對路徑。");
   const resolved = path.resolve(config.path);
   const defaultReserve =
@@ -121,7 +120,7 @@ export function normalizeRenderTempLocation(config: RenderTempLocationConfig): R
 
 export function describeRenderTempLocation(probe: RenderTempLocationProbe): RenderTempLocationStatus {
   const config = normalizeRenderTempLocation(probe.config);
-  const reserveBytes = config.reserveBytes ?? ABSOLUTE_DISK_SAFETY_RESERVE_BYTES;
+  const reserveBytes = config.reserveBytes ?? DEFAULT_DATA_VOLUME_SOFT_RESERVE_BYTES;
   const committedBytes = Math.max(0, probe.committedBytes ?? 0);
   const freeBytes = Math.max(0, probe.freeBytes);
   const schedulableBytes = Math.max(0, freeBytes - committedBytes - reserveBytes);
@@ -170,12 +169,7 @@ export function selectRenderTempForNextJob(
     locationId: selected.id,
     path: selected.path,
     volume: selected.volume,
-    reserveBytes: selected.reserveBytes ?? ABSOLUTE_DISK_SAFETY_RESERVE_BYTES,
+    reserveBytes: selected.reserveBytes ?? DEFAULT_DATA_VOLUME_SOFT_RESERVE_BYTES,
     schedulableBytes: selected.schedulableBytes,
   };
-}
-
-export function renderTempJobRoot(locationPath: string, checkpointId: string): string {
-  if (!/^[a-f0-9-]{8,80}$/i.test(checkpointId)) throw new Error("Checkpoint id 無效。");
-  return path.join(path.resolve(locationPath), `.scenerywalker-${checkpointId}.resume`);
 }

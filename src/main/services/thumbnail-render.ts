@@ -4,7 +4,7 @@ import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { SourceAsset, ThumbnailCandidate } from "../../shared/domain";
 import { finalizePartialOutput } from "./atomic-output";
-import { registerChild } from "./child-registry";
+import { asBackgroundChild, registerChild } from "./child-registry";
 import { assertOutputPathNotProtected, type ProtectedPathEntry } from "./protected-output-path";
 
 export interface ThumbnailRenderOptions {
@@ -13,6 +13,8 @@ export interface ThumbnailRenderOptions {
   /** Protect sources newly referenced while the thumbnail was rendering. */
   getProtectedPaths?: () => readonly ProtectedPathEntry[];
   signal?: AbortSignal;
+  /** The file FFmpeg reads for the source (`SourceService.readablePath`); a photo may need a decoded copy. */
+  readablePath?: string;
 }
 
 function escapeFilterPath(value: string): string {
@@ -83,7 +85,7 @@ export async function renderThumbnail(
       "-y",
       ...(asset.kind === "VIDEO" ? ["-ss", String(Math.max(0, candidate.sourceTimeMs / 1000))] : []),
       "-i",
-      asset.sourcePath,
+      options.readablePath ?? asset.sourcePath,
       "-frames:v",
       "1",
       "-vf",
@@ -118,12 +120,14 @@ function runThumbnailFfmpeg(executable: string, args: string[], signal?: AbortSi
       reject(new Error("縮圖產出已取消。"));
       return;
     }
-    const child = registerChild(
-      spawn(executable, args, {
-        shell: false,
-        windowsHide: true,
-        stdio: ["ignore", "ignore", "pipe"],
-      }),
+    const child = asBackgroundChild(() =>
+      registerChild(
+        spawn(executable, args, {
+          shell: false,
+          windowsHide: true,
+          stdio: ["ignore", "ignore", "pipe"],
+        }),
+      ),
     );
     let stderr = "";
     // A stalled ffmpeg may ignore SIGTERM and has no other deadline; force-kill it.

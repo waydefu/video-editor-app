@@ -1,21 +1,4 @@
-.app-footer {
-  max-width: 1392px;
-  margin: 0 auto;
-  padding: var(--space-5) 0 32px;
-  display: flex;
-  justify-content: space-between;
-  gap: var(--space-4);
-  border-top: 1px solid var(--line);
-  color: #62737e;
-  font-size: var(--fs-xs);
-}
 @media (max-width: 1120px) {
-  .hero {
-    grid-template-columns: 1fr;
-  }
-  .hero-summary {
-    max-width: 700px;
-  }
   .library-toolbar {
     align-items: flex-start;
     flex-direction: column;
@@ -23,9 +6,6 @@
   .toolbar-actions {
     width: 100%;
     flex-wrap: wrap;
-  }
-  .playlist-layout {
-    grid-template-columns: 240px minmax(0, 1fr);
   }
   .concat-layout {
     grid-template-columns: minmax(0, 1fr) 260px;
@@ -56,13 +36,6 @@
   }
   .zoom-segment-rows article {
     grid-template-columns: 60px minmax(0, 1fr) auto minmax(0, 1fr) auto;
-  }
-  .fixed-clip-export {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-  .fixed-clip-export > div:first-child,
-  .fixed-clip-actions {
-    grid-column: 1 / -1;
   }
   .youtube-review-media-grid {
     grid-template-columns: 1fr;

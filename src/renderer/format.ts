@@ -1,3 +1,5 @@
+import { DEFAULT_BGM_VOLUME_PERCENT, type BgmImportResult } from "../shared/domain";
+
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return "—";
   if (bytes < 1024) return `${bytes} B`;
@@ -77,4 +79,18 @@ export function formatDate(value?: string): string {
 export function formatResolution(width?: number, height?: number): string {
   const isPositive = (value?: number): value is number => value !== undefined && Number.isFinite(value) && value > 0;
   return isPositive(width) && isPositive(height) ? `${width} × ${height}` : "—";
+}
+
+export function musicImportSummary({
+  addedCount,
+  relinkedCount,
+  restoredUseCount,
+}: Pick<BgmImportResult, "addedCount" | "relinkedCount" | "restoredUseCount">): string {
+  return [
+    relinkedCount && `找回 ${relinkedCount} 首原本找不到的配樂，設定都保留`,
+    addedCount && `已加入 ${addedCount} 首配樂，預設音量 ${DEFAULT_BGM_VOLUME_PERCENT}%`,
+    restoredUseCount && `${restoredUseCount} 個原本使用這首的片段已接回`,
+  ]
+    .filter(Boolean)
+    .join("；");
 }

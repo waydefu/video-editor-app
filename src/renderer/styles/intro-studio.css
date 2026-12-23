@@ -198,77 +198,6 @@
 .intro-over-limit-confirm h2 {
   color: #ffd1b7;
 }
-.shared-intro-preview-history {
-  display: grid;
-  gap: 8px;
-  padding: 12px 18px;
-  border-top: 1px solid var(--line);
-  background: #081117;
-}
-.shared-intro-preview-history > header {
-  display: flex;
-  justify-content: space-between;
-  align-items: end;
-  gap: 14px;
-}
-.shared-intro-preview-history h3 {
-  margin: 3px 0 0;
-  font-size: var(--fs-sm);
-}
-.shared-intro-preview-history header small {
-  color: #73858f;
-  font-size: var(--fs-xs);
-}
-.shared-intro-preview-history ol {
-  max-height: 170px;
-  overflow: auto;
-  display: grid;
-  gap: 6px;
-  padding: 0;
-  margin: 0;
-  list-style: none;
-}
-.shared-intro-preview-history li {
-  min-width: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 12px;
-  align-items: center;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: #101b22;
-}
-.shared-intro-preview-history li > div {
-  min-width: 0;
-  display: grid;
-  gap: 2px;
-}
-.shared-intro-preview-history li strong,
-.shared-intro-preview-history li small {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.shared-intro-preview-history li strong {
-  color: #dce6e9;
-  font-size: var(--fs-xs);
-}
-.shared-intro-preview-history li small,
-.shared-intro-preview-history li span {
-  color: #71838e;
-  font-size: var(--fs-xs);
-}
-.shared-intro-preview-history nav {
-  display: flex;
-  gap: 5px;
-}
-.shared-intro-preview-history nav button {
-  border: 1px solid var(--line);
-  color: #9edee3;
-  background: #15232c;
-  cursor: pointer;
-}
 
 /* ==== 02 片頭 page (WorkspacePage) ==== */
 .intro-page .ws-page__header {
@@ -1123,6 +1052,8 @@
 .intro-color-presets button {
   min-width: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
   gap: 2px;
   padding: 4px 4px 8px;
   border: 1px solid var(--line);

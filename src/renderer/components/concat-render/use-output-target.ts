@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import type { OutputSelection, PreviewRenderPurpose } from "../../../shared/domain";
-import { suggestedFileName } from "./render-format";
+import { suggestedFileName } from "../../../shared/render-request";
 import { userErrorMessage } from "../../user-error";
 
 /**

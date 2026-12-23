@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { ProjectChangedEvent, ProjectManifest } from "../../shared/domain";
-import { hasUnsavedUserEdits } from "../project-leave-guard";
+import { hasUnsavedUserEdits } from "../../shared/unsaved-edits";
 import { errorMessage, type LeaveAction } from "./types";
 import type { ProjectStore } from "./useProjectStore";
 
@@ -12,6 +12,8 @@ interface ProjectFilesOptions {
   setShowFileMenu(show: boolean): void;
   resetImport(): void;
   setNotice(value: string | undefined): void;
+  /** Marks a notice that must not go away by itself. */
+  setLastingNotice(value: string): void;
   setError(value: string | undefined): void;
 }
 
@@ -23,6 +25,7 @@ export function useProjectFiles({
   setShowFileMenu,
   resetImport,
   setNotice,
+  setLastingNotice,
   setError,
 }: ProjectFilesOptions) {
   const {
@@ -137,7 +140,7 @@ export function useProjectFiles({
     }
   };
 
-  const openProjectFile = async () => {
+  const openProjectFile = async (fromBackup = false) => {
     if (activeFileOperation.current) return;
     const operation = {};
     activeFileOperation.current = operation;
@@ -148,14 +151,17 @@ export function useProjectFiles({
     setShowFileMenu(false);
     setLeaveAction(undefined);
     try {
-      const result = await window.sourceApp.openProject();
+      const result = fromBackup ? await window.sourceApp.openProjectBackup() : await window.sourceApp.openProject();
       if (!result) return;
       if (!adoptProjectResult(result.project, true, startedAt, eventAtStart)) return;
       closeProjectViews();
       setProjectFilePath(result.filePath);
-      setNotice(
-        `已開啟專案「${result.project.name}」；來源檔仍以唯讀引用。${result.backupNotice ? ` ${result.backupNotice}` : ""}`,
-      );
+      const backupNotice = "backupNotice" in result ? result.backupNotice : undefined;
+      const message = fromBackup
+        ? `已從自動備份開啟「${result.project.name}」。原本的專案檔沒有改動；確認內容後請用「另存專案…」儲存。`
+        : `已開啟專案「${result.project.name}」；來源檔仍以唯讀引用。${backupNotice ? ` ${backupNotice}` : ""}`;
+      setNotice(message);
+      if (fromBackup || backupNotice) setLastingNotice(message);
     } catch (reason) {
       if (activeEpoch.current === startedAt) setError(errorMessage(reason));
     } finally {
@@ -166,25 +172,28 @@ export function useProjectFiles({
     }
   };
 
-  /** New and Open share one guard: an unnamed project with user edits is only left after save, discard, or cancel. */
+  const leaveTo = (action: LeaveAction | undefined) =>
+    action === "OPEN" || action === "OPEN_BACKUP" ? openProjectFile(action === "OPEN_BACKUP") : createNewProject();
+
+  /** New and Open share one guard: a project whose edits are in no project file is only left after save, discard, or cancel. */
   const requestLeaveProject = async (action: LeaveAction) => {
     if (activeFileOperation.current) return;
     setShowFileMenu(false);
     const pageAllows = confirmLeavePage();
     if (pageAllows !== true && !(await pageAllows)) return;
-    if (!projectFilePath && project && hasUnsavedUserEdits(project)) setLeaveAction(action);
-    else void (action === "NEW" ? createNewProject() : openProjectFile());
+    const { notWrittenBack } = await window.sourceApp.getProjectFileState();
+    if (project && (notWrittenBack || (!projectFilePath && hasUnsavedUserEdits(project)))) setLeaveAction(action);
+    else await leaveTo(action);
   };
 
   const saveThenLeaveProject = async () => {
     const action = leaveAction;
     setLeaveAction(undefined);
     if (!action || !(await saveProjectFile(true))) return;
-    if (action === "NEW") await createNewProject();
-    else await openProjectFile();
+    await leaveTo(action);
   };
 
-  const discardAndLeaveProject = () => (leaveAction === "OPEN" ? openProjectFile() : createNewProject());
+  const discardAndLeaveProject = () => leaveTo(leaveAction);
 
   return {
     projectFileBusy,

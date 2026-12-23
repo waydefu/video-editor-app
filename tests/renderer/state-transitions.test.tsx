@@ -123,7 +123,7 @@ describe("useRenderStart transitions", () => {
   it("cancel during an in-flight render: cancelling is raised, then the cancelled rejection ends in a clean terminal state", async () => {
     const run = deferred();
     const cancelConcatRender = vi.fn(async () => undefined);
-    const getConcatRenderResumeOffer = vi.fn();
+    const getConcatRenderResumeOffer = vi.fn(async () => undefined);
     install({
       startConcatRender: vi.fn(() => run.promise),
       cancelConcatRender,
@@ -144,11 +144,23 @@ describe("useRenderStart transitions", () => {
       await started;
     });
     expect(setters.setError).toHaveBeenLastCalledWith("已取消輸出；未留下不完整的輸出檔。");
-    // A cancelled render never offers a resume and always releases rendering/cancelling.
-    expect(getConcatRenderResumeOffer).not.toHaveBeenCalled();
+    // Nothing was finished yet, so there is nothing to resume.
+    expect(setters.setResumeOffer).toHaveBeenLastCalledWith(undefined);
     expect(setters.setRendering).toHaveBeenLastCalledWith(false);
     expect(setters.setCancelling).toHaveBeenLastCalledWith(false);
     expect(setters.setResult).not.toHaveBeenCalledWith(expect.objectContaining({ expectedDurationMs: 1000 }));
+  });
+
+  it("cancelling after finished segments offers to continue and says how to free the disk", async () => {
+    const offer = { checkpointId: "cp", completedSegmentCount: 4, totalSegmentCount: 9 };
+    install({
+      startConcatRender: vi.fn(async () => Promise.reject(new Error("轉檔已取消"))),
+      getConcatRenderResumeOffer: vi.fn(async () => offer),
+    });
+    const { view, setters } = mountStart();
+    await act(async () => view.result.current.startRender());
+    expect(setters.setResumeOffer).toHaveBeenLastCalledWith(offer);
+    expect(setters.setError).toHaveBeenLastCalledWith(expect.stringContaining("保留 4 個完成片段"));
   });
 
   it("a failed cancel request surfaces the error and drops the cancelling flag", async () => {

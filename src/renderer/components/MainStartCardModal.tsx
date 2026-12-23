@@ -8,11 +8,7 @@ import type {
 } from "../../shared/domain";
 import { formatDuration } from "../format";
 import { Modal } from "../ui/Modal";
-import {
-  MAIN_START_CUE_BASE_GAINS,
-  MAIN_START_CUE_FREQUENCIES_HZ,
-  mainStartCueSpec,
-} from "../../shared/main-start-cue";
+import { playMainStartCue } from "../film/start-cue";
 
 interface MainStartCardModalProps {
   value: MainStartCardOptions;
@@ -61,28 +57,7 @@ export function MainStartCardModal({
   const selectedAsset = selectedIntro ? assets.find((asset) => asset.id === selectedIntro.assetId) : undefined;
   const selectedBackgroundName = selectedIntro?.fileName ?? backgroundFileName ?? "正片第一個素材";
   const previewCue = () => {
-    const AudioContextCtor =
-      window.AudioContext ??
-      (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioContextCtor || !cueDraft.enabled) return;
-    const context = new AudioContextCtor();
-    const cue = mainStartCueSpec(cueDraft.durationMs);
-    MAIN_START_CUE_FREQUENCIES_HZ.forEach((frequency, index) => {
-      const tone = context.createOscillator();
-      const gain = context.createGain();
-      tone.type = "sine";
-      tone.frequency.value = frequency;
-      tone.connect(gain);
-      gain.connect(context.destination);
-      const start = context.currentTime + (index === 0 ? 0 : cue.secondDelaySeconds);
-      const end = context.currentTime + cue.durationSeconds;
-      gain.gain.setValueAtTime(0.0001, start);
-      gain.gain.exponentialRampToValueAtTime(MAIN_START_CUE_BASE_GAINS[index] * 0.7, start + 0.025);
-      gain.gain.exponentialRampToValueAtTime(0.0001, end);
-      tone.start(start);
-      tone.stop(end);
-    });
-    window.setTimeout(() => void context.close(), cue.durationSeconds * 1_000 + 120);
+    if (cueDraft.enabled) playMainStartCue(cueDraft.durationMs);
   };
 
   return (

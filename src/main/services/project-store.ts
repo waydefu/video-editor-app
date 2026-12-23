@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import {
   DEFAULT_BGM_VOLUME_PERCENT,
   DEFAULT_IMAGE_DURATION_MS,
@@ -44,7 +45,9 @@ import {
   type ProjectFileState,
   type ProjectHistoryState,
   type ProjectManifest,
+  type RemovedBgmTrack,
   type RemovedIntroSegment,
+  type ClipCopyResult,
   type RemovedMainAsset,
   type SortMode,
   type SourceAsset,
@@ -61,6 +64,7 @@ import {
   clipMainExclusionRanges,
   clipVolumeSegments,
   clipZoomSegments,
+  retainedRangesForAsset,
   imageDurationMs,
   normalizeMainExclusionRanges,
   validateBgmTrack,
@@ -74,14 +78,15 @@ import {
 import { sortAssets } from "../../shared/sorting";
 import { DEFAULT_PROJECT_COLOR_SETTINGS, normalizeProjectColorSettings } from "../../shared/color-presets";
 import { balanceIntroSegments, normalizeIntroSegmentMaxDuration } from "../../shared/intro-duration";
-import { buildTimelinePlan } from "../../shared/timeline-plan";
-import { syncSubtitlesToTimeline } from "../../shared/subtitle-timeline-sync";
+import { buildTimelinePlan, isTooShortForTransition } from "../../shared/timeline-plan";
+import { syncSubtitlesToTimeline, type MovedSource } from "../../shared/subtitle-timeline-sync";
 import { projectSubtitleSnapshotToken } from "../../shared/subtitle-snapshot-token";
 export { projectSubtitleSnapshotToken } from "../../shared/subtitle-snapshot-token";
 import { isValidYoutubeChapterSet, youtubeTextLength } from "../../shared/publish-rules";
 import { DEFAULT_WATERMARK_SETTINGS, normalizeWatermarkSettings } from "../../shared/watermark";
 import { finalizePartialOutput } from "./atomic-output";
-import { isFileVersion, sameFileVersion } from "./file-version";
+import { isFileVersion, sameFileContent, sameFileVersion } from "./file-version";
+import { hasOutdatedPhotoInfo } from "./photo-decoder";
 import { isLocalAbsolutePath } from "../../shared/local-path";
 import { assertOutputPathNotProtected, protectedProjectPaths } from "./protected-output-path";
 import { shareUnchanged } from "./structural-share";
@@ -114,6 +119,28 @@ function defaultPhotoSoundEffect(): ProjectManifest["photoSoundEffect"] {
     sha256: DUNES_SHUTTER_EFFECT_SHA256,
     volumePercent: 70,
   };
+}
+
+const clipsWithOwnMusic = (project: ProjectManifest) => [
+  ...project.mediaInsertions,
+  ...project.introSegments,
+  ...project.recentIntroRemovals.map((record) => record.segment),
+];
+
+/** Gives a song that is added again back to the clips that used it, unless they got other music meanwhile. */
+function restoreBgmUses(project: ProjectManifest, track: BgmTrack): number {
+  const same = (item: RemovedBgmTrack) =>
+    item.sizeBytes === track.sizeBytes && item.fileName.toLowerCase() === track.fileName.toLowerCase();
+  const usedBy = new Set((project.recentBgmRemovals ?? []).filter(same).flatMap((item) => item.usedByInstanceIds));
+  if (!usedBy.size) return 0;
+  project.recentBgmRemovals = project.recentBgmRemovals!.filter((item) => !same(item));
+  let count = 0;
+  for (const clip of clipsWithOwnMusic(project)) {
+    if (!usedBy.has(clip.id) || !clip.insertionAudio || clip.insertionAudio.bgmTrackId) continue;
+    clip.insertionAudio = { ...clip.insertionAudio, bgmTrackId: track.id };
+    count += 1;
+  }
+  return count;
 }
 
 function defaultAiStoryContext(): AiStoryContext {
@@ -516,7 +543,12 @@ function migrateProject(raw: Record<string, unknown>): ProjectManifest {
     ? (raw.bgmTracks as BgmTrack[])
         .map((original) =>
           Boolean(original.sourcePath) && !isLocalAbsolutePath(original.sourcePath)
-            ? { ...original, sourcePath: "", resolutionStatus: "NEEDS_LOCAL_FILE" as const }
+            ? {
+                ...original,
+                sourcePath: "",
+                blockedSourcePath: original.sourcePath,
+                resolutionStatus: "NEEDS_LOCAL_FILE" as const,
+              }
             : original,
         )
         .map((track) => ({
@@ -581,6 +613,14 @@ function migrateProject(raw: Record<string, unknown>): ProjectManifest {
     },
     photoSoundEffect: defaultPhotoSoundEffect(),
     bgmTracks,
+    recentBgmRemovals: Array.isArray(raw.recentBgmRemovals)
+      ? (raw.recentBgmRemovals as RemovedBgmTrack[]).filter(
+          (item) =>
+            typeof item?.fileName === "string" &&
+            Number.isFinite(item.sizeBytes) &&
+            Array.isArray(item.usedByInstanceIds),
+        )
+      : undefined,
     sourceAudioVolumePercent,
     aiStoryContext: normalizeAiStoryContext(raw.aiStoryContext),
     // Explicit key so a malformed value from ...raw is dropped rather than kept.
@@ -687,7 +727,94 @@ export interface SourceTechnicalPatch {
   metadataState?: SourceAsset["metadataState"];
   metadataError?: string;
   mediaInfo?: SourceAsset["mediaInfo"];
-  previewRange?: SourceAsset["previewRange"];
+  photoInfoVersion?: number;
+}
+
+/** A referenced file that was found at a new location. */
+export interface MediaLink {
+  id: string;
+  type: "SOURCE" | "BGM";
+  previousPath: string;
+  filePath: string;
+  sizeBytes: number;
+  fileModifiedAt: string;
+  sourceFileVersion: NonNullable<SourceAsset["sourceFileVersion"]>;
+  previewCacheKey: string;
+  /** Same size and modified time: measured metadata and reviewed subtitles stay valid. */
+  sameContent: boolean;
+}
+
+/** A replaced file may be shorter: keep the user's trims, but cut whatever now lies past its end. */
+function fitEditsToDuration(asset: SourceAsset): SourceAsset {
+  const durationMs = asset.mediaInfo?.durationMs;
+  if (asset.kind !== "VIDEO" || !durationMs) return asset;
+  const outMs = Math.min(asset.previewRange?.outMs ?? durationMs, durationMs);
+  const inMs = asset.previewRange?.inMs ?? 0;
+  const previewRange = asset.previewRange && outMs - inMs >= 100 ? { inMs, outMs } : undefined;
+  const allowed = previewRange ?? { inMs: 0, outMs: durationMs };
+  const pastEnd = (range: { endMs: number }) => range.endMs > durationMs;
+  if (
+    asset.previewRange?.outMs === previewRange?.outMs &&
+    !asset.volumeSegments?.some(pastEnd) &&
+    !asset.mainExclusionRanges?.some(pastEnd) &&
+    !asset.zoomSegments?.some(pastEnd)
+  )
+    return asset;
+  return {
+    ...asset,
+    previewRange,
+    volumeSegments: clipVolumeSegments(asset.volumeSegments ?? [], allowed).segments,
+    mainExclusionRanges: clipMainExclusionRanges(asset.mainExclusionRanges ?? [], allowed).ranges,
+    zoomSegments: clipZoomSegments(asset.zoomSegments ?? [], allowed).segments,
+  };
+}
+
+const BACKUP_INTERVAL_MS = 10 * 60_000;
+const BACKUP_KEEP_RECENT = 20;
+const BACKUP_KEEP_DAYS = 14;
+
+/** Local time, so a file name in the open dialog reads like the clock the user worked by. */
+function backupStamp(date = new Date()): string {
+  const two = (value: number) => String(value).padStart(2, "0");
+  return [
+    [date.getFullYear(), two(date.getMonth() + 1), two(date.getDate())].join("-"),
+    [two(date.getHours()), two(date.getMinutes()), two(date.getSeconds())].join("-"),
+  ].join("_");
+}
+
+/** Newest copies plus the last copy of each recent day; the rest can go. `names` start with `backupStamp`. */
+export function expiredBackups(names: readonly string[]): string[] {
+  const newestFirst = [...names].sort().reverse();
+  const keep = new Set(newestFirst.slice(0, BACKUP_KEEP_RECENT));
+  const days = new Set<string>();
+  for (const name of newestFirst) {
+    const day = name.slice(0, 10);
+    if (days.has(day) || days.size >= BACKUP_KEEP_DAYS) continue;
+    days.add(day);
+    keep.add(name);
+  }
+  return newestFirst.filter((name) => !keep.has(name));
+}
+
+async function isFile(filePath: string): Promise<boolean> {
+  return stat(filePath).then(
+    (item) => item.isFile(),
+    () => false,
+  );
+}
+
+async function isDirectory(directory: string): Promise<boolean> {
+  return stat(directory).then(
+    (item) => item.isDirectory(),
+    () => false,
+  );
+}
+
+function sameProjectContent(left: ProjectManifest, right: ProjectManifest): boolean {
+  return isDeepStrictEqual(
+    JSON.parse(JSON.stringify({ ...left, updatedAt: "" })),
+    JSON.parse(JSON.stringify({ ...right, updatedAt: "" })),
+  );
 }
 
 export class ProjectStore {
@@ -695,6 +822,10 @@ export class ProjectStore {
   private generation = 0;
   private writeChain: Promise<void> = Promise.resolve();
   private activeProjectPath?: string;
+  /** The named project file could not be read at startup (usually its drive is unplugged); edits stay in the mirror. */
+  private detached?: { filePath: string; baseUpdatedAt: string };
+  private technicalChange?: { updatedAt: string; editVersion: string };
+  private lastBackup?: { projectId: string; at: number };
   private startupRecoveryNotice?: string;
   private switchRecoveryPending = false;
   private undoStack: ProjectManifest[] = [];
@@ -704,11 +835,13 @@ export class ProjectStore {
   readonly manifestPath: string;
   readonly sessionPath: string;
   readonly switchJournalPath: string;
+  readonly backupRoot: string;
 
   constructor(private readonly dataRoot: string) {
     this.manifestPath = path.join(dataRoot, "projects", "default", "project.source-manifest.json");
     this.sessionPath = path.join(dataRoot, "projects", "active-project.json");
     this.switchJournalPath = path.join(dataRoot, "projects", "project-switch-journal.json");
+    this.backupRoot = path.join(dataRoot, "projects", "backups");
   }
 
   async initialize(): Promise<ProjectManifest> {
@@ -716,6 +849,7 @@ export class ProjectStore {
     const recoveredSwitch = await this.recoverInterruptedSwitch();
     this.switchRecoveryPending = false;
     let corruptManifestCopy: string | undefined;
+    let mirrorLoaded = false;
     try {
       const parsed: unknown = JSON.parse(await readFile(this.manifestPath, "utf8"));
       if (!looksLikeProject(parsed)) throw new Error("manifest schema 不相容");
@@ -744,6 +878,7 @@ export class ProjectStore {
             !Array.isArray(asset.zoomSegments) || asset.zoomSegments.some((segment) => !segment.enhancementPreset),
         );
       this.current = migrateProject(parsed);
+      mirrorLoaded = true;
       const demoted = demoteStaleConfirmedCues(this.current);
       if (migrated || demoted) {
         // Back up the untouched manifest before ANY rewrite, not only on a schema-number change.
@@ -768,33 +903,133 @@ export class ProjectStore {
     }
     // A broken session pointer or unreadable project file only means "no active project file".
     let reopened: { project: ProjectManifest; filePath: string } | undefined;
-    try {
-      const session = JSON.parse(await readFile(this.sessionPath, "utf8")) as { filePath?: unknown };
-      if (typeof session.filePath === "string" && session.filePath.trim()) {
-        const resolved = path.resolve(session.filePath);
-        reopened = { project: (await this.readProjectFile(resolved)).project, filePath: resolved };
+    let sessionNotice: string | undefined;
+    const session = await this.readSession();
+    this.detached = undefined;
+    this.activeProjectPath = undefined;
+    if (session) {
+      try {
+        reopened = { project: (await this.readProjectFile(session.filePath)).project, filePath: session.filePath };
+      } catch (error) {
+        if (mirrorLoaded) sessionNotice = await this.detachFromProjectFile(session, error);
       }
-    } catch {
-      reopened = undefined;
     }
     if (reopened) {
-      await this.writeProjectFile(this.manifestPath, reopened.project);
-      this.current = reopened.project;
-      this.activeProjectPath = reopened.filePath;
-    } else {
-      if (corruptManifestCopy) await this.writeProjectFile(this.manifestPath, this.current);
-      this.activeProjectPath = undefined;
-    }
+      sessionNotice = await this.adoptReopenedProject(
+        reopened,
+        mirrorLoaded ? this.current : undefined,
+        session?.baseUpdatedAt,
+      );
+    } else if (corruptManifestCopy) await this.writeProjectFile(this.manifestPath, this.current);
     this.startupRecoveryNotice = corruptManifestCopy
       ? reopened
         ? `內部專案清單已損毀，已從上次開啟的專案檔復原。損毀副本：${corruptManifestCopy}`
         : `內部專案清單已損毀，且找不到可復原的專案檔，已建立新專案。損毀副本：${corruptManifestCopy}`
-      : recoveredSwitch
-        ? "已復原上次中斷的專案切換，保留原專案。"
-        : undefined;
+      : (sessionNotice ?? (recoveredSwitch ? "已復原上次中斷的專案切換，保留原專案。" : undefined));
     this.generation += 1;
     this.clearHistory();
     return this.getProject();
+  }
+
+  private async readSession(): Promise<{ filePath: string; baseUpdatedAt?: string } | undefined> {
+    try {
+      const session = JSON.parse(await readFile(this.sessionPath, "utf8")) as Record<string, unknown> | null;
+      if (typeof session?.filePath !== "string" || !session.filePath.trim()) return undefined;
+      return {
+        filePath: path.resolve(session.filePath),
+        ...(typeof session.detachedBaseUpdatedAt === "string" ? { baseUpdatedAt: session.detachedBaseUpdatedAt } : {}),
+      };
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * Keeps working on the internal mirror while the named file is unreachable. The revision both copies still shared
+   * is recorded once, so the next start can tell which side changed instead of overwriting one with the other.
+   */
+  private async detachFromProjectFile(
+    session: { filePath: string; baseUpdatedAt?: string },
+    reason: unknown,
+  ): Promise<string> {
+    const baseUpdatedAt = session.baseUpdatedAt ?? this.current.updatedAt;
+    this.detached = { filePath: session.filePath, baseUpdatedAt };
+    if (!session.baseUpdatedAt)
+      await this.writeJsonFile(this.sessionPath, { filePath: session.filePath, detachedBaseUpdatedAt: baseUpdatedAt });
+    if (await isFile(session.filePath)) {
+      const detail = reason instanceof Error ? reason.message : String(reason);
+      return `專案檔目前無法使用：${session.filePath}（${detail}）現在開啟的是這台電腦上的同一份內容，請用「另存專案…」存成新檔。`;
+    }
+    return `找不到專案檔：${session.filePath}（可能是硬碟還沒接上）。現在開啟的是這台電腦上的同一份內容，修改會先存在這裡；接上硬碟後按「儲存專案」或重新啟動，就會寫回專案檔。`;
+  }
+
+  /** The named file is readable again: pick the side that changed, and never drop the other without a backup. */
+  private async adoptReopenedProject(
+    reopened: { project: ProjectManifest; filePath: string },
+    mirror: ProjectManifest | undefined,
+    baseUpdatedAt: string | undefined,
+  ): Promise<string | undefined> {
+    const differs = mirror !== undefined && !sameProjectContent(mirror, reopened.project);
+    const sameId = mirror?.id === reopened.project.id;
+    const mirrorChanged = differs && (baseUpdatedAt === undefined || mirror.updatedAt !== baseUpdatedAt);
+    const fileUnchanged = baseUpdatedAt !== undefined && reopened.project.updatedAt === baseUpdatedAt;
+    let notice: string | undefined;
+    if (mirror && mirrorChanged && sameId && fileUnchanged) {
+      await this.backupProject(reopened.project, "寫回前");
+      try {
+        await this.persistProject(mirror, reopened.filePath);
+      } catch (error) {
+        return this.detachFromProjectFile({ filePath: reopened.filePath, baseUpdatedAt }, error);
+      }
+      notice = `專案檔已接回，並寫入先前存在這台電腦的修改：${reopened.filePath}`;
+    } else {
+      if (mirror && mirrorChanged) {
+        const copy = await this.backupProject(mirror, "未合併");
+        if (sameId && copy && (baseUpdatedAt !== undefined || mirror.updatedAt > reopened.project.updatedAt))
+          notice = `已開啟專案檔的內容。這台電腦上另有一份不同的修改，已保留成備份「${path.basename(copy)}」，需要時用「檔案 → 從自動備份開啟…」取回。`;
+      }
+      await this.writeProjectFile(this.manifestPath, reopened.project);
+      this.current = reopened.project;
+    }
+    if (baseUpdatedAt !== undefined) await this.writeJsonFile(this.sessionPath, { filePath: reopened.filePath });
+    this.activeProjectPath = reopened.filePath;
+    return notice;
+  }
+
+  /** Best effort: a failed backup must never block the edit or the project switch it protects. */
+  private async backupProject(project: ProjectManifest, label?: string): Promise<string | undefined> {
+    if (!project.sources.length && !project.subtitleCues.length && !project.bgmTracks.length) return undefined;
+    const directory = this.backupDirectory(project.id);
+    const filePath = path.join(
+      directory,
+      `${backupStamp()}${label ? `-${label}-${randomUUID().slice(0, 4)}` : ""}.swproj`,
+    );
+    try {
+      await this.writeJsonFile(filePath, project);
+      const automatic = (await readdir(directory)).filter((name) => /^[\d_-]{19}\.swproj$/.test(name));
+      await Promise.all(expiredBackups(automatic).map((name) => rm(path.join(directory, name), { force: true })));
+      return filePath;
+    } catch (error) {
+      console.warn(`[project-store] 無法寫入自動備份：${error instanceof Error ? error.message : String(error)}`);
+      return undefined;
+    }
+  }
+
+  /** Copies the state before an edit, at most once every ten minutes per project. */
+  private async backupBeforeEdit(): Promise<void> {
+    const now = Date.now();
+    const { id } = this.current;
+    if (this.lastBackup?.projectId === id && now - this.lastBackup.at < BACKUP_INTERVAL_MS) return;
+    // An empty project or a failed write leaves no copy, so the next edit tries again.
+    if (await this.backupProject(this.current)) this.lastBackup = { projectId: id, at: now };
+  }
+
+  /** Project ids come from project files, so only a plain id may become a folder name. */
+  backupDirectory(projectId = this.current.id): string {
+    const safe = /^[A-Za-z0-9-]{1,64}$/.test(projectId)
+      ? projectId
+      : createHash("sha256").update(projectId).digest("hex").slice(0, 32);
+    return path.join(this.backupRoot, safe);
   }
 
   getProject(): ProjectManifest {
@@ -819,11 +1054,29 @@ export class ProjectStore {
       redoCount: this.redoStack.length,
     };
   }
+  /** The project file the user knows, also while it cannot be reached. */
+  private get namedFilePath(): string | undefined {
+    return this.activeProjectPath ?? this.detached?.filePath;
+  }
+  /**
+   * Changes with every edit, but not when the app only learned something about a file (its length, a new timestamp).
+   * Callers send it back to prove that they have seen the latest edits.
+   */
+  getEditVersion(): string {
+    return this.technicalChange?.updatedAt === this.current.updatedAt
+      ? this.technicalChange.editVersion
+      : this.current.updatedAt;
+  }
   getProjectFileState(): ProjectFileState {
     return {
-      filePath: this.activeProjectPath,
+      filePath: this.namedFilePath,
+      ...(this.detached && this.detached.baseUpdatedAt !== this.current.updatedAt ? { notWrittenBack: true } : {}),
       ...(this.startupRecoveryNotice ? { recoveryNotice: this.startupRecoveryNotice } : {}),
     };
+  }
+  /** Decoded copies of photos FFmpeg cannot use directly (`PhotoDecoder`). */
+  getPhotoCacheRoot(): string {
+    return path.join(this.dataRoot, "cache", "photos");
   }
   getRenderStateRoot(): string {
     return path.join(this.dataRoot, "projects", "render-state");
@@ -835,18 +1088,37 @@ export class ProjectStore {
 
   async saveProject(): Promise<ProjectFileResult> {
     const context = this.getProjectContext();
-    const filePath = this.activeProjectPath;
+    const filePath = this.namedFilePath;
     if (!filePath) throw new Error("此專案尚未命名儲存，請先使用「另存專案」。");
     const project = await this.queueProjectFileOperation(async () => {
       if (!this.isCurrentProjectContext(context)) throw new StaleProjectContextError();
       const next = { ...clone(this.current), updatedAt: new Date().toISOString() };
-      await this.persistProject(next, this.activeProjectPath);
+      if (this.detached) await this.assertCanReattach(this.detached);
+      await this.persistProject(next, filePath);
+      if (this.detached) {
+        await this.writeJsonFile(this.sessionPath, { filePath });
+        this.activeProjectPath = filePath;
+        this.detached = undefined;
+      }
       const previous = this.getProject();
       this.current = next;
       this.emitChanged(previous, next, ["SETTINGS"]);
       return this.getProject();
     });
     return { project, filePath };
+  }
+
+  /** Saving to a file that was unreachable at startup must not overwrite work someone did there meanwhile. */
+  private async assertCanReattach(detached: { filePath: string; baseUpdatedAt: string }): Promise<void> {
+    const { filePath, baseUpdatedAt } = detached;
+    if (!(await isFile(filePath))) {
+      if (await isDirectory(path.dirname(filePath))) return; // The file was moved or deleted; write it again.
+      throw new Error(`還找不到專案檔的位置：${filePath}。修改已存在這台電腦，接上硬碟後再按一次「儲存專案」。`);
+    }
+    const file = (await this.readProjectFile(filePath)).project;
+    if (file.id !== this.current.id || file.updatedAt !== baseUpdatedAt)
+      throw new Error("專案檔在別的地方被改過，沒有覆蓋它。請用「另存專案…」把目前內容存成新檔。");
+    await this.backupProject(file, "寫回前");
   }
 
   async saveProjectAs(filePath: string, projectName: string): Promise<ProjectFileResult> {
@@ -860,7 +1132,8 @@ export class ProjectStore {
       await this.assertExternalProjectPath(resolved);
       await assertOutputPathNotProtected(resolved, protectedProjectPaths(this.current));
       // Saving to a different path forks the project: output/resume and subtitle keys must not collide.
-      const fork = this.activeProjectPath !== undefined && !sameProjectFilePath(this.activeProjectPath, resolved);
+      const namedPath = this.namedFilePath;
+      const fork = namedPath !== undefined && !sameProjectFilePath(namedPath, resolved);
       const next = {
         ...clone(this.current),
         ...(fork ? { id: randomUUID(), createdAt: new Date().toISOString() } : {}),
@@ -875,6 +1148,7 @@ export class ProjectStore {
       const previous = this.getProject();
       this.current = next;
       this.activeProjectPath = resolved;
+      this.detached = undefined;
       this.generation += 1;
       this.clearHistory();
       this.emitChanged(previous, next, ["SETTINGS"]);
@@ -890,26 +1164,46 @@ export class ProjectStore {
   async newProject(): Promise<NewProjectResult> {
     const project = await this.queueProjectFileOperation(async () => {
       const next = createProject();
-      // An empty session pointer is ignored by initialize(), so a restart will not reopen the old file.
-      await this.writeJsonFilesTogether([
-        { filePath: this.manifestPath, value: next },
-        { filePath: this.sessionPath, value: {} },
-      ]);
-      const previous = this.getProject();
-      this.current = next;
-      this.activeProjectPath = undefined;
-      this.generation += 1;
-      this.clearHistory();
-      this.emitChanged(previous, next, [
-        "SOURCES",
-        "MAIN_TIMELINE",
-        "INTRO_TIMELINE",
-        "BGM",
-        "SUBTITLES",
-        "AI_CONTEXT",
-        "SETTINGS",
-      ]);
-      return this.getProject();
+      if (!this.activeProjectPath) await this.backupProject(this.current);
+      return this.replaceProject(next);
+    });
+    return { project, filePath: undefined };
+  }
+
+  /** Must run inside `queueProjectFileOperation`. Without a file the project only lives in the app until 另存. */
+  private async replaceProject(next: ProjectManifest, filePath?: string): Promise<ProjectManifest> {
+    // An empty session pointer is ignored by initialize(), so a restart will not reopen the old file.
+    await this.writeJsonFilesTogether([
+      { filePath: this.manifestPath, value: next },
+      { filePath: this.sessionPath, value: filePath ? { filePath } : {} },
+    ]);
+    const previous = this.getProject();
+    this.current = next;
+    this.activeProjectPath = filePath;
+    this.detached = undefined;
+    this.generation += 1;
+    this.clearHistory();
+    this.emitChanged(previous, next, [
+      "SOURCES",
+      "MAIN_TIMELINE",
+      "INTRO_TIMELINE",
+      "BGM",
+      "SUBTITLES",
+      "AI_CONTEXT",
+      "SETTINGS",
+    ]);
+    return this.getProject();
+  }
+
+  /**
+   * Opens a copy as an unnamed project. The named project file is not touched until the user picks 另存, so looking
+   * at an old backup can never destroy newer work.
+   */
+  async openBackup(filePath: string): Promise<NewProjectResult> {
+    const project = await this.queueProjectFileOperation(async () => {
+      const { project: opened } = await this.readProjectFile(path.resolve(filePath), true);
+      await this.backupProject(this.current);
+      return this.replaceProject(opened);
     });
     return { project, filePath: undefined };
   }
@@ -921,25 +1215,8 @@ export class ProjectStore {
       const read = await this.readProjectFile(resolved);
       const opened = read.project;
       backupPath = read.backupPath;
-      await this.writeJsonFilesTogether([
-        { filePath: this.manifestPath, value: opened },
-        { filePath: this.sessionPath, value: { filePath: resolved } },
-      ]);
-      const previous = this.getProject();
-      this.current = opened;
-      this.activeProjectPath = resolved;
-      this.generation += 1;
-      this.clearHistory();
-      this.emitChanged(previous, opened, [
-        "SOURCES",
-        "MAIN_TIMELINE",
-        "INTRO_TIMELINE",
-        "BGM",
-        "SUBTITLES",
-        "AI_CONTEXT",
-        "SETTINGS",
-      ]);
-      return this.getProject();
+      if (!this.activeProjectPath) await this.backupProject(this.current);
+      return this.replaceProject(opened, resolved);
     });
     return {
       project,
@@ -1035,8 +1312,18 @@ export class ProjectStore {
         if (expected === undefined ? actual !== undefined : !actual || !sameFileVersion(expected, actual)) return;
       }
       // An older concurrent probe failure must not downgrade already available metadata.
-      if (patch.metadataState === "FAILED" && existing.metadataState === "READY") return existing;
-      const updated = { ...existing, ...patch };
+      if (patch.metadataState === "FAILED" && existing.metadataState === "READY" && !hasOutdatedPhotoInfo(existing))
+        return existing;
+      const updated = fitEditsToDuration({ ...existing, ...patch });
+      if (Object.hasOwn(patch, "mediaInfo")) {
+        const before = hasOutdatedPhotoInfo(existing)
+          ? (existing.mediaInfoBefore ?? existing.mediaInfo)
+          : existing.mediaInfoBefore;
+        // Another file at the same place starts without a past.
+        if (updated.mediaInfo && before && !isDeepStrictEqual(before, updated.mediaInfo))
+          updated.mediaInfoBefore = before;
+        else delete updated.mediaInfoBefore;
+      }
       project.sources[index] = updated;
       const changedSource =
         existing.sizeBytes !== updated.sizeBytes ||
@@ -1044,7 +1331,7 @@ export class ProjectStore {
         Boolean(
           existing.sourceFileVersion &&
           updated.sourceFileVersion &&
-          !sameFileVersion(existing.sourceFileVersion, updated.sourceFileVersion),
+          !sameFileContent(existing.sourceFileVersion, updated.sourceFileVersion),
         );
       const changedDuration =
         existing.kind === "VIDEO" &&
@@ -1076,8 +1363,64 @@ export class ProjectStore {
       context,
       undefined,
       patchSnapshot,
+      true,
     );
     return patched;
+  }
+
+  /** Points media at its new location. Like a probe result this is a disk fact, so undo does not bring back the old path. */
+  async relinkMedia(links: readonly MediaLink[], context: ProjectContext): Promise<ProjectManifest> {
+    const sources = new Map(links.filter((link) => link.type === "SOURCE").map((link) => [link.id, link]));
+    const music = new Map(links.filter((link) => link.type === "BGM").map((link) => [link.id, link]));
+    const relink = (project: ProjectManifest) => {
+      const changed: string[] = [];
+      project.sources = project.sources.map((asset) => {
+        const link = sources.get(asset.id);
+        if (!link || (asset.sourcePath || asset.blockedSourcePath || "") !== link.previousPath) return asset;
+        if (!link.sameContent) changed.push(asset.id);
+        const { blockedSourcePath: _blocked, ...rest } = asset;
+        return {
+          ...rest,
+          sourcePath: link.filePath,
+          fileName: path.basename(link.filePath),
+          extension: path.extname(link.filePath).toLowerCase(),
+          sizeBytes: link.sizeBytes,
+          fileModifiedAt: link.fileModifiedAt,
+          sourceFileVersion: link.sourceFileVersion,
+          previewCacheKey: link.previewCacheKey,
+          ...(link.sameContent && asset.metadataState === "READY"
+            ? {}
+            : {
+                metadataState: "PENDING" as const,
+                metadataError: undefined,
+                mediaInfo: undefined,
+                mediaInfoBefore: undefined,
+              }),
+        };
+      });
+      project.bgmTracks = project.bgmTracks.map((track) => {
+        const link = music.get(track.id);
+        if (!link || (track.sourcePath || track.blockedSourcePath || "") !== link.previousPath) return track;
+        const { blockedSourcePath: _blocked, ...rest } = track;
+        return {
+          ...rest,
+          sourcePath: link.filePath,
+          fileName: path.basename(link.filePath),
+          resolutionStatus: "READY" as const,
+        };
+      });
+      // Other footage may not match the reviewed subtitles any more.
+      const affectsIntro = project.introSegments.some((item) => changed.includes(item.assetId));
+      const affectsMain = changed.some(
+        (id) =>
+          project.timelineOrder.includes(id) || project.mediaInsertions.some((item) => item.insertedAssetId === id),
+      );
+      if (affectsMain || affectsIntro) {
+        this.bumpTimeline(project, affectsMain && affectsIntro ? "BOTH" : affectsMain ? "MAIN" : "INTRO");
+        demoteStaleConfirmedCues(project);
+      }
+    };
+    return this.mutate(relink, false, context, undefined, relink);
   }
 
   async updateAsset(asset: SourceAsset): Promise<SourceAsset> {
@@ -1274,7 +1617,13 @@ export class ProjectStore {
       )
         throw new Error("裁切範圍必須位於影片內，且至少保留 0.1 秒。");
       const previewRange = { inMs: normalizedIn, outMs: normalizedOut };
-      const clipped = clipVolumeSegments(asset.volumeSegments ?? [], previewRange);
+      // One volume for the whole clip stays that way when the clip gets longer or shorter.
+      const [volume, ...others] = asset.volumeSegments ?? [];
+      const previousRange = asset.previewRange ?? { inMs: 0, outMs: durationMs };
+      const clipped =
+        volume && !others.length && volume.startMs <= previousRange.inMs && volume.endMs >= previousRange.outMs
+          ? { segments: [{ ...volume, startMs: normalizedIn, endMs: normalizedOut }], adjustedCount: 0 }
+          : clipVolumeSegments(asset.volumeSegments ?? [], previewRange);
       const clippedExclusions = clipMainExclusionRanges(asset.mainExclusionRanges ?? [], previewRange);
       const clippedZooms = clipZoomSegments(asset.zoomSegments ?? [], previewRange);
       const updated = {
@@ -1660,6 +2009,65 @@ export class ProjectStore {
     });
   }
 
+  /**
+   * Uses the same file once more in the film. Without `splitAtMs` the clip is repeated with its settings; with it
+   * (a time in the source video) the clip is cut in two and everything after the cut belongs to the new clip.
+   * The copy is a source of its own, so trims, volume, order and undo work as for any other clip.
+   */
+  async copyTimelineAsset(assetId: string, splitAtMs?: number): Promise<ClipCopyResult> {
+    const copyId = createHash("sha256").update(randomUUID()).digest("hex");
+    const project = await this.mutate((project) => {
+      const previous = clone(project);
+      const index = project.sources.findIndex((item) => item.id === assetId);
+      const position = project.timelineOrder.indexOf(assetId);
+      if (index < 0 || position < 0) throw new Error("只能複製或分割已排在正片中的片段。");
+      const asset = project.sources[index];
+      const copy: SourceAsset = { ...clone(asset), id: copyId, addedAt: new Date().toISOString() };
+      if (splitAtMs !== undefined) {
+        const durationMs = asset.mediaInfo?.durationMs;
+        if (asset.kind !== "VIDEO" || !durationMs) throw new Error("影片時長尚未就緒，無法分割。");
+        const cut = Math.round(splitAtMs);
+        const range = asset.previewRange ?? { inMs: 0, outMs: durationMs };
+        if (!Number.isFinite(splitAtMs) || cut <= range.inMs || cut >= range.outMs)
+          throw new Error("分割點必須在這個片段使用的範圍內。");
+        const part = (source: SourceAsset, previewRange: PreviewRange): SourceAsset => ({
+          ...source,
+          previewRange,
+          volumeSegments: clipVolumeSegments(source.volumeSegments ?? [], previewRange).segments,
+          mainExclusionRanges: clipMainExclusionRanges(source.mainExclusionRanges ?? [], previewRange).ranges,
+          zoomSegments: clipZoomSegments(source.zoomSegments ?? [], previewRange).segments,
+        });
+        const first = part(asset, { inMs: range.inMs, outMs: cut });
+        const second = part(copy, { inMs: cut, outMs: range.outMs });
+        const transitionMs = (project.timelineTransitionSeconds ?? 0.3) * 1000;
+        for (const half of [first, second])
+          if (
+            !retainedRangesForAsset(half).some((item) => !isTooShortForTransition(item.outMs - item.inMs, transitionMs))
+          )
+            throw new Error("分割點太靠近片段的頭或尾，分出來的一段會太短。");
+        project.sources[index] = first;
+        project.sources.splice(index + 1, 0, second);
+        for (const insertion of project.mediaInsertions) {
+          if (insertion.anchorVideoAssetId !== assetId) continue;
+          if (insertion.atMs >= cut) insertion.anchorVideoAssetId = copyId;
+          try {
+            validateMediaInsertion(insertion, project.sources, project.mediaInsertions, insertion.id);
+          } catch {
+            throw new Error("分割點離安插的照片或影片太近，請至少相隔 0.75 秒。");
+          }
+        }
+        this.resequenceMediaInsertions(project, assetId);
+        this.resequenceMediaInsertions(project, copyId);
+      } else project.sources.splice(index + 1, 0, copy);
+      project.timelineOrder.splice(position + 1, 0, copyId);
+      this.bumpTimeline(project);
+      this.syncTimelineSubtitles(previous, project, ["MAIN"], (id, sourceMs) =>
+        splitAtMs !== undefined && id === assetId && sourceMs >= Math.round(splitAtMs) ? copyId : id,
+      );
+    });
+    return { project, assetId: copyId };
+  }
+
   async setTimelineTransitionSeconds(seconds: TransitionDurationSec): Promise<ProjectManifest> {
     return this.mutate((project) => {
       if (seconds !== 0.3 && seconds !== 0.5 && seconds !== 0.7) throw new Error("疊化秒數無效。");
@@ -1698,8 +2106,9 @@ export class ProjectStore {
     tracks: BgmTrack[],
     context?: ProjectContext,
     signal?: AbortSignal,
-  ): Promise<{ project: ProjectManifest; addedCount: number; duplicateUrls: string[] }> {
+  ): Promise<{ project: ProjectManifest; addedCount: number; restoredUseCount: number; duplicateUrls: string[] }> {
     let addedCount = 0;
+    let restoredUseCount = 0;
     const duplicateUrls: string[] = [];
     const project = await this.mutate(
       (draft) => {
@@ -1714,6 +2123,7 @@ export class ProjectStore {
           draft.bgmTracks.push(validateBgmTrack({ ...track, timelineInMs: cursor, timelineOutMs: cursor + span }));
           cursor += span;
           if (track.sourceUrl) existingUrls.add(track.sourceUrl);
+          restoredUseCount += restoreBgmUses(draft, track);
           addedCount++;
         }
       },
@@ -1721,7 +2131,7 @@ export class ProjectStore {
       context,
       signal,
     );
-    return { project, addedCount, duplicateUrls };
+    return { project, addedCount, restoredUseCount, duplicateUrls };
   }
 
   async resolveBgmTrack(
@@ -1779,15 +2189,18 @@ export class ProjectStore {
   }
   async removeBgmTrack(trackId: string): Promise<ProjectManifest> {
     return this.mutate((project) => {
+      const removed = project.bgmTracks.find((track) => track.id === trackId);
       project.bgmTracks = project.bgmTracks.filter((track) => track.id !== trackId);
       // Clear references in the same history transaction as the deletion, not on the next reopen.
-      for (const occurrence of [
-        ...project.mediaInsertions,
-        ...project.introSegments,
-        ...project.recentIntroRemovals.map((record) => record.segment),
-      ]) {
-        if (occurrence.insertionAudio?.bgmTrackId === trackId)
-          occurrence.insertionAudio = { ...occurrence.insertionAudio, bgmTrackId: undefined };
+      const usedByInstanceIds: string[] = [];
+      for (const occurrence of clipsWithOwnMusic(project)) {
+        if (occurrence.insertionAudio?.bgmTrackId !== trackId) continue;
+        occurrence.insertionAudio = { ...occurrence.insertionAudio, bgmTrackId: undefined };
+        usedByInstanceIds.push(occurrence.id);
+      }
+      if (removed && usedByInstanceIds.length) {
+        const { fileName, sizeBytes } = removed;
+        project.recentBgmRemovals = [...(project.recentBgmRemovals ?? []), { fileName, sizeBytes, usedByInstanceIds }];
       }
     });
   }
@@ -2069,8 +2482,9 @@ export class ProjectStore {
     previous: ProjectManifest,
     project: ProjectManifest,
     scopes: SubtitleTimelineScope[],
+    movedTo?: MovedSource,
   ): void {
-    const result = syncSubtitlesToTimeline(previous, project, scopes);
+    const result = syncSubtitlesToTimeline(previous, project, scopes, undefined, undefined, movedTo);
     project.subtitleCues = result.cues;
     if (scopes.includes("MAIN") && result.fullyMapped.MAIN)
       project.mainSubtitleReviewRevision = project.mainTimelineRevision ?? project.timelineRevision;
@@ -2142,7 +2556,7 @@ export class ProjectStore {
       updatedAt: next.updatedAt,
       changedSections: sections,
       project: clone(next),
-      filePath: this.activeProjectPath,
+      filePath: this.namedFilePath,
     };
     // The file and in-memory state are already committed. A subscriber must not
     // turn a successful edit into an error or prevent remaining listeners from updating.
@@ -2206,6 +2620,7 @@ export class ProjectStore {
     context?: ProjectContext,
     signal?: AbortSignal,
     rebaseHistory?: (snapshot: ProjectManifest) => unknown,
+    technical = false,
   ): Promise<ProjectManifest> {
     let result!: ProjectManifest;
     const operation = this.writeChain.then(async () => {
@@ -2230,6 +2645,7 @@ export class ProjectStore {
       }
       next.updatedAt = new Date().toISOString();
       await this.persistProject(next);
+      if (technical) this.technicalChange = { updatedAt: next.updatedAt, editVersion: this.getEditVersion() };
       if (recordHistory) {
         this.undoStack.push(previous);
         if (this.undoStack.length > this.historyLimit) this.undoStack.shift();
@@ -2299,6 +2715,9 @@ export class ProjectStore {
 
   /** The app's mirrors and journal are not independently named projects. */
   private async assertExternalProjectPath(filePath: string): Promise<void> {
+    const insideBackups = path.relative(this.backupRoot, path.resolve(filePath));
+    if (insideBackups && !insideBackups.startsWith("..") && !path.isAbsolute(insideBackups))
+      throw new Error("這是自動備份，請改用「檔案 → 從自動備份開啟…」，再另存成專案檔。");
     await assertOutputPathNotProtected(filePath, [
       { label: "內部專案清單", path: this.manifestPath },
       { label: "內部工作階段記錄", path: this.sessionPath },
@@ -2306,8 +2725,11 @@ export class ProjectStore {
     ]);
   }
 
-  private async readProjectFile(filePath: string): Promise<{ project: ProjectManifest; backupPath?: string }> {
-    await this.assertExternalProjectPath(filePath);
+  private async readProjectFile(
+    filePath: string,
+    allowBackup = false,
+  ): Promise<{ project: ProjectManifest; backupPath?: string }> {
+    if (!allowBackup) await this.assertExternalProjectPath(filePath);
     let parsed: unknown;
     try {
       parsed = JSON.parse(await readFile(filePath, "utf8"));
@@ -2330,6 +2752,7 @@ export class ProjectStore {
       await this.assertExternalProjectPath(explicitPath);
       await assertOutputPathNotProtected(explicitPath, protectedProjectPaths(project));
     }
+    await this.backupBeforeEdit();
     const writes = explicitPath ? [{ filePath: explicitPath, value: project }] : [];
     await this.writeJsonFilesTogether([...writes, { filePath: this.manifestPath, value: project }]);
   }
@@ -2379,12 +2802,15 @@ export class ProjectStore {
     )
       throw new Error("專案切換復原記錄包含未預期的檔案，未改動任何專案檔。");
     // Refuse to overwrite a file changed independently since the interrupted transaction.
+    const recoverable: typeof journal = [];
     for (const entry of journal) {
       const current = (await readTextIfExists(entry.filePath)) ?? null;
-      if (current !== entry.previous && current !== entry.next)
-        throw new Error(`專案切換復原時發現外部修改，已保留檔案：${entry.filePath}`);
+      if (current === entry.previous || current === entry.next) recoverable.push(entry);
+      // The user's own file: its drive is unplugged, or it was edited elsewhere. Leave it alone and roll back only
+      // the internal copies; initialize() then compares both sides. Throwing here left the app without a window.
+      else if (entry !== external) throw new Error(`專案切換復原時發現外部修改，已保留檔案：${entry.filePath}`);
     }
-    for (const entry of [...journal].reverse()) {
+    for (const entry of recoverable.reverse()) {
       const current = (await readTextIfExists(entry.filePath)) ?? null;
       if (current === entry.previous) continue;
       if (entry.previous === null) await rm(entry.filePath, { force: true });

@@ -1,6 +1,6 @@
 import { YoutubeAutoUploadCountdown } from "./YoutubeAutoUploadCountdown";
 import { CompleteFooterActions } from "./CompleteFooterActions";
-import type { ConcatRenderResult, YoutubeHandoffMode } from "../../../shared/domain";
+import type { ConcatRenderResult, YoutubeHandoffMode, UserPreferences } from "../../../shared/domain";
 import { formatBytes, formatDuration, formatRenderClock } from "../../format";
 import { RESOLUTION_LABELS, SUBTITLE_LANGUAGES } from "./constants";
 import type { RenderItem } from "./render-plan";
@@ -20,7 +20,7 @@ export interface RenderCompletePanelProps {
   setYoutubeFullAutoUploadEnabled: Dispatch<SetStateAction<boolean>>;
   setAutoUploadStatus: Dispatch<SetStateAction<"DISABLED" | "ARMED" | "COUNTING" | "CANCELLED" | "OPENED">>;
   setUploadCountdownSeconds: Dispatch<SetStateAction<number | undefined>>;
-  rememberRenderDefaults: (update: any) => void;
+  rememberRenderDefaults: (update: Partial<UserPreferences["renderDefaults"]>) => void;
   outputOpenError: string | undefined;
   platformHandoffNotice: string | undefined;
   setOutputOpenError: Dispatch<SetStateAction<string | undefined>>;
@@ -77,8 +77,13 @@ export function RenderCompletePanel({
           ? `已在取消位置安全寫完 MPEG-4 尾端並驗證可播放；成品較原計畫短（原計畫 ${formatDuration(result.plannedDurationMs)}）。`
           : isClip
             ? "已從最高品質來源重新編碼固定時間段，並套用已保存的局部放大；未使用代理作為輸出來源。"
-            : `已依目前順序串連 ${renderItems.length} 個${isIntro ? "建議片段" : "影片／照片片段"}${result.includedIntroSegmentCount ? `，前方包含 ${result.includedIntroSegmentCount} 段已確認片頭${result.mainStartCardDurationSeconds ? `及 ${result.mainStartCardDurationSeconds} 秒正片開始提示頁` : ""}` : ""}，交接處套用 ${result.transitionSeconds} 秒疊化${result.photoShutterAppliedCount ? `，${result.photoShutterAppliedCount} 次照片出現已加入沙丘快門聲` : ""}${result.bgmAppliedCount ? `，並在${result.bgmScopesApplied?.intro && result.bgmScopesApplied?.main ? "片頭與正片" : result.bgmScopesApplied?.intro ? "片頭" : "正片"}混入 ${result.bgmAppliedCount} 首配樂` : ""}${result.autoDubClipCount ? `，其中 ${result.autoDubClipCount} 個無聲片段已自動鋪上第一首配樂` : ""}。`}
+            : `已依目前順序串連 ${renderItems.length} 個${isIntro ? "建議片段" : "影片／照片片段"}${result.includedIntroSegmentCount ? `，前方包含 ${result.includedIntroSegmentCount} 段已確認片頭${result.mainStartCardDurationSeconds ? `及 ${result.mainStartCardDurationSeconds} 秒正片開始提示頁` : ""}` : ""}，交接處套用 ${result.transitionSeconds} 秒疊化${result.photoShutterAppliedCount ? `，${result.photoShutterAppliedCount} 次照片出現已加入拍照音效` : ""}${result.bgmAppliedCount ? `，並在${result.bgmScopesApplied?.intro && result.bgmScopesApplied?.main ? "片頭與正片" : result.bgmScopesApplied?.intro ? "片頭" : "正片"}混入 ${result.bgmAppliedCount} 首配樂` : ""}${result.autoDubClipCount ? `，其中 ${result.autoDubClipCount} 個無聲片段已自動鋪上第一首配樂` : ""}。`}
       </p>
+      {result.photoShutterMissingCount ? (
+        <p className="notice warning" role="alert">
+          有 {result.photoShutterMissingCount} 次照片出現沒有拍照聲，因為找不到音效檔。選好音效檔後再輸出一次就會有。
+        </p>
+      ) : null}
       {result.historyWarning && (
         <p className="notice error" role="alert">
           {result.historyWarning}
@@ -96,8 +101,8 @@ export function RenderCompletePanel({
       ) : null}
       {result.audioProtectionApplied && (
         <p className="inline-notice">
-          已套用本機人聲／突發聲保護、平滑壓低包絡線、Compressor 與 {result.audioPeakCeilingDb ?? -1} dB Peak
-          Ceiling；請播放完成檔人工確認保留的環境聲是否自然。
+          {result.aiVoiceApplied ? "已用本機 AI 降低人聲，並套用" : "已套用本機人聲／突發聲保護設定、"}Compressor 與{" "}
+          {result.audioPeakCeilingDb ?? -1} dB Peak Ceiling；請播放完成檔人工確認保留的環境聲是否自然。
         </p>
       )}
       {result.audioProcessing && (

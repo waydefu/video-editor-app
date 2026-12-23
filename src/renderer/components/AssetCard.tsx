@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState } from "react";
-import { DEFAULT_IMAGE_DURATION_MS, type SourceAsset, type ViewMode } from "../../shared/domain";
+import { DEFAULT_IMAGE_DURATION_MS, type PreviewRange, type SourceAsset, type ViewMode } from "../../shared/domain";
 import { retainedDurationMs } from "../../shared/editing-rules";
 import { filenameDisplayPriority } from "../filename-display";
 import { formatBytes, formatDuration } from "../format";
@@ -14,6 +14,7 @@ import {
   IconVolumeOff,
 } from "../ui/icons";
 import { userErrorMessage } from "../user-error";
+import { DualRange } from "./ClipRangeControl";
 
 export type AssetCardInsertion = import("../../shared/domain").MediaInsertion & {
   insertedFileName: string;
@@ -44,6 +45,10 @@ interface AssetCardProps {
   onGridDragStart(assetId: string): void;
   onGridDragEnter(assetId: string): void;
   onGridDragEnd(): void;
+  /** A trim handle moved: show that moment of the source. */
+  onTrimPreview(assetId: string, sourceMs: number): void;
+  /** Resolves false when the range was refused. */
+  onTrim(assetId: string, range: PreviewRange): Promise<boolean>;
 }
 
 /** "4K" / "1080p" style label; undefined while metadata is not read yet. */
@@ -76,16 +81,16 @@ function AssetCardImpl({
   onGridDragStart,
   onGridDragEnter,
   onGridDragEnd,
+  onTrimPreview,
+  onTrim,
 }: AssetCardProps) {
   const rootRef = useRef<HTMLElement>(null);
   const [visible, setVisible] = useState(false);
   const [thumbnailUrl, setThumbnailUrl] = useState<string>();
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(true);
-  const dragHoldTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const dragArmedRef = useRef(false);
-  const suppressClickRef = useRef(false);
-  const [dragArmed, setDragArmed] = useState(false);
+  /** The trim handles and the menu sit on a draggable card; pressing them must not pick up the card. */
+  const pressedControl = useRef(false);
   const isList = viewMode === "LIST";
 
   useEffect(() => {
@@ -101,57 +106,14 @@ function AssetCardImpl({
     return () => observer.disconnect();
   }, []);
 
-  useEffect(
-    () => () => {
-      if (dragHoldTimerRef.current) clearTimeout(dragHoldTimerRef.current);
-    },
-    [],
-  );
-
-  const clearDragHold = () => {
-    if (dragHoldTimerRef.current) clearTimeout(dragHoldTimerRef.current);
-    dragHoldTimerRef.current = undefined;
-  };
-
-  const armDragAfterHold = (event: React.PointerEvent<HTMLElement>) => {
-    if (isList || event.button !== 0) return;
-    const target = event.target as HTMLElement;
-    const interactive = target.closest("button, input, select, textarea, video, a");
-    if (interactive && !interactive.classList.contains("drag-sort-hint")) return;
-    clearDragHold();
-    dragHoldTimerRef.current = setTimeout(() => {
-      dragArmedRef.current = true;
-      suppressClickRef.current = true;
-      setDragArmed(true);
-    }, 280);
-  };
-
-  const disarmDrag = () => {
-    clearDragHold();
-    if (!dragging) {
-      dragArmedRef.current = false;
-      setDragArmed(false);
-    }
-  };
-
   const startDrag = (event: React.DragEvent<HTMLElement>) => {
-    if (isList || !dragArmedRef.current) {
+    if (isList || pressedControl.current) {
       event.preventDefault();
       return;
     }
     event.dataTransfer.effectAllowed = "move";
     event.dataTransfer.setData("text/plain", asset.id);
     onGridDragStart(asset.id);
-  };
-
-  const endDrag = () => {
-    clearDragHold();
-    dragArmedRef.current = false;
-    setDragArmed(false);
-    onGridDragEnd();
-    setTimeout(() => {
-      suppressClickRef.current = false;
-    }, 0);
   };
 
   useEffect(() => {
@@ -173,6 +135,7 @@ function AssetCardImpl({
         setThumbnailUrl(preview.url);
       })
       .catch((reason: unknown) => {
+        completed = true;
         if (!active || (reason instanceof Error && reason.name === "AbortError")) return;
         setError(userErrorMessage(reason));
       })
@@ -196,6 +159,9 @@ function AssetCardImpl({
       : formatDuration(durationMs)
     : `${(asset.imageDurationMs ?? DEFAULT_IMAGE_DURATION_MS) / 1000} 秒`;
   const range = asset.previewRange;
+  const stored = range ?? { inMs: 0, outMs: durationMs ?? 0 };
+  const [trim, setTrim] = useState(stored);
+  useEffect(() => setTrim(stored), [stored.inMs, stored.outMs]);
   const rangeTrimmed = Boolean(range && durationMs && (range.inMs > 0 || range.outMs < durationMs));
   const hasClipEdits = rangeTrimmed || Boolean(asset.mainExclusionRanges?.length || asset.zoomSegments?.length);
   const originalOff = asset.mainAudioGates?.original === false;
@@ -257,16 +223,17 @@ function AssetCardImpl({
   return (
     <article
       ref={rootRef}
-      className={`asset-card ${isList ? "is-list" : ""} ${selected ? "is-selected" : ""} ${dragArmed ? "is-drag-armed" : ""} ${dragging ? "is-dragging" : ""} ${dragTarget ? "is-drag-target" : ""}`}
+      className={`asset-card ${isList ? "is-list" : ""} ${selected ? "is-selected" : ""} ${dragging ? "is-dragging" : ""} ${dragTarget ? "is-drag-target" : ""}`}
       aria-label={`${isVideo ? "影片" : "照片"} ${asset.fileName}，順序 ${index + 1}`}
       aria-current={selected ? "true" : undefined}
       aria-grabbed={dragging}
       data-asset-id={asset.id}
       tabIndex={tabbable ? 0 : -1}
       draggable={!isList}
-      onPointerDownCapture={armDragAfterHold}
-      onPointerUpCapture={disarmDrag}
-      onPointerCancel={disarmDrag}
+      onPointerDownCapture={(event) => {
+        const control = (event.target as HTMLElement).closest("input, .dual-range, .card-menu");
+        pressedControl.current = Boolean(control);
+      }}
       onDragStart={startDrag}
       onDragEnter={(event) => {
         if (!isList) {
@@ -282,19 +249,12 @@ function AssetCardImpl({
       }}
       onDrop={(event) => {
         event.preventDefault();
-        endDrag();
+        onGridDragEnd();
       }}
-      onDragEnd={endDrag}
-      onClickCapture={(event) => {
-        if (suppressClickRef.current) {
-          event.preventDefault();
-          event.stopPropagation();
-          suppressClickRef.current = false;
-        }
-      }}
+      onDragEnd={onGridDragEnd}
       onClick={() => onSelect(asset.id)}
       onKeyDown={(event) => {
-        if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
+        if (event.target === event.currentTarget && (event.key === "Enter" || (event.key === " " && !selected))) {
           event.preventDefault();
           onSelect(asset.id);
         }
@@ -316,9 +276,8 @@ function AssetCardImpl({
           <div className="thumb-frame">
             {thumb}
             <span className="sequence-number">{String(index + 1).padStart(2, "0")}</span>
-            <span className={`drag-sort-hint ${dragArmed ? "is-armed" : ""}`} title="拖曳調整順序">
+            <span className="drag-sort-hint" title="拖曳調整順序">
               <IconGrip />
-              {dragArmed && "放開排序"}
             </span>
             <span className="duration-chip">{duration}</span>
             {isVideo && (
@@ -345,17 +304,25 @@ function AssetCardImpl({
                 triggerClassName="card-menu-button"
               />
             </span>
-            {rangeTrimmed && range && durationMs ? (
-              <span className="card-range" aria-hidden="true">
-                <i
-                  style={{
-                    left: `${(range.inMs / durationMs) * 100}%`,
-                    width: `${((range.outMs - range.inMs) / durationMs) * 100}%`,
-                  }}
-                />
-              </span>
-            ) : null}
           </div>
+          {isVideo && durationMs ? (
+            <div className="card-trim" onClick={(event) => event.stopPropagation()}>
+              <DualRange
+                durationMs={durationMs}
+                range={trim}
+                label={`${asset.fileName} `}
+                tabIndex={tabbable ? 0 : -1}
+                onChange={(next, changed) => {
+                  setTrim(next);
+                  onTrimPreview(asset.id, changed === "IN" ? next.inMs : Math.max(next.inMs, next.outMs - 100));
+                }}
+                onCommit={(next) => {
+                  if (next.inMs !== stored.inMs || next.outMs !== stored.outMs)
+                    void onTrim(asset.id, next).then((saved) => saved || setTrim(stored));
+                }}
+              />
+            </div>
+          ) : null}
           <div className="asset-body">
             <div className="asset-heading">
               <span className={`kind-dot ${isVideo ? "" : "image"}`} aria-hidden="true" />

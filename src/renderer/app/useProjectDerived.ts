@@ -2,7 +2,8 @@ import { useMemo } from "react";
 import type { ProjectManifest, SourceAsset, UserPreferences } from "../../shared/domain";
 import { mainRenderSelections } from "../../shared/editing-rules";
 import { buildTimelinePlan } from "../../shared/timeline-plan";
-import { buildInsertionDataByAsset, computeAssetOutputRanges, computeGridOutputOffsetMs } from "./selectors";
+import { buildTimelineOverview } from "../film/film-model";
+import { buildInsertionDataByAsset, computeAssetOutputRanges } from "./selectors";
 
 interface DerivedOptions {
   project: ProjectManifest | undefined;
@@ -50,13 +51,12 @@ export function useProjectDerived({
       project ? buildTimelinePlan(project, { transitionSeconds: project.timelineTransitionSeconds }).durationMs : 0,
     [project],
   );
-  const gridOutputOffsetMs = useMemo(
-    () => computeGridOutputOffsetMs(project, renderDefaults),
-    [project, renderDefaults],
-  );
+  /** The film as it will be put out; the player, the timeline and the times on the clips all read this one. */
+  const film = useMemo(() => project && buildTimelineOverview(project, renderDefaults), [project, renderDefaults]);
+  const mainStartMs = film?.introMs ?? 0;
   const assetOutputRanges = useMemo(
-    () => computeAssetOutputRanges(project, showGridOutputTimes, gridOutputIncludeIntro, gridOutputOffsetMs),
-    [project, showGridOutputTimes, gridOutputIncludeIntro, gridOutputOffsetMs],
+    () => computeAssetOutputRanges(project, showGridOutputTimes, gridOutputIncludeIntro, mainStartMs),
+    [project, showGridOutputTimes, gridOutputIncludeIntro, mainStartMs],
   );
 
   return {
@@ -67,6 +67,7 @@ export function useProjectDerived({
     sortedVideos,
     mainClips,
     timelineDurationMs,
+    film,
     assetOutputRanges,
   };
 }

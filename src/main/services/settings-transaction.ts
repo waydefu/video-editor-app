@@ -1,8 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { open, readFile, rm } from "node:fs/promises";
-import { finalizePartialOutput } from "./atomic-output";
+import { finalizePartialOutput, writeFileAtomically } from "./atomic-output";
 
 type WriteJson = (filePath: string, value: unknown) => Promise<void>;
+
+export const writeSettingsJson: WriteJson = (filePath, value) =>
+  writeFileAtomically(filePath, `${JSON.stringify(value, null, 2)}\n`);
 
 interface Snapshot {
   schemaVersion: 1;
@@ -29,12 +32,13 @@ async function publishJournal(filePath: string, snapshot: Snapshot): Promise<voi
 /** A pending journal is authoritative; malformed journals are never discarded. */
 export class SettingsTransaction {
   readonly journalPath: string;
+  private writes: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly settingsPath: string,
     private readonly credentialsPath: string,
     private readonly validate: (settings: unknown, credentials: unknown) => boolean,
-    private readonly writeJson: WriteJson,
+    private readonly writeJson: WriteJson = writeSettingsJson,
   ) {
     this.journalPath = `${credentialsPath}.transaction.json`;
   }
@@ -66,5 +70,30 @@ export class SettingsTransaction {
       // Commit already succeeded; the encrypted journal is the recovery source.
       console.warn("設定交易已提交，舊格式副本將於下次啟動或儲存時復原。", error);
     }
+  }
+
+  /**
+   * Runs one change at a time. The state in memory keeps its old value until the change is stored, so a failed save
+   * or a rejected change leaves everything as it was.
+   */
+  async update<State extends { settings: unknown; credentials: unknown }>(
+    read: () => State,
+    write: (state: State) => void,
+    change: () => void,
+  ): Promise<void> {
+    const operation = this.writes.then(async () => {
+      const previous = structuredClone(read());
+      let next: State;
+      try {
+        change();
+        next = read();
+      } finally {
+        write(previous);
+      }
+      await this.commit(next.settings, next.credentials);
+      write(next);
+    });
+    this.writes = operation.catch(() => undefined);
+    await operation;
   }
 }

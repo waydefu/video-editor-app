@@ -1,3 +1,4 @@
+import type { UserPreferences } from "../../../shared/domain";
 import type { Dispatch, SetStateAction } from "react";
 
 export interface WatermarkSettingProps {
@@ -5,7 +6,7 @@ export interface WatermarkSettingProps {
   includeWatermark: boolean;
   rendering: boolean;
   setIncludeWatermark: Dispatch<SetStateAction<boolean>>;
-  rememberRenderDefaults: (update: any) => void;
+  rememberRenderDefaults: (update: Partial<UserPreferences["renderDefaults"]>) => void;
 }
 
 export function WatermarkSetting({

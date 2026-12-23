@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import type { ConcatRenderEstimate, ConcatRenderRequest, OutputSelection } from "../../../shared/domain";
-import { remoteModeWarnings, remoteWarningPrompt } from "./render-plan";
+import { remoteWarningPrompt, selectedModeEstimate } from "./render-plan";
 import type { RenderResourceProfile } from "./render-plan";
 import { userErrorMessage } from "../../user-error";
 import { useConfirm } from "../../ui/ConfirmProvider";
@@ -51,15 +51,15 @@ export function useRemoteRenderPreparation({
       return;
     }
     if (isMain && prependIntro && !mainStartCardConfirmed) {
-      setError("請先確認正片開始提示頁，再開放 iPhone 遠端啟動。");
+      setError("請先確認正片開始提示頁，再開放手機啟動。");
       setShowMainStartCard(true);
       return;
     }
-    const warnings = remoteModeWarnings(renderEstimate, resourceProfile);
+    const warnings = renderEstimate && selectedModeEstimate(renderEstimate, resourceProfile).warnings;
     if (
       warnings?.length &&
       !(await confirm({
-        title: "準備 iPhone 遠端啟動",
+        title: "準備手機遠端啟動",
         message: remoteWarningPrompt(warnings),
         confirmLabel: "準備遠端啟動",
         cancelLabel: "先返回",

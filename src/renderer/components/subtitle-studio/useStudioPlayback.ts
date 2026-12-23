@@ -1,12 +1,7 @@
 import { buildOverlayStyle } from "./cue-operations";
 import { cueScope } from "./helpers";
 import { projectClockToSourceMs, sourceTimeToProjectClockMs } from "../../subtitle-playback";
-import {
-  resolveSubtitleCuePosition,
-  subtitleFrameFontSize,
-  subtitleFrameOutlineWidth,
-  subtitleFrameShadowSize,
-} from "../../../shared/subtitle-text";
+import { resolveSubtitleCuePosition } from "../../../shared/subtitle-text";
 import type { useStudioState } from "./useStudioState";
 import type { SubtitleStudioProps } from "./types";
 

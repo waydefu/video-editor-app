@@ -8,16 +8,26 @@ const require = createRequire(import.meta.url);
 const appRoot = fileURLToPath(new URL("..", import.meta.url));
 const typescriptPackage = require.resolve("typescript/package.json");
 const tscBin = join(dirname(typescriptPackage), require(typescriptPackage).bin.tsc);
-const compiler = spawn(process.execPath, [tscBin, "-p", "tsconfig.main.json"], {
+// Keeps compiling the main process; `onBuilt` runs after every build without errors.
+let onBuilt = () => undefined;
+const compiler = spawn(process.execPath, [tscBin, "-p", "tsconfig.main.json", "--watch", "--preserveWatchOutput"], {
   cwd: appRoot,
-  stdio: "inherit",
+  stdio: ["ignore", "pipe", "inherit"],
   windowsHide: true,
 });
-const compilerExit = await new Promise((resolve, reject) => {
+await new Promise((resolve, reject) => {
+  let output = "";
+  onBuilt = resolve;
   compiler.once("error", reject);
-  compiler.once("exit", (code) => resolve(code ?? 1));
+  compiler.stdout.on("data", (chunk) => {
+    process.stdout.write(chunk);
+    output = (output + chunk).slice(-200);
+    if (!/Found \d+ errors?\. Watching/.test(output)) return;
+    const clean = output.includes("Found 0 errors");
+    output = "";
+    if (clean) onBuilt();
+  });
 });
-if (compilerExit !== 0) process.exit(compilerExit);
 
 const host = "127.0.0.1";
 const port = 5173;
@@ -25,17 +35,31 @@ const vite = await createServer({ root: appRoot, server: { host, port, strictPor
 await vite.listen();
 vite.printUrls();
 
-const electronProcess = spawn(require("electron"), [appRoot], {
-  cwd: appRoot,
-  env: { ...process.env, VITE_DEV_SERVER_URL: `http://${host}:${port}` },
-  stdio: "inherit",
-});
+let electronProcess;
+function startElectron() {
+  if (stopping) return;
+  const started = spawn(require("electron"), [appRoot], {
+    cwd: appRoot,
+    env: { ...process.env, VITE_DEV_SERVER_URL: `http://${host}:${port}` },
+    stdio: "inherit",
+  });
+  electronProcess = started;
+  started.once("error", (error) => {
+    console.error(error);
+    void stop(1);
+  });
+  // Closed by the user, not by a restart below.
+  started.once("exit", (code) => {
+    if (electronProcess === started) void stop(code ?? 1);
+  });
+}
 
 let stopping = false;
 async function stop(exitCode = 0) {
   if (stopping) return;
   stopping = true;
-  if (electronProcess.exitCode === null && electronProcess.signalCode === null) electronProcess.kill();
+  compiler.kill();
+  if (electronProcess?.exitCode === null && electronProcess.signalCode === null) electronProcess.kill();
   try {
     await vite.close();
   } finally {
@@ -45,8 +69,14 @@ async function stop(exitCode = 0) {
 
 process.on("SIGINT", () => void stop());
 process.on("SIGTERM", () => void stop());
-electronProcess.once("error", (error) => {
-  console.error(error);
-  void stop(1);
-});
-electronProcess.once("exit", (code) => void stop(code ?? 1));
+
+startElectron();
+// The window updates itself through Vite; changes to the main process need a new one.
+onBuilt = () => {
+  // While the old program is still closing, the new one is on its way and will use this build.
+  if (stopping || !electronProcess) return;
+  const previous = electronProcess;
+  electronProcess = undefined;
+  previous.once("exit", startElectron);
+  previous.kill();
+};

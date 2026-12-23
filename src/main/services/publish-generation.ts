@@ -12,7 +12,7 @@ import {
   youtubeTextLength,
 } from "../../shared/publish-rules";
 
-export interface PublishCandidateFrame {
+interface PublishCandidateFrame {
   candidateId: string;
   assetId: string;
   sourceTimeMs: number;

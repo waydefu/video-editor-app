@@ -75,7 +75,7 @@ function timelineSeconds(durationsMs: number[], transitionSeconds: number): { st
 /**
  * Split a transition-only (xfade) timeline into segments of at most
  * `maxClipsPerSegment` clips or about `targetSegmentFrames` frames. A segment
- * grows past those limits only while no later clip can hold a cut.
+ * grows past the clip limit only when none of its clips can hold a cut.
  */
 export function planRenderSegments(
   clips: SegmentPlanClip[],
@@ -105,16 +105,25 @@ export function planRenderSegments(
     prerollFrames: 0,
     firstClipLagSeconds: 0,
   };
+  const cutFrame = (clip: number): number | undefined => {
+    if (!clips[clip].cuttable) return undefined;
+    const bodyStart = starts[clip] + (clip === 0 ? 0 : transitionFrames);
+    const bodyEnd = starts[clip + 1] - 1;
+    if (bodyEnd - bodyStart < MINIMUM_CUT_BODY_FRAMES) return undefined;
+    return Math.floor((bodyStart + bodyEnd) / 2);
+  };
   for (let clip = 0; clip < clips.length - 1; clip += 1) {
     const clipCount = clip - current.firstClip + 1;
     const frames = starts[clip + 1] - current.startFrame;
     if (clipCount < maxClips && frames < limits.targetSegmentFrames) continue;
-    if (!clips[clip].cuttable) continue;
-    const bodyStart = starts[clip] + (clip === 0 ? 0 : transitionFrames);
-    const bodyEnd = starts[clip + 1] - 1;
-    if (bodyEnd - bodyStart < MINIMUM_CUT_BODY_FRAMES) continue;
-    const cut = Math.floor((bodyStart + bodyEnd) / 2);
-    if (cut <= current.startFrame) continue;
+    let cut = cutFrame(clip);
+    // The clip limit bounds memory: rather than grow past it, end the segment at the nearest earlier clip that
+    // can hold a cut.
+    for (let earlier = clip - 1; cut === undefined && clipCount >= maxClips && earlier > current.firstClip; earlier--) {
+      cut = cutFrame(earlier);
+      if (cut !== undefined) clip = earlier;
+    }
+    if (cut === undefined || cut <= current.startFrame) continue;
     segments.push({ ...current, endFrame: cut, lastClip: clip });
     const localCut = cut - starts[clip];
     // Start decoding on a multiple of 3 frames (exactly 100100 µs), so every

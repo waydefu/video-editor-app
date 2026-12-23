@@ -34,7 +34,7 @@ import { finalizePartialOutput } from "./atomic-output";
 import { GeminiMaterialAnalysisProvider } from "./gemini-material-analysis";
 
 export const AI_STORY_ANALYZER_VERSION = "story-match-v3-animal-species";
-export const MATERIAL_SUBTITLE_ANALYZER_VERSION = "material-subtitle-v3-gemini-timeline-sync";
+const MATERIAL_SUBTITLE_ANALYZER_VERSION = "material-subtitle-v3-gemini-timeline-sync";
 const MAX_AUDIO_CHUNK_MS = 240_000;
 const MAX_UNTIMED_AUDIO_CHUNK_MS = 8_000;
 const DEFAULT_GENERATED_CUES = 100;
@@ -1127,7 +1127,7 @@ export class AiStoryAnalysisService {
             "error",
             "-nostdin",
             "-i",
-            asset.sourcePath,
+            await this.sources.readablePath(asset, signal),
             "-vf",
             "scale=1080:720:force_original_aspect_ratio=decrease,pad=1080:720:(ow-iw)/2:(oh-ih)/2:black",
             "-frames:v",

@@ -3,7 +3,11 @@ import { Script } from "node:vm";
 import QRCode from "qrcode";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ConcatRenderRequest, ConcatRenderResult } from "../src/shared/domain";
-import { RemoteControlServer } from "../src/main/services/remote-control-server";
+import {
+  isPrivateLanAddress,
+  RemoteControlServer,
+  remoteListenAddresses,
+} from "../src/main/services/remote-control-server";
 import { RenderCommandState } from "../src/main/services/render-command-state";
 
 const running: RemoteControlServer[] = [];
@@ -48,6 +52,55 @@ async function firstSseSnapshot(origin: string, headers: Record<string, string>)
 }
 
 describe("RemoteControlServer", () => {
+  it("accepts the home network and Tailscale, but no public address", () => {
+    expect(["192.168.1.8", "100.64.0.1", "100.127.9.9"].every(isPrivateLanAddress)).toBe(true);
+    expect(["100.63.0.1", "100.128.0.1", "8.8.8.8"].some(isPrivateLanAddress)).toBe(false);
+    expect(remoteListenAddresses(["192.168.1.8", "10.0.0.2", "100.101.1.1"])).toEqual(["192.168.1.8", "100.101.1.1"]);
+    expect(remoteListenAddresses(["100.101.1.1"])).toEqual(["100.101.1.1"]);
+  });
+
+  it("listens on the second address with its own QR code and closes both on stop", async () => {
+    const server = new RemoteControlServer(new RenderCommandState("P"), () => ["127.0.0.1", "127.0.0.2"]);
+    running.push(server);
+    const status = await server.start();
+    expect(status.addresses).toEqual(["127.0.0.1", "127.0.0.2"]);
+    expect(status.outsideQrDataUrl).toMatch(/^data:image/);
+    expect(status.outsideQrDataUrl).not.toBe(status.qrDataUrl);
+    const page = `http://127.0.0.2:${status.port}/`;
+    expect((await fetch(page)).status).toBe(200);
+    await server.stop();
+    await expect(fetch(page)).rejects.toThrow();
+  });
+
+  it("keeps the home address when the second one cannot be used", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    // TEST-NET address: never assigned to this machine.
+    const server = new RemoteControlServer(new RenderCommandState("P"), () => ["127.0.0.1", "192.0.2.1"]);
+    running.push(server);
+    const status = await server.start();
+    expect(status).toMatchObject({ enabled: true, addresses: ["127.0.0.1"], outsideQrDataUrl: undefined });
+    warn.mockRestore();
+  });
+
+  it("does not sign out a phone that keeps the progress page open for longer than thirty minutes", async () => {
+    const server = new RemoteControlServer(new RenderCommandState("P"));
+    const auth = await paired(server);
+    const headers = { Origin: auth.origin, Cookie: auth.cookie, "X-Scenery-CSRF": auth.csrf };
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    try {
+      const abort = new AbortController();
+      const events = await fetch(new URL("/api/events", auth.origin), { headers, signal: abort.signal });
+      expect(events.status).toBe(200);
+      await vi.advanceTimersByTimeAsync(45 * 60_000);
+      expect((await fetch(new URL("/api/state", auth.origin), { headers })).status).toBe(200);
+      abort.abort();
+      await vi.advanceTimersByTimeAsync(8 * 60 * 60_000);
+      expect((await fetch(new URL("/api/state", auth.origin), { headers })).status).toBe(401);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("cleans up a listener if pairing initialization fails and permits retry", async () => {
     const server = new RemoteControlServer(new RenderCommandState("Retry Project"));
     const rotate = vi.spyOn(QRCode, "toDataURL").mockRejectedValueOnce(new Error("QR generation failed"));

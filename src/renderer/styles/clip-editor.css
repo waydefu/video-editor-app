@@ -175,31 +175,3 @@
   color: var(--muted);
   line-height: 1.65;
 }
-.empty-frames {
-  width: 128px;
-  height: 80px;
-  position: relative;
-}
-.empty-frames span {
-  width: 82px;
-  height: 58px;
-  position: absolute;
-  border: 1px solid rgba(198, 243, 107, 0.26);
-  border-radius: 9px;
-  background: #111d25;
-}
-.empty-frames span:nth-child(1) {
-  left: 0;
-  top: 16px;
-  transform: rotate(-8deg);
-}
-.empty-frames span:nth-child(2) {
-  right: 0;
-  top: 10px;
-  transform: rotate(8deg);
-}
-.empty-frames span:nth-child(3) {
-  left: 23px;
-  top: 0;
-  border-color: rgba(198, 243, 107, 0.55);
-}

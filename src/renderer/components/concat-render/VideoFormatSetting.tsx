@@ -1,4 +1,4 @@
-import type { RenderHardwareCapabilities, RenderVideoCodec } from "../../../shared/domain";
+import type { RenderHardwareCapabilities, RenderVideoCodec, UserPreferences } from "../../../shared/domain";
 import type { Dispatch, SetStateAction } from "react";
 
 export interface VideoFormatSettingProps {
@@ -8,7 +8,7 @@ export interface VideoFormatSettingProps {
   videoCodec: RenderVideoCodec;
   rendering: boolean;
   setVideoCodec: Dispatch<SetStateAction<RenderVideoCodec>>;
-  rememberRenderDefaults: (update: any) => void;
+  rememberRenderDefaults: (update: Partial<UserPreferences["renderDefaults"]>) => void;
   setHighSpeedMode: Dispatch<SetStateAction<boolean>>;
 }
 

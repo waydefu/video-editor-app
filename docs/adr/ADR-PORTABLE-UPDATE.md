@@ -20,7 +20,7 @@
 
 ## 使用者安全
 
-ZIP 下載到 userData/updates，原安裝、專案、成品及 checkpoint 不覆蓋。使用者可準備新版：Windows ZIP 以同一唯讀 handle 核對 hash 並解壓到新目錄，拒絕路徑逸出、裝置名稱、重複路徑及過量資料；以隔離 userData 執行封裝 smoke，保存完整檔案樹 hash。確認安排切換後，使用原有正常關閉流程；主程序拒絕在 IPC、轉檔預檢及背景工作尚未完成時切換，封鎖新 IPC，重新核對檔案樹，再安排 Electron relaunch。舊版保留，準備失敗不改正式資料。尚未保證新版正式資料 migration 後可安全降版，未實作正式資料自動回滾或差量更新。
+ZIP 下載到 userData/updates，原安裝、專案、成品及 checkpoint 不覆蓋。使用者可準備新版：Windows ZIP 以同一唯讀 handle 核對 hash 並解壓到新目錄，拒絕路徑逸出、裝置名稱、重複路徑及過量資料；以隔離 userData 執行封裝 smoke，保存完整檔案樹 hash。確認安排切換後，使用原有正常關閉流程；主程序拒絕在 IPC、轉檔預檢及背景工作尚未完成時切換，封鎖新 IPC，重新核對檔案樹，再安排 Electron relaunch。舊版保留，準備失敗不改正式資料。尚未保證新版正式資料 migration 後可安全降版，也沒有自動回滾正式資料。分層下載與不重新啟動的更新見 ADR 0075。
 
 ## 後續正式自動更新
 

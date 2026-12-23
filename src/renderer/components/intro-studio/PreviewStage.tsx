@@ -1,6 +1,6 @@
-import { PHOTO_SOUND_PREVIEW_URL } from "../../../shared/domain";
 import type { IntroStudioModel } from "./useIntroStudioModel";
 import { userErrorMessage } from "../../user-error";
+import { useSoundUrls } from "../../film/sound-urls";
 
 /** Selected segment preview with error recovery. */
 export function PreviewStage({
@@ -59,6 +59,7 @@ export function PreviewStage({
   | "toggleIntroPlayback"
   | "videoRef"
 >) {
+  const sounds = useSoundUrls();
   return (
     <div className="intro-preview-stage">
       {!selected && (
@@ -135,12 +136,12 @@ export function PreviewStage({
           }
         >
           {selectedInsertionAudio?.sfxEnabled && selectedAsset.kind === "IMAGE" && (
-            <audio ref={insertionSfxRef} src={PHOTO_SOUND_PREVIEW_URL} preload="auto" />
+            <audio ref={insertionSfxRef} src={sounds.photo} preload="auto" />
           )}
           {selectedInsertionBgm && selectedInsertionAudio?.bgmEnabled && (
             <audio
               ref={insertionBgmRef}
-              src={`preview-media://bgm/${encodeURIComponent(selectedInsertionBgm.id)}`}
+              src={sounds.bgm(selectedInsertionBgm.id)}
               preload="auto"
               onLoadedMetadata={(event) => {
                 event.currentTarget.currentTime =
@@ -156,7 +157,7 @@ export function PreviewStage({
               }}
             />
           )}
-          {selectedAsset.kind === "VIDEO" && (
+          {selectedAsset.kind === "VIDEO" && preview.mode !== "IMAGE" && (
             <>
               <video
                 className="intro-material-preview"
@@ -209,7 +210,8 @@ export function PreviewStage({
               </span>
             </>
           )}
-          {selectedAsset.kind === "IMAGE" && (
+          {/* Right after switching, `preview` is still the previous clip's. */}
+          {selectedAsset.kind === "IMAGE" && preview.mode === "IMAGE" && (
             <img
               className="intro-material-preview intro-image-preview"
               src={preview.url}

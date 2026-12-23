@@ -4,6 +4,8 @@ export const CLIP_PREVIEWER_VERSION = "clip-preview-v3-orientation-planar-safe" 
 export const DEFAULT_IMAGE_DURATION_MS = 5_000 as const;
 export const MIN_IMAGE_DURATION_MS = 3_000 as const;
 export const MAX_IMAGE_DURATION_MS = 7_000 as const;
+/** What the user can pick for a photo. */
+export const IMAGE_DURATION_CHOICES_SECONDS = [3, 4, 5, 6, 7] as const;
 export const PHOTO_INSERTION_EDGE_MARGIN_MS = 750 as const;
 export const DUNES_SHUTTER_EFFECT_ID = "DUNES_CAMERA_SHUTTER_CLICK_14671" as const;
 export const DUNES_SHUTTER_EFFECT_SHA256 = "0AC71ECABF302784F5FFB9483C2939C46B1784AA0D016A322CB6D1A0ECA07B93" as const;
@@ -33,9 +35,9 @@ export const DEFAULT_ZOOM_ENHANCEMENT_PRESET = "BALANCED" as const;
 const DEFAULT_MAIN_START_CARD_DURATION_SEC = 3 as const;
 
 export type SourceKind = "VIDEO" | "IMAGE";
-export type SourcePolicy = "READ_ONLY";
-export type PreviewPolicy = "DERIVED_CACHE_ONLY_NOT_MASTER";
-export type MetadataState = "PENDING" | "READY" | "FAILED";
+type SourcePolicy = "READ_ONLY";
+type PreviewPolicy = "DERIVED_CACHE_ONLY_NOT_MASTER";
+type MetadataState = "PENDING" | "READY" | "FAILED";
 export type SortMode = "MANUAL_ORDER" | "SMART_SEQUENCE" | "FILE_NAME" | "CAPTURE_OR_FILE_TIME" | "ADDED_ORDER";
 export type ViewMode = "GRID" | "LIST";
 export type PreviewVariant = "THUMBNAIL" | "IMAGE_PREVIEW" | "VIDEO_PROXY" | "VIDEO_CLIP_PROXY";
@@ -52,7 +54,7 @@ export type RenderVideoCodec = "H264_NVENC" | "H265_NVENC" | "H265_QSV" | "H265"
 export type AudioProcessingMode =
   "ORIGINAL_STEREO" | "ENHANCED_STEREO" | "VIRTUAL_SURROUND_5_1" | "PRESERVE_MULTICHANNEL";
 export type SurroundAudioCodec = "AAC" | "AC3" | "EAC3";
-export type AudioSpatialPreset = "NATURAL" | "CINEMA" | "WIDE";
+type AudioSpatialPreset = "NATURAL" | "CINEMA" | "WIDE";
 
 export interface AudioProcessingOptions {
   mode: AudioProcessingMode;
@@ -120,10 +122,34 @@ export interface RemoteControlStatus {
   enabled: boolean;
   port?: number;
   addresses: string[];
+  /** Paired phones stay signed in, and remote control starts together with the app. */
+  remember: boolean;
   pairingUrl?: string;
   qrDataUrl?: string;
+  /** Same one-time pairing through the Tailscale address, for a phone that is away from the home network. */
+  outsideQrDataUrl?: string;
   pairingExpiresAt?: string;
   render: RemoteRenderSnapshot;
+}
+
+/** Who asked for a command: a program on this computer, or a paired phone. */
+export type CommandCaller = "AGENT" | "PHONE";
+
+export interface CommandRecord {
+  at: string;
+  caller: CommandCaller;
+  title: string;
+  error?: string;
+}
+
+export interface AgentControlStatus {
+  enabled: boolean;
+  /** Command-line program for scripts and agents; keeps the same path across app versions. */
+  launcherPath: string;
+  /** Ready-to-paste configuration for MCP clients. */
+  mcpConfig: string;
+  /** Latest changes made by agents or a phone, newest first. */
+  recent: CommandRecord[];
 }
 
 export interface RemotePreparedRender {
@@ -207,26 +233,26 @@ export interface RenderPerformanceProfile {
   recommendedParallelJobs: number;
   recommendationReason: string;
 }
-export type ConcatRenderPhase =
+type ConcatRenderPhase =
   "PREPARING" | "TRANSLATING_SUBTITLES" | "WAITING_FOR_MEMORY" | "PAUSED_DISK_SPACE" | "RENDERING" | "FINALIZING";
 export type PreviewRenderPurpose = "CONCAT" | "INTRO" | "CLIP" | "SHORTS";
-export type IntroAnalysisPhase = "PREPARING" | "ANALYZING" | "RANKING";
+type IntroAnalysisPhase = "PREPARING" | "ANALYZING" | "RANKING";
 export type KnownExternalPlayerId = "SYSTEM_DEFAULT" | "VLC" | "WINDOWS_MEDIA_PLAYER" | "MPC_HC";
 export type ExternalPlayerId = KnownExternalPlayerId | `CUSTOM:${string}`;
 export type ExternalMediaTarget = "PROXY" | "ORIGINAL";
-export type ExternalOpenStatus = "OPENED" | "FALLBACK_SYSTEM_DEFAULT" | "USE_INTERNAL";
-export type AiProviderKind = "OPENAI";
-export type AiCredentialStatus = "SAVED_ENCRYPTED" | "ENVIRONMENT" | "MISSING";
-export type SubtitleCueOrigin = "MANUAL" | "IMPORTED_SRT" | "AI_SPEECH" | "AI_VISUAL";
+type ExternalOpenStatus = "OPENED" | "FALLBACK_SYSTEM_DEFAULT" | "USE_INTERNAL";
+type AiProviderKind = "OPENAI";
+type AiCredentialStatus = "SAVED_ENCRYPTED" | "ENVIRONMENT" | "MISSING";
+type SubtitleCueOrigin = "MANUAL" | "IMPORTED_SRT" | "AI_SPEECH" | "AI_VISUAL";
 export type SubtitleCueReviewStatus = "DRAFT" | "CONFIRMED" | "REJECTED";
 export type SubtitleTimelineScope = "INTRO" | "MAIN";
-export type AiAnalysisPhase =
+type AiAnalysisPhase =
   "PREPARING" | "EXTRACTING_AUDIO" | "TRANSCRIBING" | "SAMPLING_FRAMES" | "MATCHING_STORY" | "SAVING_DRAFTS";
 export type MaterialAnalysisProvider = "CHATGPT" | "GEMINI";
 export type YoutubeBrowser = "CHROME" | "EDGE";
 export type YoutubePrivacyStatus = "unlisted" | "private";
 export type YoutubeHandoffMode = "CHROME_DRAG_DROP" | "OFFICIAL_API";
-export type YoutubeUploadPhase = "AUTHORIZING" | "STARTING" | "UPLOADING" | "FINALIZING";
+type YoutubeUploadPhase = "AUTHORIZING" | "STARTING" | "UPLOADING" | "FINALIZING";
 export type PostSuccessPowerTrigger = "RENDER_SUCCESS" | "YOUTUBE_UPLOAD_SUCCESS";
 export type PostSuccessPowerAction = "SHUTDOWN" | "HIBERNATE" | "SLEEP";
 
@@ -247,7 +273,7 @@ export interface PostSuccessPowerStatus {
   message?: string;
 }
 export type BrowserUploadPlatform = "BILIBILI" | "TIKTOK";
-export type PreviewOutputOrigin = "APP_RENDERED" | "IMPORTED_EXISTING";
+type PreviewOutputOrigin = "APP_RENDERED" | "IMPORTED_EXISTING";
 export type PreviewOutputPurpose = PreviewRenderPurpose | "UNKNOWN";
 export type VoiceInputLanguage = "zh-TW" | "en-US";
 export type SubtitleRenderLanguage = "zh-TW" | "zh-CN" | "en" | "ja" | "ko";
@@ -257,8 +283,8 @@ export type ColorPresetId = "NATURAL" | "WARM_GOLDEN" | "COOL_CLEAR" | "VIVID_TR
 export type WatermarkCorner = "LOWER_LEFT" | "LOWER_RIGHT";
 export type WatermarkTextLayout = "STACKED_TWO_LINES" | "SINGLE_LINE";
 export type ZoomEnhancementPreset = "OFF" | "BALANCED" | "DETAIL" | "DENOISE";
-export type MusicSuggestionPlatform = "YOUTUBE" | "TIKTOK";
-export type MusicSuggestionProvider = "OPENAI_API" | "CODEX_CHATGPT";
+type MusicSuggestionPlatform = "YOUTUBE" | "TIKTOK";
+type MusicSuggestionProvider = "OPENAI_API" | "CODEX_CHATGPT";
 export type PreferenceDirectoryKey =
   | "SOURCE_MEDIA"
   | "SOURCE_FOLDER"
@@ -275,18 +301,52 @@ export type PreferenceDirectoryKey =
 export interface AudioProtectionOptions {
   /** Master per-render switch; enabled by default in current UI and sanitized legacy preferences. */
   enabled: boolean;
-  /** Local 1–4 kHz detector drives a smooth, bounded ducking envelope. */
+  /** Local 1–4 kHz detector drives a smooth, bounded ducking envelope on the speech band only. */
   autoDuckVoiceAndSuddenSounds: boolean;
+  /** Lowers only the voice, with a local separation model, instead of the whole speech band. Present only when on. */
+  aiVoiceSeparation?: true;
   /** Raises detector threshold and keeps distant crowd/market texture. */
   preserveDistantCrowdAmbience: boolean;
   /** Uses a slower attack so weak scene-matched transients remain audible. */
   preserveSceneMatchedSounds: boolean;
   /** Gentle full-program speech-band attenuation after automatic ducking. */
   eqEnabled: boolean;
+  /** See AUDIO_PROTECTION_RANGES. */
   maxDuckingDb: number;
   eqReductionDb: number;
   peakCeilingDb: -1 | -2;
 }
+
+export interface VoiceModelStatus {
+  /** UNSUPPORTED: this build has no separation runtime for this computer. */
+  state: "UNSUPPORTED" | "NOT_INSTALLED" | "DOWNLOADING" | "READY";
+  receivedBytes: number;
+  totalBytes: number;
+  error?: string;
+}
+
+/** Whether a render with these settings needs the AI voice model. */
+export function usesAiVoice(audioProtection: AudioProtectionOptions): boolean {
+  return (
+    audioProtection.enabled &&
+    audioProtection.autoDuckVoiceAndSuddenSounds &&
+    audioProtection.aiVoiceSeparation === true
+  );
+}
+
+/** Why the AI voice option cannot be used now, or undefined when it can. */
+export function voiceModelProblem({ state }: Pick<VoiceModelStatus, "state">): string | undefined {
+  if (state === "READY") return undefined;
+  return state === "UNSUPPORTED"
+    ? "這個版本沒有附上 AI 降低人聲的執行元件，請改用一般壓低方式。"
+    : "AI 降低人聲的模型還沒下載完成。請在「人聲／突發聲音保護」下載，或改用一般壓低方式。";
+}
+
+/** Accepted dB values, in steps of 0.5. */
+export const AUDIO_PROTECTION_RANGES = {
+  maxDuckingDb: { min: 3, max: 24 },
+  eqReductionDb: { min: 0.5, max: 12 },
+} as const;
 
 export interface BgmScopeSelection {
   /** Play BGM over the confirmed Intro section. */
@@ -408,12 +468,18 @@ export interface UserPreferences {
     includeTikTokTrending: boolean;
     royaltyFreeOnly: boolean;
   };
+  /** Lets programs on this computer drive the app; off unless the user turned it on. */
+  agentControlEnabled?: boolean;
+  /** Keeps paired phones signed in and starts remote control with the app; off unless the user turned it on. */
+  remoteControlRemember?: boolean;
   lastDirectories: Partial<Record<PreferenceDirectoryKey, string>>;
   updatedAt: string;
 }
 
 export interface UserPreferencesUpdate {
   viewMode?: ViewMode;
+  agentControlEnabled?: boolean;
+  remoteControlRemember?: boolean;
   renderDefaults?: Partial<UserPreferences["renderDefaults"]>;
   youtubeUploadDefaults?: Partial<UserPreferences["youtubeUploadDefaults"]>;
   voiceInputLanguage?: VoiceInputLanguage;
@@ -458,7 +524,7 @@ export interface SubtitleGenerationScope {
 }
 
 /** Shared style profile used by renderer previews and final subtitle burn-in. */
-export interface SubtitleStyleProfile {
+interface SubtitleStyleProfile {
   verticalPositionPercent: number;
   fontSizePx: number;
   textColor: string;
@@ -510,7 +576,7 @@ export interface TranslationSettingsUpdate {
   clearGoogleCloudApiKey?: boolean;
 }
 
-export interface TranslationConnectionTestResult {
+interface TranslationConnectionTestResult {
   ok: boolean;
   message: string;
 }
@@ -597,6 +663,10 @@ export interface SourceAsset {
   metadataState: MetadataState;
   metadataError?: string;
   mediaInfo?: BasicMediaInfo;
+  /** Photos only: how `mediaInfo` was measured. Older projects have none and measure their photos again. */
+  photoInfoVersion?: number;
+  /** Photos only: `mediaInfo` of an earlier way of measuring, when it differed. Recognises films saved with it. */
+  mediaInfoBefore?: BasicMediaInfo;
   imageDurationMs?: number;
   photoSoundEnabled?: boolean;
   /**
@@ -673,7 +743,7 @@ export interface InsertionAudioPlanItem {
   fadeMs: number;
 }
 
-export interface InsertionBgmRange {
+interface InsertionBgmRange {
   id: string;
   scope: InsertionAudioScope;
   bgmTrackId: string;
@@ -721,7 +791,7 @@ export interface InsertionAudioPlan {
   warnings: string[];
 }
 
-export interface PhotoSoundEffectConfig {
+interface PhotoSoundEffectConfig {
   id: typeof DUNES_SHUTTER_EFFECT_ID;
   displayName: string;
   sourceProject: string;
@@ -731,9 +801,21 @@ export interface PhotoSoundEffectConfig {
   volumePercent: 70;
 }
 
+/** Which sound photos play. It belongs to the app, not to the project. */
+export interface PhotoSoundState {
+  /** NONE: no sound file is available, so photos stay silent. */
+  kind: "DEFAULT" | "CHOSEN" | "NONE";
+  /** File name and length of the user's own choice. */
+  name?: string;
+  durationMs?: number;
+  /** The user chose a sound, but the app's copy of it is gone. */
+  choiceLost: boolean;
+  defaultAvailable: boolean;
+}
+
 export type PlacementAction = "FRONT" | "END" | "BEFORE" | "AFTER" | "PENDING";
 
-export interface PlacementDecision {
+interface PlacementDecision {
   assetId: string;
   action: PlacementAction;
   anchorAssetId?: string;
@@ -748,6 +830,8 @@ export interface PlacementRequest {
 export interface BgmTrack {
   id: string;
   sourcePath: string;
+  /** As for footage: a network path found in a loaded project, never opened. */
+  blockedSourcePath?: string;
   fileName: string;
   sizeBytes: number;
   durationMs: number;
@@ -805,7 +889,7 @@ export interface SubtitleCue {
   aiAnalysisVersion?: string;
 }
 
-export interface SubtitleCuePosition {
+interface SubtitleCuePosition {
   xPercent: number;
   yPercent: number;
 }
@@ -821,7 +905,7 @@ export interface AiStoryContext {
   introBaseAssetId?: string;
 }
 
-export type PublishAiProvider = "OPENAI_API" | "CODEX_CHATGPT" | "MANUAL" | "LOCAL_FALLBACK";
+type PublishAiProvider = "OPENAI_API" | "CODEX_CHATGPT" | "MANUAL" | "LOCAL_FALLBACK";
 export interface GeminiPublishReview {
   enabled: boolean;
   status: "REVIEWED" | "NOT_CONFIGURED" | "FAILED";
@@ -847,7 +931,7 @@ export interface PublishTitleCandidate {
   reason: string;
   userEdited?: boolean;
 }
-export interface ThumbnailStyle {
+interface ThumbnailStyle {
   text: string;
   textXPercent: number;
   textYPercent: number;
@@ -920,7 +1004,7 @@ export interface ThumbnailRenderRequest {
   format: "jpg" | "png";
   quality?: number;
 }
-export interface ThumbnailRenderResult {
+interface ThumbnailRenderResult {
   candidateId: string;
   outputPath: string;
   /** Opaque token accepted by YouTube upload/retry for this rendered file. */
@@ -999,7 +1083,7 @@ export interface MaterialSubtitleAnalysisResult {
 }
 
 export type SubtitleVisualDensity = "LOW" | "STANDARD" | "DETAILED";
-export type SubtitleVisualJobStatus = "IDLE" | "RUNNING" | "PAUSED" | "COMPLETED" | "CANCELLED" | "FAILED";
+type SubtitleVisualJobStatus = "IDLE" | "RUNNING" | "PAUSED" | "COMPLETED" | "CANCELLED" | "FAILED";
 export type SubtitleAnalysisMode = "PROJECT_AWARE" | "VIDEO_FIRST";
 export interface SubtitleVisualPreflight {
   videoPath: string;
@@ -1049,9 +1133,9 @@ export type SubtitleAiCheckErrorCode =
   | "VIDEO_NOT_FOUND"
   | "PROVIDER"
   | "UNKNOWN";
-export type SubtitleAiCheckDecision = "KEEP" | "EDIT";
-export type SubtitleAiCheckJobStatus = "IDLE" | "RUNNING" | "PAUSED" | "STOPPED" | "COMPLETED" | "FAILED";
-export interface SubtitleAiCheckOptions {
+type SubtitleAiCheckDecision = "KEEP" | "EDIT";
+type SubtitleAiCheckJobStatus = "IDLE" | "RUNNING" | "PAUSED" | "STOPPED" | "COMPLETED" | "FAILED";
+interface SubtitleAiCheckOptions {
   enabled: boolean;
   interactiveConfirmation: boolean;
   provider: MaterialAnalysisProvider;
@@ -1112,7 +1196,7 @@ export interface SubtitleAiCheckAction {
   editedStartMs?: number;
   editedEndMs?: number;
 }
-export interface SubtitleVisualAnalysisResult {
+interface SubtitleVisualAnalysisResult {
   mode: SubtitleAnalysisMode;
   generatedCount: number;
   workspace?: StandaloneSubtitleWorkspace;
@@ -1138,7 +1222,7 @@ export interface SubtitleVisualCueRegenerateRequest {
   provider: MaterialAnalysisProvider;
   displayLanguage: SubtitleVisualAnalysisOptions["displayLanguage"];
 }
-export interface SubtitleVisualCueRegenerateResult {
+interface SubtitleVisualCueRegenerateResult {
   text: string;
   confidence: number;
   warning?: string;
@@ -1189,7 +1273,7 @@ export interface SubtitleAnalysisVideoSelection {
   modifiedAt?: string;
 }
 
-export interface SubtitleAiDraftSaveResult {
+interface SubtitleAiDraftSaveResult {
   draftPath: string;
   cueCount: number;
   officialExists: boolean;
@@ -1225,6 +1309,7 @@ export interface ProjectManifest {
   mainStartCue: MainStartCueSettings;
   photoSoundEffect: PhotoSoundEffectConfig;
   bgmTracks: BgmTrack[];
+  recentBgmRemovals?: RemovedBgmTrack[];
   sourceAudioVolumePercent?: number;
   aiStoryContext: AiStoryContext;
   aiPublishAssets?: AiPublishAssets;
@@ -1261,6 +1346,19 @@ export interface ImportResult {
   addedAssetIds: string[];
 }
 
+interface DroppedImportResult {
+  project: ProjectManifest;
+  media?: ImportResult;
+  music?: Pick<BgmImportResult, "addedCount" | "relinkedCount" | "restoredUseCount">;
+  errors: string[];
+}
+
+export interface ClipCopyResult {
+  project: ProjectManifest;
+  /** The new clip. */
+  assetId: string;
+}
+
 export interface PreviewRangeUpdateResult {
   asset: SourceAsset;
   adjustedVolumeSegmentCount: number;
@@ -1286,6 +1384,23 @@ export interface ImageDurationUpdateResult {
 }
 
 /** A freshly created project has no project file until the user saves it. */
+/** A file the project uses that is not at its recorded location. */
+export interface MissingMedia {
+  id: string;
+  /** SFX is the camera sound for photos, which belongs to the app and not to the project. */
+  type: "SOURCE" | "BGM" | "SFX";
+  fileName: string;
+  filePath: string;
+}
+
+export interface RelinkResult {
+  project: ProjectManifest;
+  relinkedCount: number;
+  missing: MissingMedia[];
+  /** The folder search hit its time limit before looking everywhere. */
+  stoppedEarly: boolean;
+}
+
 export interface NewProjectResult {
   project: ProjectManifest;
   filePath?: undefined;
@@ -1300,13 +1415,19 @@ export interface ProjectFileResult {
 
 export interface ProjectFileState {
   filePath?: string;
-  /** Set only when startup had to recover from a corrupt internal manifest; names the kept broken copy. */
+  /** The file could not be reached at startup and the edits made since are only in the app's own copy. */
+  notWrittenBack?: true;
+  /** Set only when startup had to recover something; tells the user what is open and where the other copy is. */
   recoveryNotice?: string;
 }
 
 export interface BgmImportResult {
   cancelled: boolean;
   addedCount: number;
+  /** Songs the project was looking for; they went back to their old place instead of being added. */
+  relinkedCount?: number;
+  /** Clips that got a removed song back. */
+  restoredUseCount?: number;
   errors: string[];
   project: ProjectManifest;
 }
@@ -1347,6 +1468,8 @@ export interface ShortsBgmSelection {
 
 export interface ConcatRenderRequest {
   outputToken: string;
+  /** Set by the renderer when it reads a photo of this film from a decoded copy: the version of those copies. */
+  photoCopyVersion?: string;
   orderedAssetIds: string[];
   clipSelections?: RenderClipSelection[];
   transitionSeconds: TransitionDurationSec;
@@ -1382,9 +1505,10 @@ export interface ConcatRenderRequest {
   /** Allows 3–4 adaptive workers and guarded QSV decode attempts when supported. */
   highSpeedMode?: boolean;
   /**
-   * M4-B: render the picture master as parallel single-generation segments
-   * joined by stream copy, instead of the intermediate tree. Off by default
-   * until verified on hardware; `SCENERYWALKER_SEGMENTED_RENDER=1` also enables it.
+   * Render the picture master as single-generation segments joined by stream
+   * copy, instead of the intermediate tree. Left undefined, it is used whenever
+   * the timeline needs more than one stage; `SCENERYWALKER_SEGMENTED_RENDER=0`
+   * turns that default off.
    */
   segmentedSinglePass?: boolean;
   resourceProfile?: "LOW_DISK" | "BALANCED" | "HIGH_SPEED";
@@ -1492,7 +1616,7 @@ export interface RenderTempLocationStatus extends RenderTempLocationConfig {
   unavailableReason?: "DISABLED" | "FALLBACK_DISABLED" | "BELOW_RESERVE" | "UNWRITABLE";
 }
 
-export interface RenderDiskVolumeRuntimeStatus {
+interface RenderDiskVolumeRuntimeStatus {
   locationId: string;
   path: string;
   volume: string;
@@ -1509,7 +1633,7 @@ export interface RenderDiskVolumeRuntimeStatus {
   unavailableReason?: "OFFLINE_OR_UNREADABLE";
 }
 
-export interface RenderDiskPathUsage {
+interface RenderDiskPathUsage {
   label:
     "SOURCE_LOCAL" | "PROXY_CACHE" | "EXISTING_TEMP" | "INTERMEDIATE" | "AUDIO_TEMP" | "FINAL_OUTPUT" | "CHECKPOINT";
   path: string;
@@ -1577,9 +1701,9 @@ export interface RenderResumeOffer {
   outputVolume?: string;
 }
 
-export type ResumeCompatibilityStatus = "SAME" | "CHANGED" | "UNKNOWN" | "IGNORED";
+type ResumeCompatibilityStatus = "SAME" | "CHANGED" | "UNKNOWN" | "IGNORED";
 
-export interface ResumeCompatibilityDomain {
+interface ResumeCompatibilityDomain {
   status: ResumeCompatibilityStatus;
   oldValue?: string;
   newValue?: string;
@@ -1610,11 +1734,11 @@ export interface RenderCheckpointRemapRequest {
   toRoot: string;
 }
 
-export interface RenderCheckpointRemapResult extends RenderCheckpointRemapRequest {
+interface RenderCheckpointRemapResult extends RenderCheckpointRemapRequest {
   remappedSegmentCount: number;
 }
 
-export type TemporaryArtifactStatus =
+type TemporaryArtifactStatus =
   | "ACTIVE"
   | "RESUME_REQUIRED"
   | "REUSABLE"
@@ -1625,7 +1749,7 @@ export type TemporaryArtifactStatus =
   | "DISPOSABLE"
   | "UNKNOWN";
 
-export type TemporaryArtifactType =
+type TemporaryArtifactType =
   | "COMPLETED_SEGMENT"
   | "INTERMEDIATE"
   | "VIDEO_MASTER"
@@ -1703,7 +1827,7 @@ export interface ResumeStorageVolumeAnalysis {
   osSafetyHealthy: boolean;
 }
 
-export interface ResumeStorageEstimateBreakdown {
+interface ResumeStorageEstimateBreakdown {
   remainingVideoBytes: number;
   remainingAudioBytes: number;
   intermediatePeakBytes: number;
@@ -1724,7 +1848,7 @@ export interface ResumeStorageMoveItem {
   reason: string;
 }
 
-export type ResumeRecoveryState =
+type ResumeRecoveryState =
   | "RESUME_ANALYZING"
   | "MOVE_REQUIRED"
   | "WAITING_FOR_USER_MOVE"
@@ -1878,7 +2002,7 @@ export interface RenderDiskEstimateBreakdown {
   outputVolume: string;
 }
 
-export interface RenderEstimateWorkloadSummary {
+interface RenderEstimateWorkloadSummary {
   visualInputCount: number;
   insertedInputCount: number;
   photoInputCount: number;
@@ -1981,8 +2105,12 @@ export interface ConcatRenderResult {
   /** Silent clips auto-dubbed with the first BGM-page track in this render. */
   autoDubClipCount?: number;
   photoShutterAppliedCount?: number;
+  /** Photos that should have the camera sound but stayed silent because no sound file was available. */
+  photoShutterMissingCount?: number;
   mixPolicy?: "ORIGINAL_PLUS_BGM_LIMITED_0_95" | "VOICE_DUCK_EQ_COMPRESS_LIMIT";
   audioProtectionApplied?: boolean;
+  /** Voices were lowered by the AI model instead of the ducking filters. */
+  aiVoiceApplied?: true;
   audioPeakCeilingDb?: -1 | -2;
   audioProcessing?: AudioProcessingOptions;
   audioCodec?: string;
@@ -2121,6 +2249,13 @@ export interface RemovedMainAsset {
   removedAt: string;
 }
 
+/** Which clips used a removed song, so that adding the same file again gives it back to them. */
+export interface RemovedBgmTrack {
+  fileName: string;
+  sizeBytes: number;
+  usedByInstanceIds: string[];
+}
+
 export interface RemovedIntroSegment {
   segment: IntroSuggestion;
   previousIndex: number;
@@ -2226,7 +2361,7 @@ export interface AiAccountSaveInput {
   makeActive?: boolean;
 }
 
-export interface AiConnectionTestResult {
+interface AiConnectionTestResult {
   ok: boolean;
   accountId: string;
   providerLabel: string;
@@ -2391,6 +2526,10 @@ export interface AppUpdateStatus {
   currentVersion: string;
   latestVersion?: string;
   message: string;
+  /** PREPARED only: the new page can be opened without restarting. */
+  withoutRestart?: boolean;
+  /** READY only: the download is a package that can also be unpacked by hand. */
+  completePackage?: boolean;
 }
 
 export interface AppApi {
@@ -2401,6 +2540,8 @@ export interface AppApi {
   prepareAppUpdate?(): Promise<AppUpdateStatus>;
   armAppUpdate?(): Promise<AppUpdateStatus>;
   disarmAppUpdate?(): Promise<AppUpdateStatus>;
+  /** Opens the new page in the running program; this page goes away. */
+  applyAppUpdatePage?(): Promise<void>;
   openAppUpdateRelease?(): Promise<void>;
   showAppUpdateArchive?(): Promise<void>;
   confirmAppClose(): void;
@@ -2427,6 +2568,11 @@ export interface AppApi {
   saveProjectAs(): Promise<ProjectFileResult | null>;
   openProject(): Promise<ProjectFileResult | null>;
   newProject(): Promise<NewProjectResult>;
+  listMissingMedia(): Promise<MissingMedia[]>;
+  /** With an id: pick that file. Without: pick a folder to search. Null when the dialog was cancelled. */
+  relinkMedia(mediaId?: string): Promise<RelinkResult | null>;
+  /** Opens an automatic backup as an unnamed project; the named project file is not changed. */
+  openProjectBackup(): Promise<NewProjectResult | null>;
   removeMainAsset(assetId: string): Promise<ProjectManifest>;
   restoreMainAsset(assetId: string): Promise<ProjectManifest>;
   setIntroSegments(segments: IntroSuggestion[]): Promise<ProjectManifest>;
@@ -2437,6 +2583,10 @@ export interface AppApi {
   setPreviewRange(assetId: string, range: PreviewRange): Promise<PreviewRangeUpdateResult>;
   setImageDuration(assetId: string, durationMs: number): Promise<ImageDurationUpdateResult>;
   setPhotoSoundEnabled(assetId: string, enabled: boolean): Promise<ProjectManifest>;
+  getPhotoSoundState(): Promise<PhotoSoundState>;
+  /** Opens a file dialog; null when the user cancels it. */
+  choosePhotoSound(): Promise<PhotoSoundState | null>;
+  useDefaultPhotoSound(): Promise<PhotoSoundState>;
   setDubWithBgm(assetId: string, enabled: boolean): Promise<ProjectManifest>;
   setMainAudioGates(assetId: string, gates: AudioTrackGates): Promise<ProjectManifest>;
   setMainStartCue(settings: MainStartCueSettings): Promise<ProjectManifest>;
@@ -2459,6 +2609,10 @@ export interface AppApi {
   setZoomSegments(assetId: string, segments: ZoomSegment[]): Promise<ZoomSegmentUpdateResult>;
   placeAsset(assetId: string, placement: PlacementRequest): Promise<ProjectManifest>;
   moveTimelineAsset(assetId: string, toIndex: number): Promise<ProjectManifest>;
+  /** Files or folders dragged in from the file manager; music becomes background music. */
+  importDropped?(files: readonly File[]): Promise<DroppedImportResult>;
+  /** Repeats a clip right after itself, or cuts it in two at a time in its source video. */
+  copyTimelineAsset?(assetId: string, splitAtMs?: number): Promise<ClipCopyResult>;
   setTimelineTransitionSeconds?(seconds: TransitionDurationSec): Promise<ProjectManifest>;
   forceSubtitleReReview(scopes: SubtitleTimelineScope[]): Promise<ProjectManifest>;
   setSortMode(mode: SortMode): Promise<ProjectManifest>;
@@ -2492,12 +2646,19 @@ export interface AppApi {
   startConcatRender(request: ConcatRenderRequest): Promise<ConcatRenderResult>;
   createAudioPreview?(request: AudioPreviewRequest): Promise<AudioPreviewResult>;
   cancelAudioPreview?(): Promise<void>;
+  getAgentControlStatus?(): Promise<AgentControlStatus>;
+  setAgentControlEnabled?(enabled: boolean): Promise<AgentControlStatus>;
+  onAgentControlStatus?(callback: (status: AgentControlStatus) => void): () => void;
   getRemoteControlStatus?(): Promise<RemoteControlStatus>;
   enableRemoteControl?(): Promise<RemoteControlStatus>;
   disableRemoteControl?(): Promise<RemoteControlStatus>;
   rotateRemotePairing?(): Promise<RemoteControlStatus>;
+  setRemoteControlRemember?(remember: boolean): Promise<RemoteControlStatus>;
   getPostSuccessPowerStatus?(): Promise<PostSuccessPowerStatus>;
   cancelPostSuccessPower?(): Promise<PostSuccessPowerStatus>;
+  getVoiceModelStatus?(): Promise<VoiceModelStatus>;
+  /** Starts the download and returns at once; ask for the status to follow it. */
+  installVoiceModel?(): Promise<VoiceModelStatus>;
   onPostSuccessPowerStatus?(callback: (status: PostSuccessPowerStatus) => void): () => void;
   clearPostSuccessPowerStatusListeners?(): void;
   prepareRemoteRender?(request: ConcatRenderRequest): Promise<RemotePreparedRender>;

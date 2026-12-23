@@ -58,7 +58,9 @@ export function useIntroPlaybackEffects(
 
   useEffect(() => {
     const sfx = insertionSfxRef.current;
-    if (!sfx || !previewPlaying || !selectedInsertionAudio?.sfxEnabled) return;
+    if (!sfx) return;
+    if (!previewPlaying) sfx.pause();
+    if (!previewPlaying || !selectedInsertionAudio?.sfxEnabled) return;
     const volume = selected?.insertionAudio?.sfxVolumePercent ?? 70;
     sfx.volume = Math.max(0, Math.min(1, volume / 100));
     sfx.currentTime = 0;

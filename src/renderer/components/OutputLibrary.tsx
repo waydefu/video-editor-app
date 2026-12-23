@@ -45,10 +45,7 @@ export function useOutputLibrary(refreshKey = 0): OutputLibraryState {
   return { outputs, loading, error, refresh, setOutputs, setError };
 }
 
-export function outputPurposeMatches(
-  output: PreviewOutputRecord,
-  purpose?: PreviewOutputPurpose | PreviewOutputPurpose[],
-) {
+function outputPurposeMatches(output: PreviewOutputRecord, purpose?: PreviewOutputPurpose | PreviewOutputPurpose[]) {
   if (!purpose) return true;
   const allowed = Array.isArray(purpose) ? purpose : [purpose];
   return allowed.includes(output.purpose);

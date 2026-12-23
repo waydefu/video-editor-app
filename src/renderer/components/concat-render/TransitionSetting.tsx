@@ -1,4 +1,4 @@
-import type { TransitionDurationSec } from "../../../shared/domain";
+import type { TransitionDurationSec, UserPreferences } from "../../../shared/domain";
 import { TRANSITIONS } from "./constants";
 import type { Dispatch, SetStateAction } from "react";
 
@@ -7,7 +7,7 @@ export interface TransitionSettingProps {
   transitionSeconds: TransitionDurationSec;
   rendering: boolean;
   setTransitionSeconds: Dispatch<SetStateAction<TransitionDurationSec>>;
-  rememberRenderDefaults: (update: any) => void;
+  rememberRenderDefaults: (update: Partial<UserPreferences["renderDefaults"]>) => void;
 }
 
 export function TransitionSetting({

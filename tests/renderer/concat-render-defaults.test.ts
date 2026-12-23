@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { resolveRenderDefaults } from "../../src/renderer/components/concat-render/render-defaults";
-import type { RenderDefaultsContext } from "../../src/renderer/components/concat-render/render-defaults";
+import { resolveRenderDefaults } from "../../src/shared/render-defaults";
+import type { RenderDefaultsContext } from "../../src/shared/render-defaults";
 import { buildRenderRequest } from "../../src/renderer/components/concat-render/render-plan";
 import type { RenderRequestSettings } from "../../src/renderer/components/concat-render/render-plan";
 

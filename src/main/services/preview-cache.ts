@@ -11,8 +11,10 @@ import {
 } from "../../shared/domain";
 import { assertSafeHexId, assertWithinRoot } from "./path-safety";
 import { finalizePartialOutput } from "./atomic-output";
+import { asBackgroundChild } from "./child-registry";
 import { fileVersion, sameFileVersion } from "./file-version";
 import { scaledJobTimeoutMs, SHORT_JOB_TIMEOUT_MS } from "./job-timeout";
+import { PHOTO_INFO_VERSION } from "./photo-decoder";
 import { ProcessFailure, runProcess } from "./process-runner";
 import { MediaProbe } from "./media-probe";
 import { ProjectStore, StaleProjectContextError, type ProjectContext } from "./project-store";
@@ -33,7 +35,7 @@ interface CacheMarker {
   outputModifiedAt?: string;
 }
 
-const INTRO_THUMBNAIL_VERSION = "intro-thumbnail-v1";
+const INTRO_THUMBNAIL_VERSION = "intro-thumbnail-v2";
 const INTRO_THUMBNAIL_LIMIT_PER_ASSET = 64;
 
 /** Existing App Data cache stays readable; new files may be placed on a selected TEMP volume. */
@@ -48,6 +50,14 @@ const OUTPUT_NAMES: Record<PreviewVariant, string> = {
   VIDEO_PROXY: "video-preview.mp4",
   VIDEO_CLIP_PROXY: "video-clip-preview.mp4",
 };
+
+/** Own background jobs; the hardware probe must not mistake them for a competing render. */
+const runPreviewProcess: typeof runProcess = (...args) => asBackgroundChild(() => runProcess(...args));
+
+/** Photo previews made before the photo decoder may show the colour hidden below transparent parts. */
+function previewerVersion(asset: SourceAsset): string {
+  return asset.kind === "IMAGE" ? `${PREVIEWER_VERSION}+photo-${PHOTO_INFO_VERSION}` : PREVIEWER_VERSION;
+}
 
 function isAbort(error: unknown): boolean {
   return error instanceof Error && error.name === "AbortError";
@@ -144,6 +154,10 @@ export class PreviewCache {
     await mkdir(this.cacheRoot, { recursive: true });
   }
 
+  readablePath(asset: SourceAsset, signal?: AbortSignal): Promise<string> {
+    return this.sources.readablePath(asset, signal);
+  }
+
   private assertProject(context: ProjectContext): void {
     if (!this.store.isCurrentProjectContext(context)) throw new StaleProjectContextError();
   }
@@ -227,7 +241,7 @@ export class PreviewCache {
         await finalizePartialOutput(partialPath, outputPath);
         const marker: CacheMarker = {
           cacheKey: asset.previewCacheKey,
-          previewerVersion: PREVIEWER_VERSION,
+          previewerVersion: previewerVersion(asset),
           sourcePath: asset.sourcePath,
           sourceSize: asset.sizeBytes,
           sourceModifiedAt: asset.fileModifiedAt,
@@ -453,7 +467,8 @@ export class PreviewCache {
       let asset = await this.sources.refreshAsset(assetId, context);
       if (asset.kind === "VIDEO") asset = await this.sources.ensureMetadata(assetId, signal, context);
       const durationMs = asset.mediaInfo?.durationMs;
-      if (durationMs && (startMs >= durationMs || endMs > durationMs + 50))
+      // ffprobe reports one frame (40 ms) as the "duration" of a still photo.
+      if (asset.kind === "VIDEO" && durationMs && (startMs >= durationMs || endMs > durationMs + 50))
         throw new Error("片頭縮圖時間超出來源範圍。");
       const assertSourceUnchanged = await this.pinSourceVersion(asset, context, signal);
       const thumbnailKey = createHash("sha256")
@@ -504,7 +519,7 @@ export class PreviewCache {
         if (asset.kind === "VIDEO") {
           const scanSeconds = Math.max(0.1, Math.min(2, (endMs - startMs) / 1000));
           try {
-            await runProcess(
+            await runPreviewProcess(
               this.ffmpegExecutable,
               [
                 "-hide_banner",
@@ -513,15 +528,16 @@ export class PreviewCache {
                 "-nostdin",
                 "-ss",
                 String(startMs / 1000),
+                // Input option: an output -t never ends while the filter drops every frame, so all of the file is decoded.
+                "-t",
+                String(scanSeconds),
                 "-noautorotate",
                 "-i",
                 asset.sourcePath,
-                "-t",
-                String(scanSeconds),
                 "-frames:v",
                 "1",
                 "-vf",
-                `${orientation.ffmpegFilter ? `${orientation.ffmpegFilter},` : ""}blackframe=amount=98:threshold=32,metadata=select:key=lavfi.blackframe.pblack:value=98:function=less,scale=480:480:force_original_aspect_ratio=decrease`,
+                `${orientation.ffmpegFilter ? `${orientation.ffmpegFilter},` : ""}blackframe=amount=0:threshold=32,metadata=select:key=lavfi.blackframe.pblack:value=98:function=less,scale=480:480:force_original_aspect_ratio=decrease`,
                 "-map_metadata",
                 "-1",
                 "-metadata:s:v:0",
@@ -534,10 +550,12 @@ export class PreviewCache {
               signal,
               { timeoutMs: SHORT_JOB_TIMEOUT_MS },
             );
+            // Do not rely on FFmpeg failing by itself when no frame was visible.
+            if (!(await isUsableCachedOutput(partialPath, "THUMBNAIL"))) throw new Error("片頭範圍沒有可見畫面。");
           } catch (error) {
             if (isAbort(error)) throw error;
             await rm(partialPath, { force: true });
-            await runProcess(
+            await runPreviewProcess(
               this.ffmpegExecutable,
               [
                 "-hide_banner",
@@ -567,7 +585,7 @@ export class PreviewCache {
             );
           }
         } else {
-          await runProcess(
+          await runPreviewProcess(
             this.ffmpegExecutable,
             [
               "-hide_banner",
@@ -575,11 +593,11 @@ export class PreviewCache {
               "error",
               "-nostdin",
               "-i",
-              asset.sourcePath,
+              await this.readablePath(asset, signal),
               "-frames:v",
               "1",
               "-vf",
-              scale,
+              "scale=480:480:force_original_aspect_ratio=decrease",
               "-q:v",
               "4",
               "-y",
@@ -662,7 +680,7 @@ export class PreviewCache {
       const marker = JSON.parse(await readFile(markerPath, "utf8")) as CacheMarker;
       const markerMatches =
         marker.cacheKey === asset.previewCacheKey &&
-        marker.previewerVersion === PREVIEWER_VERSION &&
+        marker.previewerVersion === previewerVersion(asset) &&
         marker.sourcePath === asset.sourcePath &&
         marker.sourceSize === asset.sizeBytes &&
         marker.sourceModifiedAt === asset.fileModifiedAt &&
@@ -717,7 +735,7 @@ export class PreviewCache {
       rotationDegrees: asset.mediaInfo?.rotationDegrees,
     });
     const videoOrientationFilter = asset.kind === "VIDEO" ? orientation.ffmpegFilter : undefined;
-    await runProcess(
+    await runPreviewProcess(
       this.ffmpegExecutable,
       [
         "-hide_banner",
@@ -727,7 +745,7 @@ export class PreviewCache {
         ...seekArgs,
         ...(asset.kind === "VIDEO" ? ["-noautorotate"] : []),
         "-i",
-        asset.sourcePath,
+        await this.readablePath(asset, signal),
         "-frames:v",
         "1",
         "-vf",
@@ -825,7 +843,7 @@ export class PreviewCache {
     for (const [hardware, audio] of attempts) {
       try {
         await rm(outputPath, { force: true });
-        await runProcess(this.ffmpegExecutable, args(hardware, audio), signal, {
+        await runPreviewProcess(this.ffmpegExecutable, args(hardware, audio), signal, {
           timeoutMs: scaledJobTimeoutMs(range?.durationMs ?? asset.mediaInfo?.durationMs),
         });
         return;

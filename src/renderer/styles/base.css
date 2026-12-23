@@ -35,8 +35,7 @@ button {
   cursor: pointer;
 }
 .tabular,
-time,
-.timecode {
+time {
   font-variant-numeric: tabular-nums;
 }
 .caption {
@@ -49,15 +48,6 @@ time,
   font-weight: 500;
   line-height: 18px;
 }
-.hero {
-  max-width: 1500px;
-  margin: auto;
-  padding: 68px 54px 44px;
-  display: grid;
-  grid-template-columns: minmax(500px, 1.2fr) minmax(380px, 0.8fr);
-  gap: 58px;
-  align-items: end;
-}
 /* Legacy English-caps eyebrow is retired: render as a plain 12px helper line. */
 .eyebrow {
   color: var(--t3);
@@ -67,60 +57,12 @@ time,
   letter-spacing: normal;
   text-transform: none;
 }
-.hero h1 {
-  margin: 14px 0 20px;
-  font-size: 28px;
-  line-height: var(--lh-page);
-  font-weight: 600;
-}
-.hero p {
-  max-width: 660px;
-  margin: 0;
-  color: var(--t2);
-  font-size: var(--fs-lg);
-  line-height: var(--lh-body-lg);
-}
 .hero-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin-top: 24px;
-}
-.hero-summary {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  border: 1px solid var(--line);
-  background: var(--s2);
-  box-shadow: var(--e1);
-  border-radius: var(--r-card);
-  overflow: hidden;
-}
-.hero-summary div {
-  min-height: 96px;
-  display: grid;
-  align-content: center;
-  padding: 16px 20px;
-  border-right: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
-}
-.hero-summary div:nth-child(2n) {
-  border-right: 0;
-}
-.hero-summary div:nth-child(n + 3) {
-  border-bottom: 0;
-}
-.hero-summary strong {
-  font-size: var(--fs-stat);
-  line-height: var(--lh-title);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  color: var(--t1);
-}
-.hero-summary span {
-  margin-top: 4px;
-  color: var(--t3);
-  font-size: var(--fs-xs);
 }
 
 /* Browser defaults shrink these below the 12px minimum on a 14px base. */

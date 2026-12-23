@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { BrowserUploadPlatform, PreviewOutputRecord } from "../../shared/domain";
 import { formatBytes, formatDate, formatDuration } from "../format";
 import { YoutubeUploadModal } from "./YoutubeUploadModal";
@@ -83,10 +83,11 @@ export function OutputHistoryModal({ onOpenYoutubeSettings }: Props) {
   const [showSettings, setShowSettings] = useState(false);
   const visible = outputs.filter((item) => matchesFilter(item, filter));
   const selected = visible.find((item) => item.jobId === selectedId) ?? visible[0];
-  useEffect(() => {
+  const select = (jobId: string) => {
+    setSelectedId(jobId);
     setConfirmIdentityId(undefined);
     setConfirmRemoveId(undefined);
-  }, [selected?.jobId]);
+  };
   const addExisting = async () => {
     setImporting(true);
     setError(undefined);
@@ -364,7 +365,7 @@ export function OutputHistoryModal({ onOpenYoutubeSettings }: Props) {
               <article
                 key={output.jobId}
                 className={`output-card${output.exists ? "" : " is-offline"}${output.jobId === selected?.jobId ? " is-selected" : ""}`}
-                onClick={() => setSelectedId(output.jobId)}
+                onClick={() => select(output.jobId)}
               >
                 <OutputThumb output={output} />
                 <span className="output-card__tag">{purposeLabel(output)}</span>
@@ -373,7 +374,7 @@ export function OutputHistoryModal({ onOpenYoutubeSettings }: Props) {
                     type="button"
                     title={output.fileName}
                     aria-pressed={output.jobId === selected?.jobId}
-                    onClick={() => setSelectedId(output.jobId)}
+                    onClick={() => select(output.jobId)}
                   >
                     {output.fileName}
                   </button>

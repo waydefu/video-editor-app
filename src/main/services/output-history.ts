@@ -232,7 +232,7 @@ export class OutputHistoryStore {
   private writeChain: Promise<void> = Promise.resolve();
 
   constructor(
-    private readonly dataRoot: string,
+    dataRoot: string,
     private readonly probe = new MediaProbe(),
   ) {
     this.historyPath = path.join(dataRoot, "settings", "preview-output-history.json");

@@ -29,7 +29,7 @@ export interface SubtitleFrameExtractionRequest {
   onProgress?: (progress: SubtitleFrameExtractionProgress) => void;
 }
 
-export interface SubtitleFrameExtractionProgress {
+interface SubtitleFrameExtractionProgress {
   stage: "SCENES" | "BLACK_FRAMES" | "FRAMES";
   completed: number;
   total: number;
@@ -39,7 +39,7 @@ export interface SubtitleFrameExtractionProgress {
   deduplicatedFrames?: number;
 }
 
-export interface ExtractedSubtitleFrame {
+interface ExtractedSubtitleFrame {
   timeMs: number;
   segmentType: SubtitleSamplingSegment["type"];
   source: "INTERVAL" | "SCENE_CHANGE" | "FIRST_USABLE";

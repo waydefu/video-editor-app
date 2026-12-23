@@ -1,12 +1,13 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { lstat, mkdir, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import type { PortableManifest } from "./portable-update";
+import type { PortableManifest } from "./portable-manifest";
+import { realFs } from "./real-fs";
 
 const runFile = promisify(execFile);
+const { cp, copyFile, lstat, readdir, rm } = realFs.promises;
 const PACKAGE_DIR = "SceneryWalkerSourceOrganizer-win32-x64";
 
 // Extract only ordinary files into a fresh directory. The same open, read-only
@@ -86,11 +87,7 @@ export interface PortableInstallAdapter {
   smoke(executable: string, isolatedRoot: string): Promise<void>;
 }
 
-export async function extractSignedPortable(
-  archive: string,
-  destination: string,
-  manifest: PortableManifest,
-): Promise<void> {
+async function extractSignedPortable(archive: string, destination: string, manifest: PortableManifest): Promise<void> {
   if (process.platform !== "win32") throw new Error("可攜版安裝僅支援 Windows。");
   const systemRoot = process.env.SystemRoot;
   if (!systemRoot || !path.isAbsolute(systemRoot)) throw new Error("找不到 Windows 系統目錄。");
@@ -129,20 +126,24 @@ async function smokePortable(executable: string, isolatedRoot: string): Promise<
   if ((await readFile(marker, "utf8")).trim() !== "SMOKE_READY") throw new Error("新版啟動驗證未通過。");
 }
 
-export async function hashPortableTree(directory: string): Promise<string> {
+export async function hashPortableTree(
+  directory: string,
+  include: (name: string) => boolean = () => true,
+): Promise<string> {
   const hash = createHash("sha256");
   const walk = async (relative: string): Promise<void> => {
     const entries = await readdir(path.join(directory, relative), { withFileTypes: true });
     entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     for (const entry of entries) {
       const name = path.join(relative, entry.name);
+      if (!include(name)) continue;
       if (entry.isDirectory() && !entry.isSymbolicLink()) {
         await walk(name);
       } else if (entry.isFile() && !entry.isSymbolicLink()) {
         const filePath = path.join(directory, name);
         const file = await lstat(filePath);
         hash.update(JSON.stringify([name, file.size]));
-        for await (const chunk of createReadStream(filePath)) hash.update(chunk);
+        for await (const chunk of realFs.createReadStream(filePath)) hash.update(chunk);
       } else {
         throw new Error("新版套件包含非一般檔案，拒絕啟動。");
       }
@@ -152,19 +153,55 @@ export async function hashPortableTree(directory: string): Promise<string> {
   return hash.digest("hex");
 }
 
+const APP_ARCHIVE = path.join("resources", "app.asar");
+const PROGRAM_FILE = /^SceneryWalkerSourceOrganizer-v[\d.]+\.exe$/;
+/** Changes with every release although the program does the same: the version is in its name and properties. */
+const isRuntimeFile = (name: string) => name !== APP_ARCHIVE && name !== "使用說明.txt" && !PROGRAM_FILE.test(name);
+
+/** Everything of an installation except the app itself. The same value means that a new `app.asar` is enough. */
+export const hashRuntime = (directory: string) => hashPortableTree(directory, isRuntimeFile);
+
+/** A complete new version made from this installation and a new `app.asar`. */
+async function assembleVersion(
+  appArchive: string,
+  installed: string,
+  destination: string,
+  manifest: PortableManifest,
+): Promise<void> {
+  const directory = path.join(destination, PACKAGE_DIR);
+  await cp(installed, directory, {
+    recursive: true,
+    filter: (source) => source === installed || isRuntimeFile(path.relative(installed, source)),
+  });
+  const executable = (await readdir(installed)).find((name) => PROGRAM_FILE.test(name));
+  if (!executable) throw new Error("找不到目前的程式檔，請改用完整套件更新。");
+  await copyFile(
+    path.join(installed, executable),
+    path.join(directory, `SceneryWalkerSourceOrganizer-v${manifest.version}.exe`),
+  );
+  await copyFile(appArchive, path.join(directory, APP_ARCHIVE));
+  const hash = createHash("sha256");
+  for await (const chunk of realFs.createReadStream(path.join(directory, APP_ARCHIVE))) hash.update(chunk);
+  if (hash.digest("hex") !== manifest.app?.sha256 || (await hashRuntime(directory)) !== manifest.app.runtimeHash)
+    throw new Error("新版檔案複製後不一致，已停止更新。");
+}
+
+/** With `installed`, the archive is only the new `app.asar`; the rest is copied from that installation. */
 export async function preparePortableVersion(
   archive: string,
   manifest: PortableManifest,
   root: string,
   adapter: PortableInstallAdapter = { extract: extractSignedPortable, smoke: smokePortable },
+  installed?: string,
 ): Promise<PreparedPortableVersion> {
   await mkdir(root, { recursive: true });
   const work = await mkdtemp(path.join(root, "version-"));
   try {
-    await adapter.extract(archive, work, manifest);
+    if (installed) await assembleVersion(archive, installed, work, manifest);
+    else await adapter.extract(archive, work, manifest);
     const directory = path.join(work, PACKAGE_DIR);
     const executable = path.join(directory, `SceneryWalkerSourceOrganizer-v${manifest.version}.exe`);
-    const asar = path.join(directory, "resources", "app.asar");
+    const asar = path.join(directory, APP_ARCHIVE);
     if (!(await lstat(executable)).isFile() || !(await lstat(asar)).isFile())
       throw new Error("新版套件缺少必要程式檔案。");
     const treeHash = await hashPortableTree(directory);

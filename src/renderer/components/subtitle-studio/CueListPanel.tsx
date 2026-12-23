@@ -56,7 +56,6 @@ export type CueListModel = Pick<
   | "reviewableVisibleCues"
   | "selected"
   | "selectCue"
-  | "selectedId"
   | "selectedIds"
   | "selectedTimelineDurationMs"
   | "setStatus"
@@ -95,7 +94,6 @@ export function CueListPanel(model: CueListModel) {
     reviewableVisibleCues,
     selected,
     selectCue,
-    selectedId,
     selectedIds,
     selectedTimelineDurationMs,
     setStatus,

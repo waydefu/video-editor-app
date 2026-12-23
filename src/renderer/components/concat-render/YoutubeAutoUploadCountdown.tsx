@@ -1,4 +1,4 @@
-import type { YoutubeHandoffMode } from "../../../shared/domain";
+import type { YoutubeHandoffMode, UserPreferences } from "../../../shared/domain";
 import type { Dispatch, SetStateAction } from "react";
 
 export interface YoutubeAutoUploadCountdownProps {
@@ -11,7 +11,7 @@ export interface YoutubeAutoUploadCountdownProps {
   setYoutubeFullAutoUploadEnabled: Dispatch<SetStateAction<boolean>>;
   setAutoUploadStatus: Dispatch<SetStateAction<"DISABLED" | "ARMED" | "COUNTING" | "CANCELLED" | "OPENED">>;
   setUploadCountdownSeconds: Dispatch<SetStateAction<number | undefined>>;
-  rememberRenderDefaults: (update: any) => void;
+  rememberRenderDefaults: (update: Partial<UserPreferences["renderDefaults"]>) => void;
 }
 
 export function YoutubeAutoUploadCountdown({

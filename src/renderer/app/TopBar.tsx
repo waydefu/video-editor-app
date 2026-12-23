@@ -4,6 +4,7 @@ import {
   Clapperboard,
   FilePlus,
   FolderOpen,
+  History,
   Library,
   LoaderCircle,
   Monitor,
@@ -39,7 +40,7 @@ interface FileMenuProps {
   onSave(saveAs: boolean): Promise<boolean>;
 }
 
-export function FileMenu({
+function FileMenu({
   project,
   projectFilePath,
   projectFileBusy,
@@ -82,6 +83,12 @@ export function FileMenu({
     },
     { id: "save-as", label: "另存專案…", icon: <SaveAll {...ICON} />, onSelect: () => void onSave(true) },
     { id: "open", label: "開啟舊專案…", icon: <FolderOpen {...ICON} />, onSelect: () => onRequestLeave("OPEN") },
+    {
+      id: "open-backup",
+      label: "從自動備份開啟…",
+      icon: <History {...ICON} />,
+      onSelect: () => onRequestLeave("OPEN_BACKUP"),
+    },
   ];
 
   return (
@@ -105,12 +112,12 @@ interface HistoryControlsProps {
   onRun(direction: "UNDO" | "REDO"): void;
 }
 
-export function HistoryControls({ canUndo, canRedo, busy, onRun }: HistoryControlsProps) {
+function HistoryControls({ canUndo, canRedo, busy, onRun }: HistoryControlsProps) {
   return (
     <div className="history-controls" role="group" aria-label="復原與重做">
       <button
         type="button"
-        className="btn btn--quiet btn--icon btn--md"
+        className="btn btn--quiet btn--md"
         aria-label="復原"
         disabled={busy || !canUndo}
         title="復原上一步（Ctrl+Z）"
@@ -118,10 +125,11 @@ export function HistoryControls({ canUndo, canRedo, busy, onRun }: HistoryContro
         onClick={() => onRun("UNDO")}
       >
         <Undo2 size={16} strokeWidth={1.5} aria-hidden="true" />
+        <span className="collapse-label">復原</span>
       </button>
       <button
         type="button"
-        className="btn btn--quiet btn--icon btn--md"
+        className="btn btn--quiet btn--md"
         aria-label="重做"
         disabled={busy || !canRedo}
         title="重做下一步（Ctrl+Y）"
@@ -129,12 +137,13 @@ export function HistoryControls({ canUndo, canRedo, busy, onRun }: HistoryContro
         onClick={() => onRun("REDO")}
       >
         <Redo2 size={16} strokeWidth={1.5} aria-hidden="true" />
+        <span className="collapse-label">重做</span>
       </button>
     </div>
   );
 }
 
-export function SaveStateIndicator({ saveState, savedAt }: { saveState: SaveState; savedAt?: string }) {
+function SaveStateIndicator({ saveState, savedAt }: { saveState: SaveState; savedAt?: string }) {
   const text =
     saveState === "SAVING"
       ? "保存中…"
@@ -165,6 +174,8 @@ export interface TopBarProps {
   /** Workspace whose view is currently open; undefined when none (no step is highlighted). */
   activeWorkspace?: MainWorkspace;
   hasMainClips: boolean;
+  /** A film is being made right now; percent once it is known. */
+  output?: { percent?: number };
   onOpenWorkspace(workspace: MainWorkspace): void;
   onOpenConcatRender(): void;
   onOpenDisplaySettings(): void;
@@ -184,6 +195,7 @@ export function TopBar({
   savedAt,
   activeWorkspace,
   hasMainClips,
+  output,
   onOpenWorkspace,
   onOpenConcatRender,
   onOpenDisplaySettings,
@@ -201,7 +213,7 @@ export function TopBar({
     { id: "ai", label: "AI 帳號與故事", icon: <Sparkles {...ICON} />, onSelect: onOpenAiSettings },
     { id: "player", label: "播放設定", icon: <Play {...ICON} />, onSelect: onOpenPlayerSettings },
     { id: "platform", label: "平台上傳設定", icon: <Upload {...ICON} />, onSelect: onOpenYoutubeSettings },
-    { id: "remote", label: "iPhone 遠端", icon: <Smartphone {...ICON} />, onSelect: onOpenRemoteControl },
+    { id: "remote", label: "遠端控制", icon: <Smartphone {...ICON} />, onSelect: onOpenRemoteControl },
     { id: "sep-library", kind: "separator" },
     { id: "library", label: "預覽檔案庫", icon: <Library {...ICON} />, onSelect: onOpenOutputHistory },
     {
@@ -222,12 +234,12 @@ export function TopBar({
           </span>
           <strong className="brand-name collapse-label">SceneryWalker</strong>
         </div>
-        <span className="topbar-project" title={fileMenu.project.name}>
+        <span className="topbar-project" title={fileMenu.projectFilePath ?? "尚未另存為專案檔"}>
           {fileMenu.project.name}
         </span>
         <FileMenu {...fileMenu} />
       </div>
-      <WorkspaceNav active={activeWorkspace} onOpen={onOpenWorkspace} />
+      <WorkspaceNav project={fileMenu.project} active={activeWorkspace} onOpen={onOpenWorkspace} />
       <div className="topbar-actions">
         <HistoryControls {...history} />
         <span className="protection-chip" title="來源檔案以唯讀方式使用；從清單移除不會刪除原始檔案">
@@ -254,11 +266,13 @@ export function TopBar({
           type="button"
           className="btn btn--primary btn--md topbar-output"
           disabled={!hasMainClips}
-          title={hasMainClips ? "輸出成品（串連預覽）" : "正片沒有可供輸出的保留影片片段"}
+          title={hasMainClips ? "把整支影片做成檔案" : "正片沒有可供輸出的保留影片片段"}
           onClick={onOpenConcatRender}
         >
           <Clapperboard {...ICON} />
-          <span>輸出</span>
+          <span>
+            {output ? `輸出中${output.percent === undefined ? "…" : ` ${Math.round(output.percent)}%`}` : "輸出影片"}
+          </span>
         </button>
       </div>
     </header>

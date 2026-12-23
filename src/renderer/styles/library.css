@@ -2,20 +2,11 @@
 .app-content {
   padding: 0 var(--page-gutter);
 }
-.app-content .library-section {
-  max-width: none;
-  margin: 0;
-  padding: 0 0 32px;
-}
 .app-content > .notice,
 .app-content > .progress-banner,
 .app-content > .background-jobs-banner {
   max-width: none;
   margin: 12px 0 0;
-}
-.app-content .app-footer {
-  max-width: none;
-  margin: 0;
 }
 
 /* ---- Project hero ---- */
@@ -174,28 +165,9 @@
   box-shadow: inset 0 -2px 0 var(--accent);
 }
 
-.material-editor-tabs {
-  flex-wrap: wrap;
-  margin-bottom: 14px;
-}
-.material-editor-switcher {
-  display: grid;
-  gap: 4px;
-  min-width: 200px;
-  color: var(--muted);
-  font-size: var(--fs-sm);
-}
 /* AI actions use the neutral secondary look; no category color. */
-.ai-intro-button {
-  color: #edf2f6;
-  background: #1b2a34;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-}
 /* Small buttons: inside cards, list rows, table rows */
-.inline-play-button,
-.inline-expand-button,
 .remove-button,
-.external-open-button,
 .precision-transport button,
 .exclusion-heading > button,
 .exclusion-row button,
@@ -212,21 +184,16 @@
 .bgm-reference-actions button,
 .music-suggestion-card nav button,
 .main-start-card-summary button,
-.inline-output-history li nav button,
-.output-history-actions button,
-.history-remove-button,
 .history-remove-confirm button,
 .photo-insertion-existing article button,
 .insertion-video-preview button,
 .intro-recent-removals button,
 .intro-preview-controls button,
 .intro-bgm-preview-panel button,
-.shared-intro-preview-history nav button,
 .ai-analysis-progress .cancel-button,
 .subtitle-cue-row-actions button,
 .subtitle-selection-actions button,
 .subtitle-time-scrubber button,
-.material-analysis-card-button,
 .render-temp-location-actions button {
   min-height: var(--btn-h-sm);
   padding: 0 var(--btn-px-sm);
@@ -235,16 +202,9 @@
   font-weight: 600;
   line-height: 1.2;
 }
-.image-duration-row .card-icon-button {
-  width: var(--btn-h-sm);
-  min-width: var(--btn-h-sm);
-  padding: 0;
-}
 /* Large buttons: primary footer action in dialogs */
 .settings-footer .primary-button,
-.modal-actions .primary-button,
-.modal-footer .primary-button,
-.youtube-upload-actions .primary-button {
+.modal-footer .primary-button {
   min-height: var(--btn-h-lg);
   padding: 0 var(--btn-px-lg);
   font-weight: 700;

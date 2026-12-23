@@ -102,14 +102,12 @@
   background: rgba(255, 120, 105, 0.11);
   cursor: pointer;
 }
-.danger-button:hover:not(:disabled),
-.danger-secondary-button:hover:not(:disabled) {
+.danger-button:hover:not(:disabled) {
   color: #fff;
   border-color: var(--danger-color);
   background: rgba(239, 83, 80, 0.22);
 }
-.danger-button:active:not(:disabled),
-.danger-secondary-button:active:not(:disabled) {
+.danger-button:active:not(:disabled) {
   background: rgba(239, 83, 80, 0.32);
 }
 .notice-with-action {
@@ -309,15 +307,6 @@
   border-top: 1px solid var(--line);
   background: #0b1319;
 }
-.modal-actions {
-  padding: var(--space-3) var(--space-5);
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-2);
-  border-top: 1px solid var(--line);
-  background: #0b1319;
-}
 .settings-footer p {
   max-width: 570px;
   margin: 0;
@@ -445,4 +434,25 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: #778994;
+}
+
+.missing-media-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.missing-media-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.missing-media-list li > div {
+  min-width: 0;
+}
+.missing-media-list small {
+  display: block;
+  overflow-wrap: anywhere;
 }

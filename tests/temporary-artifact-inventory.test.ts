@@ -1,8 +1,11 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { scanRegisteredTemporaryArtifacts } from "../src/main/services/temporary-artifact-inventory";
+import {
+  deleteUnusedArtifacts,
+  scanRegisteredTemporaryArtifacts,
+} from "../src/main/services/temporary-artifact-inventory";
 import type { TemporaryArtifactInventory } from "../src/shared/domain";
 
 const roots: string[] = [];
@@ -75,5 +78,73 @@ describe("bounded temporary artifact inventory", () => {
     });
     expect(inventory.items.some((item) => item.path.includes("private.bin"))).toBe(false);
     expect(inventory.immediatelyReclaimableBytes).toBe(0);
+  });
+
+  it("offers and deletes only files of jobs that no render record mentions", async () => {
+    const parent = await mkdtemp(path.join(os.tmpdir(), "scenerywalker-orphans-"));
+    roots.push(parent);
+    const temp = path.join(parent, "SceneryWalker");
+    const state = path.join(parent, "render-state");
+    const project = "11111111-1111-4111-8111-111111111111";
+    const [resumable, finished, recent] = ["a", "b", "c"].map(
+      (digit) => `${digit.repeat(8)}-1111-4111-8111-111111111111`,
+    );
+    const signatures = { kept: "A".repeat(64), old: "B".repeat(64) };
+    const file = (...parts: string[]) => path.join(temp, ...parts);
+    const files = {
+      resumable: file(`.trip.${resumable}.resume`, "single-pass-1.mp4"),
+      finished: file(`.trip.${finished}.resume`, "single-pass-1.mp4"),
+      finishedPartial: file(`.trip.${finished}.resume`, ".trip.base.partial.mkv"),
+      recent: file(`.trip.${recent}.resume`, "single-pass-1.mp4"),
+      keptMaster: file("SceneryWalkerMasters", project, `${signatures.kept}.mkv`),
+      oldMaster: file("SceneryWalkerMasters", project, `${signatures.old}.mkv`),
+      unknown: file("holiday.mp4"),
+    };
+    const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+    for (const [name, filePath] of Object.entries(files)) {
+      await mkdir(path.dirname(filePath), { recursive: true });
+      await writeFile(filePath, name);
+      if (name !== "recent") await utimes(filePath, twoDaysAgo, twoDaysAgo);
+    }
+    await mkdir(state);
+    const record = path.join(state, `${project}.v082.render-state.json`);
+    await writeFile(record, JSON.stringify({ workRoot: path.dirname(files.resumable) }));
+    await writeFile(
+      path.join(state, `${project}.video-base-master.json`),
+      JSON.stringify({ outputPath: files.keptMaster, pictureBaseSignature: signatures.kept }),
+    );
+    // A finished job is named by its marker, which must not keep its files alive.
+    await writeFile(
+      path.join(state, `${project}.v080-recovery-completed.json`),
+      JSON.stringify({ completedCheckpointId: finished }),
+    );
+    const known = {
+      capturedAt: "",
+      roots: [],
+      items: [],
+      totalBytes: 0,
+      immediatelyReclaimableBytes: 0,
+      movableBytes: 0,
+    };
+    const scan = () => scanRegisteredTemporaryArtifacts([temp], known, [], state);
+    const inventory = await scan();
+    const removable = inventory.items.filter((item) => item.safeToDelete);
+    const unused = [files.finished, files.finishedPartial, files.oldMaster];
+    expect(removable.map((item) => item.path).sort()).toEqual([...unused].sort());
+
+    // Every id is requested; only the proven ones go, and one changed since the scan stays.
+    await writeFile(files.oldMaster, "written again");
+    const result = await deleteUnusedArtifacts(
+      inventory,
+      inventory.items.map((item) => item.artifactId),
+    );
+    expect(result.completedArtifactIds).toHaveLength(2);
+    const left = (await readdir(temp, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile());
+    expect(left).toHaveLength(5);
+    expect(await readdir(temp)).not.toContain(`.trip.${finished}.resume`);
+
+    // Records that cannot be read prove nothing.
+    await rm(state, { recursive: true });
+    expect((await scan()).items.some((item) => item.safeToDelete)).toBe(false);
   });
 });

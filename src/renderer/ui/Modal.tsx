@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { activeModal } from "../modal-focus";
 
-export type ModalSize = "small" | "medium" | "sheet";
+type ModalSize = "small" | "medium" | "sheet";
 
 export interface ModalProps {
   /** Heading text; also the accessible name of the dialog unless `ariaLabel` is given. */

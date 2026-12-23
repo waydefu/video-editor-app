@@ -26,7 +26,7 @@ export function ProjectHero({ project, totalBytes, busy, onImport, onCancelImpor
             <Upload size={28} strokeWidth={1.5} />
           </span>
           <h1>匯入影片與照片</h1>
-          <p>依拍攝時間或檔名排序素材，預覽後再輸出。</p>
+          <p>把檔案或資料夾直接拖進視窗，或按下面的按鈕選擇。</p>
           <div className="import-zone-actions">
             <button
               className="btn btn--primary btn--lg"
@@ -62,7 +62,7 @@ export function ProjectHero({ project, totalBytes, busy, onImport, onCancelImpor
   return (
     <section className="project-hero project-hero--loaded">
       <div className="project-hero-main">
-        <h1>素材庫</h1>
+        <h1>素材</h1>
         <p className="stats-line">
           <span>{project.sources.length} 個素材</span>
           <span>影片 {videoCount}</span>
@@ -71,19 +71,25 @@ export function ProjectHero({ project, totalBytes, busy, onImport, onCancelImpor
         </p>
       </div>
       <div className="hero-actions">
-        <button className="btn btn--secondary btn--sm" type="button" disabled={busy} onClick={() => onImport("FILES")}>
+        <button
+          className="btn btn--primary btn--sm"
+          type="button"
+          title="選擇影片和照片；也可以直接拖進視窗"
+          disabled={busy}
+          onClick={() => onImport("FILES")}
+        >
           <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
-          選擇多個檔案
+          加入影片
         </button>
         <button
           className="btn btn--quiet btn--sm"
           type="button"
-          title="選擇來源資料夾"
+          title="加入整個資料夾"
           disabled={busy}
           onClick={() => onImport("FOLDER")}
         >
           <FolderOpen size={16} strokeWidth={1.5} aria-hidden="true" />
-          <span className="collapse-label">選擇來源資料夾</span>
+          資料夾
         </button>
         {cancel}
       </div>

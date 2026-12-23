@@ -1,6 +1,5 @@
 import { useMemo, useState } from "react";
 import {
-  PHOTO_SOUND_PREVIEW_URL,
   type InsertionAudioScope,
   type InsertionAudioSettings,
   type ProjectManifest,
@@ -8,6 +7,7 @@ import {
 } from "../../shared/domain";
 import { normalizeInsertionAudioSettings } from "../../shared/insertion-audio-plan";
 import { userErrorMessage } from "../user-error";
+import { PhotoSoundPicker } from "./PhotoSoundPicker";
 
 interface Props {
   project: ProjectManifest;
@@ -155,11 +155,7 @@ export function InsertionAudioControls({
         </label>
       </div>
       <small>SFX 與 BGM 可同時啟用；SFX 不會停止、重啟或靜音 BGM。</small>
-      {asset.kind === "IMAGE" && settings.sfxEnabled && (
-        <audio className="insertion-sfx-audition" controls preload="metadata" src={PHOTO_SOUND_PREVIEW_URL}>
-          <track kind="captions" />
-        </audio>
-      )}
+      {asset.kind === "IMAGE" && settings.sfxEnabled && <PhotoSoundPicker />}
       {error && <small className="inline-error">{error}</small>}
     </fieldset>
   );

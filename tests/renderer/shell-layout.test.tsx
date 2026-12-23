@@ -3,10 +3,11 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectManifest, SourceAsset } from "../../src/shared/domain";
+import { DropZone } from "../../src/renderer/app/DropZone";
 import { ProjectHero } from "../../src/renderer/app/ProjectHero";
 import { SourcesToolbar } from "../../src/renderer/app/SourcesToolbar";
 import { TopBar, type TopBarProps } from "../../src/renderer/app/TopBar";
-import { WorkspaceNav } from "../../src/renderer/app/WorkspaceNav";
+import { WorkspaceNav, WorkspaceSubNav } from "../../src/renderer/app/WorkspaceNav";
 
 afterEach(cleanup);
 
@@ -16,25 +17,71 @@ const loadedProject = {
   id: "p",
   name: "河內旅行",
   sources: [asset("a", "VIDEO"), asset("b", "VIDEO"), asset("c", "IMAGE")],
+  timelineOrder: ["a", "b", "c"],
+  bgmTracks: [],
+  subtitleCues: [],
+  introSegments: [],
 } as unknown as ProjectManifest;
 
 describe("WorkspaceNav", () => {
-  it("marks no step when no workspace is open", () => {
-    render(<WorkspaceNav onOpen={vi.fn()} />);
+  it("shows five tabs, marks what already has content, and no current one when none is open", () => {
+    render(<WorkspaceNav project={loadedProject} onOpen={vi.fn()} />);
     const nav = screen.getByRole("navigation", { name: "主要工作區" });
-    expect(within(nav).getAllByRole("button")).toHaveLength(8);
+    expect(
+      within(nav)
+        .getAllByRole("button")
+        .map((tab) => tab.textContent),
+    ).toEqual(["剪輯", "配樂", "字幕", "片頭", "成品"]);
+    expect(within(nav).getByRole("button", { name: "剪輯" })).toHaveAttribute("title", "剪輯（已有內容）");
+    expect(within(nav).getByRole("button", { name: "配樂" })).toHaveAttribute("title", "配樂");
     expect(nav.querySelector("[aria-current]")).toBeNull();
   });
 
-  it("marks only the open step with aria-current=page and a non-color indicator class", () => {
+  it("marks only the open tab, also for its second page, and opens the first page of another", () => {
     const onOpen = vi.fn();
-    render(<WorkspaceNav active="SUBTITLES" onOpen={onOpen} />);
-    const active = screen.getByRole("button", { name: "04 字幕" });
+    render(<WorkspaceNav project={loadedProject} active="WATERMARK" onOpen={onOpen} />);
+    const active = screen.getByRole("button", { name: "片頭" });
     expect(active).toHaveAttribute("aria-current", "page");
     expect(active).toHaveClass("is-active");
     expect(screen.getByRole("navigation").querySelectorAll("[aria-current]")).toHaveLength(1);
-    fireEvent.click(screen.getByRole("button", { name: "02 片頭" }));
-    expect(onOpen).toHaveBeenCalledWith("INTRO");
+    fireEvent.click(active);
+    expect(onOpen).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "成品" }));
+    expect(onOpen).toHaveBeenCalledWith("OUTPUTS");
+  });
+
+  it("switches between the pages of one tab and stays out of the way for a tab with one page", () => {
+    const onOpen = vi.fn();
+    const view = render(<WorkspaceSubNav active="PUBLISH" onOpen={onOpen} />);
+    expect(screen.getByRole("button", { name: "發布設定" })).toHaveAttribute("aria-current", "page");
+    fireEvent.click(screen.getByRole("button", { name: "AI 發布素材" }));
+    expect(onOpen).toHaveBeenCalledWith("AI_PUBLISH");
+    view.rerender(<WorkspaceSubNav active="BGM" onOpen={onOpen} />);
+    expect(view.container).toBeEmptyDOMElement();
+  });
+});
+
+describe("DropZone", () => {
+  const files = [new File(["x"], "a.mp4")];
+  const dataTransfer = { types: ["Files"], files, dropEffect: "none" };
+
+  it("takes files from the file manager anywhere in the window, but not cards being reordered", () => {
+    const onDrop = vi.fn();
+    render(<DropZone disabled={false} onDrop={onDrop} />);
+    fireEvent.dragEnter(document.body, { dataTransfer: { types: ["text/plain"], files: [] } });
+    expect(screen.queryByText("放開就加入")).not.toBeInTheDocument();
+    fireEvent.dragEnter(document.body, { dataTransfer });
+    expect(screen.getByText("放開就加入")).toBeInTheDocument();
+    fireEvent.drop(document.body, { dataTransfer });
+    expect(onDrop).toHaveBeenCalledWith(files);
+    expect(screen.queryByText("放開就加入")).not.toBeInTheDocument();
+  });
+
+  it("ignores a drop while an import is running", () => {
+    const onDrop = vi.fn();
+    render(<DropZone disabled onDrop={onDrop} />);
+    fireEvent.drop(document.body, { dataTransfer });
+    expect(onDrop).not.toHaveBeenCalled();
   });
 });
 
@@ -65,12 +112,12 @@ describe("ProjectHero", () => {
         onCancelImport={vi.fn()}
       />,
     );
-    expect(screen.getByRole("heading", { level: 1, name: "素材庫" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "素材" })).toBeInTheDocument();
     const stats = document.querySelector(".stats-line");
     expect(stats).toHaveTextContent("3 個素材");
     expect(stats).toHaveTextContent("影片 2");
     expect(stats).toHaveTextContent("照片 1");
-    expect(screen.queryByRole("button", { name: /選擇多個檔案/ })).not.toHaveClass("btn--primary");
+    expect(screen.getByRole("button", { name: "加入影片" })).toHaveClass("btn--primary");
   });
 
   it("offers cancel while an import is running", () => {
@@ -83,44 +130,22 @@ describe("ProjectHero", () => {
 });
 
 describe("SourcesToolbar", () => {
-  const handlers = {
-    onSortChange: vi.fn(),
-    onViewModeChange: vi.fn(),
-    onOpenMaterialWorkspace: vi.fn(),
-    onOpenPlaylist: vi.fn(),
-    onOpenConcatRender: vi.fn(),
-    onOpenIntroStudio: vi.fn(),
-    onOpenBgm: vi.fn(),
-    onOpenSubtitles: vi.fn(),
-  };
-
-  it("keeps 總體預覽 as a secondary button and moves the shortcuts into 更多", () => {
+  it("offers sorting, view mode and the wide library without a primary button", () => {
+    const onWideChange = vi.fn();
     render(
       <SourcesToolbar
         sortMode="SMART_SEQUENCE"
         viewMode="GRID"
-        hasAssets
-        hasMainClips
-        bgmTrackCount={2}
-        subtitleCueCount={5}
-        {...handlers}
+        wide={false}
+        onSortChange={vi.fn()}
+        onViewModeChange={vi.fn()}
+        onWideChange={onWideChange}
       />,
     );
-    expect(screen.getByRole("button", { name: "總體預覽" })).toHaveClass("btn--secondary");
     expect(document.querySelectorAll(".library-toolbar .btn--primary")).toHaveLength(0);
-    expect(screen.queryByRole("button", { name: /AI 精彩片頭|CC 字幕|配樂|輸出串連預覽|素材工作區/ })).toBeNull();
     expect(screen.getByRole("button", { name: "網格" })).toHaveAttribute("aria-pressed", "true");
-
-    fireEvent.click(screen.getByRole("button", { name: "更多" }));
-    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
-      "素材工作區",
-      "輸出串連預覽",
-      "AI 精彩片頭",
-      "配樂 (2)",
-      "CC 字幕 (5)",
-    ]);
-    fireEvent.click(screen.getByRole("menuitem", { name: "CC 字幕 (5)" }));
-    expect(handlers.onOpenSubtitles).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "放大" }));
+    expect(onWideChange).toHaveBeenCalledWith(true);
   });
 });
 
@@ -155,21 +180,26 @@ describe("TopBar", () => {
     Object.defineProperty(window, "sourceApp", { configurable: true, value: {} });
   });
 
-  it("has exactly one primary button, 輸出, which opens the concat render flow", () => {
+  it("has exactly one primary button, 輸出影片, which opens the concat render flow", () => {
     const p = props();
     render(<TopBar {...p} />);
     const primaries = document.querySelectorAll(".topbar .btn--primary");
     expect(primaries).toHaveLength(1);
-    fireEvent.click(screen.getByRole("button", { name: "輸出" }));
+    fireEvent.click(screen.getByRole("button", { name: "輸出影片" }));
     expect(p.onOpenConcatRender).toHaveBeenCalledTimes(1);
   });
 
-  it("disables 輸出 when there are no Main clips", () => {
+  it("disables 輸出影片 when there are no Main clips", () => {
     render(<TopBar {...props({ hasMainClips: false })} />);
-    expect(screen.getByRole("button", { name: "輸出" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "輸出影片" })).toBeDisabled();
   });
 
-  it("gives undo and redo icon buttons accessible names and tooltips", () => {
+  it("shows how far a running output is", () => {
+    render(<TopBar {...props({ output: { percent: 41.6 } })} />);
+    expect(screen.getByRole("button", { name: "輸出中 42%" })).toBeInTheDocument();
+  });
+
+  it("gives undo and redo buttons accessible names and tooltips", () => {
     const p = props();
     render(<TopBar {...p} />);
     const undo = screen.getByRole("button", { name: "復原" });
@@ -188,14 +218,14 @@ describe("TopBar", () => {
       "AI 帳號與故事",
       "播放設定",
       "平台上傳設定",
-      "iPhone 遠端",
+      "遠端控制",
       "預覽檔案庫",
       "版本與更新v0.88.0",
     ]);
     fireEvent.click(screen.getByRole("menuitem", { name: "AI 帳號與故事" }));
     expect(p.onOpenAiSettings).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "設定" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "iPhone 遠端" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "遠端控制" }));
     expect(p.onOpenRemoteControl).toHaveBeenCalledTimes(1);
   });
 

@@ -1,4 +1,9 @@
-import type { ConcatRenderEstimate, RenderHardwareCapabilities, RenderVideoCodec } from "../../../shared/domain";
+import type {
+  ConcatRenderEstimate,
+  RenderHardwareCapabilities,
+  RenderVideoCodec,
+  UserPreferences,
+} from "../../../shared/domain";
 import type { Dispatch, SetStateAction } from "react";
 
 export interface RenderModeSettingProps {
@@ -7,7 +12,7 @@ export interface RenderModeSettingProps {
   rendering: boolean;
   setLowMemorySegmented: Dispatch<SetStateAction<boolean>>;
   setHighSpeedMode: Dispatch<SetStateAction<boolean>>;
-  rememberRenderDefaults: (update: any) => void;
+  rememberRenderDefaults: (update: Partial<UserPreferences["renderDefaults"]>) => void;
   highSpeedMode: boolean;
   hardwareCapabilities: RenderHardwareCapabilities | undefined;
   setVideoCodec: Dispatch<SetStateAction<RenderVideoCodec>>;

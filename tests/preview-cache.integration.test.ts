@@ -2,12 +2,19 @@ import { createHash } from "node:crypto";
 import { mkdtemp, readFile, realpath, rm, stat, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { watchBackgroundChildPids } from "../src/main/services/child-registry";
 import { MediaProbe } from "../src/main/services/media-probe";
 import { PreviewCache } from "../src/main/services/preview-cache";
 import { runProcess } from "../src/main/services/process-runner";
 import { ProjectStore } from "../src/main/services/project-store";
 import { SourceService } from "../src/main/services/source-service";
+
+// The real runner, observed: the intro tests assert which FFmpeg commands were needed.
+vi.mock("../src/main/services/process-runner", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../src/main/services/process-runner")>();
+  return { ...original, runProcess: vi.fn(original.runProcess) };
+});
 
 let root: string;
 let imagePath: string;
@@ -336,5 +343,53 @@ describe("preview cache integration", () => {
     expect(proxyInfo).toMatchObject({ videoCodec: "h264", audioCodec: "aac" });
     expect(proxyInfo.width).toBeLessThan(proxyInfo.height!);
     expect(await sha256(appleHevcMovPath)).toBe(sourceHash);
+  }, 30_000);
+
+  it("takes the first visible Intro frame with the primary command and falls back only for an all-black range", async () => {
+    // 1.5 s black, then red: the fallback frame (+0.5 s) would be black.
+    const leadPath = path.join(root, "long-black-lead.mp4");
+    await runProcess("ffmpeg", [
+      ...["-hide_banner", "-loglevel", "error"],
+      ...["-f", "lavfi", "-i", "color=c=black:s=320x180:r=30:d=1.5"],
+      ...["-f", "lavfi", "-i", "color=c=red:s=320x180:r=30:d=2.5"],
+      ...["-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0,format=yuv420p[v]"],
+      ...["-map", "[v]", "-c:v", "libx264", "-y", leadPath],
+    ]);
+    await sources.importSelected([leadPath]);
+    const intro = async (sourcePath: string, inMs: number, outMs: number) => {
+      const asset = store.getProject().sources.find((item) => item.sourcePath === sourcePath)!;
+      vi.mocked(runProcess).mockClear();
+      const background = watchBackgroundChildPids();
+      const { url } = await previews.ensureIntroThumbnail(asset.id, inMs, outMs);
+      background.stop();
+      const commands = vi.mocked(runProcess).mock.calls.map((call) => call[1]);
+      const jobs = commands.filter((args) => args.at(-1)!.includes("intro-"));
+      // Marked as background work, so the hardware probe does not take it for a render.
+      expect(background.pids.size).toBeGreaterThanOrEqual(jobs.length);
+      const thumbnail = await previews.resolveIntroThumbnailExisting(asset.id, url.match(/([a-f0-9]{64})\?key/)![1]!);
+      const { stderr } = await runProcess("ffmpeg", [
+        ...["-hide_banner", "-i", thumbnail],
+        ...["-vf", "signalstats,metadata=print:key=lavfi.signalstats.YAVG", "-f", "null", "-"],
+      ]);
+      return { jobs, luma: Number(/signalstats\.YAVG=([0-9.]+)/.exec(stderr)?.[1]) };
+    };
+
+    const normal = await intro(videoPath, 100, 900);
+    expect(normal.jobs).toHaveLength(1);
+    expect(normal.luma).toBeGreaterThan(30);
+    // The scan window limits the input; as an output option FFmpeg would decode the rest of the file.
+    expect(normal.jobs[0]!.indexOf("-t")).toBeLessThan(normal.jobs[0]!.indexOf("-i"));
+
+    const lead = await intro(leadPath, 0, 4_000);
+    expect(lead.jobs).toHaveLength(1);
+    expect(lead.luma).toBeGreaterThan(30);
+
+    // The window is relative to the seek point: 1.0 s + 1.0 s reaches the red part, 0.4 s + 0.8 s does not.
+    const seeked = await intro(leadPath, 1_000, 2_000);
+    expect(seeked.jobs).toHaveLength(1);
+    expect(seeked.luma).toBeGreaterThan(30);
+    const black = await intro(leadPath, 400, 1_200);
+    expect(black.jobs).toHaveLength(2);
+    expect(black.luma).toBeLessThan(30);
   }, 30_000);
 });

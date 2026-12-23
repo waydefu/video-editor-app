@@ -18,7 +18,6 @@ export function useSubtitleFiles(
     | "projectAiCheckEnabled"
     | "savedDraftToken"
     | "scope"
-    | "selected"
     | "selectedScopes"
     | "setAnalysisVideo"
     | "setBusy"
@@ -50,7 +49,6 @@ export function useSubtitleFiles(
     save,
     savedDraftToken,
     scope,
-    selected,
     selectedScopes,
     setAnalysisVideo,
     setBusy,

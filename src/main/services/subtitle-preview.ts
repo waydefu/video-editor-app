@@ -1,14 +1,16 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { ConcatRenderProgress, SubtitlePreviewResult } from "../../shared/domain";
+import type { AudioProtectionOptions, ConcatRenderProgress, SubtitlePreviewResult } from "../../shared/domain";
 import { assertSafeHexId, assertWithinRoot } from "./path-safety";
 import { ProjectStore } from "./project-store";
 import { ConcatRenderService } from "./concat-render";
 import { introSegmentsForOutput } from "../../shared/intro-duration";
+import { buildInsertionAudioPlan } from "../../shared/insertion-audio-plan";
+import { photoSoundKey, type PhotoSoundSource } from "./photo-sound";
 import { buildTimelinePlan } from "../../shared/timeline-plan";
 
-export const SUBTITLE_INTRO_PREVIEWER_VERSION = "subtitle-intro-480p-v2";
+const SUBTITLE_INTRO_PREVIEWER_VERSION = "subtitle-intro-480p-v3";
 
 interface PreviewMarker {
   cacheKey: string;
@@ -38,6 +40,8 @@ export class SubtitlePreviewService {
     private readonly store: ProjectStore,
     private readonly renderer: ConcatRenderService,
     private readonly placement?: SubtitlePreviewPlacement,
+    private readonly readAudioProtection: () => AudioProtectionOptions | undefined = () => undefined,
+    private readonly photoSound?: PhotoSoundSource,
   ) {}
 
   async initialize(): Promise<void> {
@@ -50,6 +54,7 @@ export class SubtitlePreviewService {
     onProgress: (progress: ConcatRenderProgress) => void = () => undefined,
   ): Promise<SubtitlePreviewResult> {
     const project = this.store.getProject();
+    const audioProtection = this.readAudioProtection();
     if (!project.introSegments.length) throw new Error("片頭沒有已確認片段，無法建立 480P 字幕預覽。");
     const outputIntroSegments = introSegmentsForOutput(project.introSegments, project.introSegmentMaxDurationMs);
     const sources = new Map(project.sources.map((asset) => [asset.id, asset]));
@@ -57,8 +62,8 @@ export class SubtitlePreviewService {
       [...new Set(project.introSegments.map((segment) => segment.assetId))].map(async (assetId) => {
         const asset = sources.get(assetId);
         if (!asset) throw new Error("片頭包含不存在的來源素材。");
-        const file = await stat(asset.sourcePath);
-        if (!file.isFile()) throw new Error(`片頭來源不存在：${asset.fileName}`);
+        const file = await stat(asset.sourcePath).catch(() => undefined);
+        if (!file?.isFile()) throw new Error(`片頭來源不存在：${asset.fileName}`);
         return {
           assetId,
           sourcePath: asset.sourcePath,
@@ -79,6 +84,8 @@ export class SubtitlePreviewService {
           }),
         )
       : [];
+    // The key and the render use the same file, also when the user chooses another one in between.
+    const photoSound = await this.photoSound?.find();
     const cacheKey = createHash("sha256")
       .update(
         JSON.stringify({
@@ -88,11 +95,13 @@ export class SubtitlePreviewService {
           introSegmentMaxDurationMs: project.introSegmentMaxDurationMs,
           colorSettings: project.colorSettings,
           sourceAudioVolumePercent: project.sourceAudioVolumePercent,
+          audioProtection,
           bgmIncluded: includeBgm,
           bgmState,
           sourceState,
           transitionSeconds: project.timelineTransitionSeconds,
           canonicalMainTimelineDurationMs: buildTimelinePlan(project).durationMs,
+          ...photoSoundKey(buildInsertionAudioPlan(project, { purpose: "INTRO", includeBgm }), photoSound),
         }),
       )
       .digest("hex");
@@ -149,10 +158,12 @@ export class SubtitlePreviewService {
         videoCodec: "H265_QSV",
         purpose: "INTRO",
         includeBgm,
+        audioProtection,
       },
       outputPath,
       signal,
       onProgress,
+      { photoSound },
     );
     if (result.cancelled || signal?.aborted) {
       await rm(outputPath, { force: true });

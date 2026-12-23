@@ -3,7 +3,7 @@ import path from "node:path";
 import type { SourceAsset, SubtitleCue } from "../../src/shared/domain";
 
 /** Shared fixtures for the tests/bench harnesses (docs/quality/*). */
-export function assetId(index: number): string {
+function assetId(index: number): string {
   return createHash("sha256").update(`asset-${index}`).digest("hex");
 }
 

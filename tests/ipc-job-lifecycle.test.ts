@@ -109,7 +109,7 @@ async function setup(renderer: unknown) {
   };
   args[20] = powerGuard;
   args[24] = commands;
-  args[25] = { setStatusListener: () => {} };
+  args[25] = { setStatusListener: () => {}, setPhoneBackend: () => {}, projectChanged: () => {} };
   args[26] = scheduler;
   const gates = registerIpc(...(args as Parameters<typeof registerIpc>));
   const invoke = (name: string, ...a: unknown[]) =>

@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  PHOTO_SOUND_PREVIEW_URL,
   type InsertionAudioPlanItem,
   type MediaInsertion,
   type PreviewRange,
@@ -14,6 +13,7 @@ import { MinuteSecondFields } from "./MinuteSecondFields";
 import { ClipRangeControl } from "./ClipRangeControl";
 import { InsertionAudioControls } from "./InsertionAudioControls";
 import { userErrorMessage } from "../user-error";
+import { useSoundUrls } from "../film/sound-urls";
 
 interface Props {
   project: ProjectManifest;
@@ -42,6 +42,7 @@ function InsertionMediaPreview({
   project?: ProjectManifest;
   audioItem?: InsertionAudioPlanItem;
 }) {
+  const sounds = useSoundUrls();
   const [url, setUrl] = useState<string>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>();
@@ -91,6 +92,22 @@ function InsertionMediaPreview({
         {error && <small className="inline-error">{error}</small>}
       </div>
     );
+  const players = (
+    <>
+      {audioItem?.sfxEnabled && <audio ref={sfxRef} src={sounds.photo} preload="auto" />}
+      {bgmTrack && audioItem?.bgmEnabled && (
+        <audio
+          ref={bgmRef}
+          src={sounds.bgm(bgmTrack.id)}
+          preload="auto"
+          onTimeUpdate={(event) => {
+            if (event.currentTarget.currentTime >= bgmTrack.sourceOutMs / 1000 - 0.03)
+              event.currentTarget.currentTime = bgmTrack.sourceInMs / 1000;
+          }}
+        />
+      )}
+    </>
+  );
   return asset.kind === "VIDEO" ? (
     <div className="insertion-video-preview">
       <video
@@ -126,18 +143,7 @@ function InsertionMediaPreview({
       >
         {playing ? "❚❚ 暫停" : "▶ 播放"}
       </button>
-      {audioItem?.sfxEnabled && <audio ref={sfxRef} src={PHOTO_SOUND_PREVIEW_URL} preload="auto" />}
-      {bgmTrack && audioItem?.bgmEnabled && (
-        <audio
-          ref={bgmRef}
-          src={`preview-media://bgm/${encodeURIComponent(bgmTrack.id)}`}
-          preload="auto"
-          onTimeUpdate={(event) => {
-            if (event.currentTarget.currentTime >= bgmTrack.sourceOutMs / 1000 - 0.03)
-              event.currentTarget.currentTime = bgmTrack.sourceInMs / 1000;
-          }}
-        />
-      )}
+      {players}
     </div>
   ) : (
     <div className="insertion-image-preview-with-audio">
@@ -147,18 +153,7 @@ function InsertionMediaPreview({
           ▶ 試聽 SFX／BGM
         </button>
       )}
-      {audioItem?.sfxEnabled && <audio ref={sfxRef} src={PHOTO_SOUND_PREVIEW_URL} preload="auto" />}
-      {bgmTrack && audioItem?.bgmEnabled && (
-        <audio
-          ref={bgmRef}
-          src={`preview-media://bgm/${encodeURIComponent(bgmTrack.id)}`}
-          preload="auto"
-          onTimeUpdate={(event) => {
-            if (event.currentTarget.currentTime >= bgmTrack.sourceOutMs / 1000 - 0.03)
-              event.currentTarget.currentTime = bgmTrack.sourceInMs / 1000;
-          }}
-        />
-      )}
+      {players}
     </div>
   );
 }

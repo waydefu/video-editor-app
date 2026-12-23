@@ -1,18 +1,10 @@
 import { readFile } from "node:fs/promises";
 import type { AiStoryContext } from "../../shared/domain";
 import { AiModelCatalogService, getAiModelCatalogRoot } from "./ai-model-catalog";
+import { textList } from "./ai-response-schemas";
 import type { StoryFrameAnalysis } from "./openai-provider";
 
 type FetchLike = typeof fetch;
-
-function strings(value: unknown): string[] {
-  return Array.isArray(value)
-    ? value
-        .filter((item): item is string => typeof item === "string" && Boolean(item.trim()))
-        .map((item) => item.trim())
-        .slice(0, 20)
-    : [];
-}
 
 function score(value: unknown): number {
   const parsed = Number(value);
@@ -29,25 +21,13 @@ export class GeminiMaterialAnalysisProvider {
     this.modelCatalog = new AiModelCatalogService(catalogRootDir, fetcher);
   }
 
-  private async resolveModel(model: string, apiKey: string): Promise<string> {
-    if (model.trim().toLowerCase() !== "auto") return model;
-    try {
-      return await this.modelCatalog.resolve("GEMINI", apiKey, model);
-    } catch {
-      const result = await this.modelCatalog.test("GEMINI", apiKey, "auto");
-      if (!result.ok || !result.modelId)
-        throw new Error(result.message || "Auto 找不到通過圖片與結構化輸出測試的 Gemini 模型。");
-      return result.modelId;
-    }
-  }
-
   async analyze(
     framePath: string,
     input: { sourceFileName: string; context: AiStoryContext; transcript?: string },
     settings: { model: string; apiKey: string },
     signal?: AbortSignal,
   ): Promise<StoryFrameAnalysis> {
-    const model = await this.resolveModel(settings.model, settings.apiKey);
+    const model = await this.modelCatalog.resolveOrTest("GEMINI", settings.apiKey, settings.model);
     const prompt = [
       "你是旅遊與自然紀錄影片的圖片辨識及繁體中文字幕編輯。請實際查看附圖，辨識畫面中可見的物種、物品、場景與可由證據支持的地點線索，再簡化成一段適合畫面的短字幕。",
       "物種名稱要使用常見繁體中文名；若無法確認到種，改用較安全的科、類群或『疑似』，不得因專案主題或檔名猜測。沒有動物就把 animalSpecies 留空。植物、菇菌或其他自然物可寫入 visualSummary 與 suggestedSubtitle。",
@@ -129,15 +109,15 @@ export class GeminiMaterialAnalysisProvider {
         typeof parsed.suggestedSubtitle === "string" ? parsed.suggestedSubtitle.trim().slice(0, 160) : "",
       visualSummary: typeof parsed.visualSummary === "string" ? parsed.visualSummary.trim().slice(0, 1_000) : "",
       eventSummary: typeof parsed.eventSummary === "string" ? parsed.eventSummary.trim().slice(0, 1_000) : "",
-      peopleSummary: strings(parsed.peopleSummary),
-      locationSummary: strings(parsed.locationSummary),
-      animalSpecies: strings(parsed.animalSpecies),
+      peopleSummary: textList(parsed.peopleSummary, 20),
+      locationSummary: textList(parsed.locationSummary, 20),
+      animalSpecies: textList(parsed.animalSpecies, 20),
       speciesExplanation:
         typeof parsed.speciesExplanation === "string" ? parsed.speciesExplanation.trim().slice(0, 1_000) : "",
       topicRelevanceScore: score(parsed.topicRelevanceScore),
       transcriptVisualMatchScore: score(parsed.transcriptVisualMatchScore),
       confidence: score(parsed.confidence),
-      warnings: strings(parsed.warnings),
+      warnings: textList(parsed.warnings, 20),
     };
   }
 }

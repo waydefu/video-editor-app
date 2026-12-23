@@ -1,3 +1,5 @@
+import { REMOTE_EDIT_HTML } from "./remote-edit-ui";
+
 export const REMOTE_HTML = `<!doctype html>
 <html lang="zh-Hant">
 <head>
@@ -10,9 +12,15 @@ export const REMOTE_HTML = `<!doctype html>
   <main>
     <header>
       <p class="brand">SceneryWalker</p>
-      <h1>遠端轉檔控制</h1>
+      <h1 class="sr-only">遠端控制</h1>
       <p id="connection" role="status">正在配對…</p>
     </header>
+    <p class="error" id="error" role="alert"></p>
+    <nav class="tabs" aria-label="頁面">
+      <button data-tab="editView" aria-current="page">剪輯</button>
+      <button data-tab="outputView">輸出</button>
+    </nav>${REMOTE_EDIT_HTML}
+    <div id="outputView" hidden>
     <section class="card" aria-labelledby="project">
       <h2 id="project">等待連線</h2>
       <div class="progress-summary">
@@ -26,9 +34,18 @@ export const REMOTE_HTML = `<!doctype html>
         <div><dt>目前階段剩餘</dt><dd id="eta">—</dd></div>
       </dl>
     </section>
-    <p class="error" id="error" role="alert"></p>
+    <section id="startOutput" aria-label="開始輸出">
+      <label class="note" for="resolution">畫質</label>
+      <select id="resolution">
+        <option value="">和電腦上次一樣</option>
+        <option value="4K">4K</option>
+        <option value="1080P">1080p</option>
+        <option value="720P">720p（試看）</option>
+      </select>
+      <div class="actions"><button class="primary" id="openStart">輸出影片</button></div>
+    </section>
     <section class="actions" aria-label="轉檔操作">
-      <button class="primary" data-command="start" disabled>開始轉檔</button>
+      <button data-command="start" disabled>開始電腦上準備好的輸出</button>
       <button class="primary" data-command="pause" hidden disabled>安全暫停</button>
       <button class="primary" data-command="resume" hidden disabled>繼續</button>
       <button class="cancel" data-command="cancel" hidden disabled>取消轉檔</button>
@@ -39,7 +56,17 @@ export const REMOTE_HTML = `<!doctype html>
       <summary>轉檔詳情</summary>
       <dl class="grid" id="metrics"></dl>
     </details>
+    </div>
   </main>
+  <dialog id="startDialog" aria-labelledby="startTitle">
+    <h2 id="startTitle">開始輸出？</h2>
+    <p id="checkSummary"></p>
+    <p id="checkWarnings"></p>
+    <div class="dialog-actions">
+      <button id="keepWaiting">先不要</button>
+      <button id="confirmStart" class="primary">開始輸出</button>
+    </div>
+  </dialog>
   <dialog id="cancelDialog" aria-labelledby="cancelTitle">
     <h2 id="cancelTitle">確定取消轉檔？</h2>
     <p>目前分段會依安全流程結束或保存續轉點。</p>
@@ -49,6 +76,7 @@ export const REMOTE_HTML = `<!doctype html>
     </div>
   </dialog>
   <script src="/app.js"></script>
+  <script src="/edit.js"></script>
 </body>
 </html>`;
 
@@ -141,7 +169,9 @@ export const REMOTE_JS = String.raw`(() => {
   const cancelStates = ["RUNNING", "PAUSING", "PAUSED"];
   const resumeStates = ["PAUSING", "PAUSED", "FAILED", "CANCELLED"];
   const message = (id, value) => { if (get(id).textContent !== value) get(id).textContent = value; };
-  let csrf = sessionStorage.getItem("scenery-csrf");
+  // Remembered phones keep it across visits; the others only until the tab is closed.
+  let csrf = localStorage.getItem("scenery-csrf") || sessionStorage.getItem("scenery-csrf");
+  const shared = window.sceneryRemote = { api, showError, message };
   let cancelNonce;
   let snapshot;
   let lastUpdated;
@@ -166,9 +196,11 @@ export const REMOTE_JS = String.raw`(() => {
       resume: resumeStates.includes(state),
       cancel: cancelStates.includes(state),
     };
+    get("startOutput").hidden = cancelStates.includes(state) || state === "PREFLIGHT";
+    get("openStart").disabled = !connected;
     for (const button of buttons) {
       const command = button.dataset.command;
-      button.hidden = command === "start" ? allowed.pause || allowed.resume || allowed.cancel : !allowed[command];
+      button.hidden = !allowed[command];
       button.disabled = !connected || pendingCommand || !allowed[command];
     }
     get("confirmCancel").disabled = !connected || pendingCommand;
@@ -201,7 +233,7 @@ export const REMOTE_JS = String.raw`(() => {
     message("segment", s.currentSegment || "");
     message("pauseDetail", cancelStates.includes(s.state)
       ? (s.pauseDetail || "安全暫停會先完成目前分段。")
-      : (s.state === "IDLE" && !s.prepared ? "請先在 Windows 設定要轉檔的工作。" : ""));
+      : "");
     const rows = [
       ["編碼器", s.encoder], ["解析度", s.resolution], ["轉檔模式", s.renderMode], ["音訊模式", s.audioMode],
       ["CPU", percent(s.cpuUsagePercent)], ["GPU 編碼", percent(s.gpuEncodeUsagePercent)],
@@ -255,6 +287,8 @@ export const REMOTE_JS = String.raw`(() => {
     const data = await api("/api/pair", { method: "POST", body: JSON.stringify({ token: decodeURIComponent(fragment) }) });
     csrf = data.csrfToken;
     sessionStorage.setItem("scenery-csrf", csrf);
+    if (data.remembered) localStorage.setItem("scenery-csrf", csrf);
+    else localStorage.removeItem("scenery-csrf");
   }
 
   async function runCommand(name, data = {}) {
@@ -301,8 +335,10 @@ export const REMOTE_JS = String.raw`(() => {
         while (boundary >= 0) {
           const packet = buffer.slice(0, boundary);
           buffer = buffer.slice(boundary + 2);
-          const data = packet.split("\n").find((line) => line.startsWith("data:"));
-          if (data) render(JSON.parse(data.slice(5)));
+          const lines = packet.split("\n");
+          const data = lines.find((line) => line.startsWith("data:"));
+          if (data && lines.includes("event: project")) shared.onProjectChanged?.(JSON.parse(data.slice(5)).updatedAt);
+          else if (data) render(JSON.parse(data.slice(5)));
           boundary = buffer.indexOf("\n\n");
         }
       }
@@ -329,6 +365,9 @@ export const REMOTE_JS = String.raw`(() => {
       render((await api("/api/state")).render);
       for (;;) {
         try {
+          // Also after a break: the project may have changed meanwhile.
+          shared.ready = true;
+          shared.onReady?.();
           await events();
         } catch (error) {
           if (error.status === 401) throw new Error("配對已失效，請重新掃描 Windows 端的 QR Code。");

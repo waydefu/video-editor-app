@@ -1,4 +1,11 @@
-# Current Product Spec — v0.88.0
+# Current Product Spec — v0.92.0
+
+## 未發布：剪輯畫面
+
+- 五個分頁：剪輯、配樂、字幕、片頭（含浮水印）、成品（含發布設定與 AI 發布素材）。下方較舊章節提到的 01–08 步驟對應到這些分頁，「總體預覽」由剪輯畫面的播放器取代。
+- 換順序、剪頭尾、移動播放位置、加入檔案都能直接拖曳，並且都有按鈕或鍵盤替代方式。
+- 同一來源檔可以有多個片段，各自保留剪輯；來源檔維持唯讀。
+- 決策與預覽的限制見 `docs/adr/0073-film-preview-and-five-tabs.md`。
 
 ## v0.88 Continuous Subtitle Review Contract
 
@@ -94,6 +101,14 @@
 - 單筆位置視窗提供上、下、左、右觸控／滑鼠按鈕；方向鍵每次微調 1%，Shift＋方向鍵移動 5%，範圍限制在安全畫布 5–95%。每次移動或恢復預設都經由 Main process 原子保存。
 - 字幕 Preview 與最終 ASS 燒錄共用同一個 normalized position resolver；1080P／1440P、16:9／9:16 都只將相同百分比換算到對應畫布像素。
 - SRT 標準不保存畫面位置；SRT 匯出的文字、換行與時間維持標準格式，X／Y metadata 只保存在 SceneryWalker 專案及燒錄流程。
+
+## 手機遠端剪輯（取代 v0.70.0 的「不得任意 command」與「只限已準備的工作」）
+
+- 手機頁有「剪輯」和「輸出」兩頁。剪輯只能執行 `command-catalog.ts` 標記 `phone: true` 的指令，不能指定檔案路徑，回應不含這台電腦的路徑。
+- 手機可以選畫質、看過檢查結果與提醒並確認後開始輸出；暫停、繼續、取消維持原本的兩段確認路徑。
+- 每次修改都帶手機畫面上的專案版本；電腦或代理先改過時拒絕並顯示最新內容。專案有變動時以 SSE 立即通知手機。
+- 「記住手機，開啟 App 時自動啟動」預設關閉。打開後配對保存 30 天（磁碟只存雜湊）、固定使用 47830 埠；停止遠端控制或關閉此選項會忘記所有手機。
+- 監聽區域網路位址，另有 Tailscale 時一起監聽；網路改變時約 30 秒內改到新位址。決策見 ADR 0074。
 
 ## v0.70.0 LAN Remote Control／即時音效預覽
 
@@ -233,10 +248,20 @@ Windows-first read-only source organizer. The first visible workflow remains sou
 - Timeline remapping refreshes `sourceOutMs` together with output time and `sourceInMs`, so the short review proxy always reflects the remapped cue duration. Images use their cached still preview.
 - Manually adding an Intro video/photo or a saved zoom range preserves every existing segment IN／OUT and the configured Intro target duration. It no longer invokes equalized redistribution and no longer auto-increases the target. If the new range does not fit the remaining target capacity, the App stops and asks the user to explicitly shorten/remove a segment or change the target.
 
+## v0.92.0 photos and their sound
+
+- Accepted photos: JPG/JPEG, PNG, WebP, HEIC/HEIF, TIF/TIFF, BMP and AVIF. The file content decides the format, not its extension. The app stores the upright size, so a portrait phone photo counts as portrait.
+- FFmpeg reads a photo directly when it can. HEIC/HEIF, AVIF, pictures that can hold transparency, animated pictures (first frame) and photos above 50 megapixels are decoded once into the app cache, at most 4096 px on the long side. Transparent parts become black. The source photo is never changed.
+- Photos of older projects are measured again in the background. Finished pictures and unfinished exports stay usable when the film does not contain a photo that changed; a film with a transparent photo is rendered again, because older versions showed the colour hidden under it.
+- A photo that cannot be read is refused at import with a reason, and never reaches the export. TIFF with JPEG compression inside is refused because FFmpeg decodes it wrongly. A JPG that was cut off halfway is still accepted.
+- One camera sound is used for all photos. The user may choose an audio file; the app keeps its own copy, checks it by SHA-256 and can go back to the original. Without any sound file, previews and exports go on without it and say so before and after.
+
 ## v0.54.0 local audio protection and scoped BGM
 
-- `AudioProtectionOptions` is a per-render, persisted preference contract. Current defaults enable the master switch, smooth voice/sudden-event ducking, distant-crowd preservation, scene-sound preservation, a gentle speech-band EQ, 6 dB maximum ducking, 1.5 dB EQ attenuation and a -1 dB peak ceiling. Accepted ranges are 3–6 dB ducking, 0.5–4 dB EQ and -1／-2 dB ceiling.
-- The detector is strictly local and acoustic. Each source-audio stream is split into dry, wet and detector paths; the detector is high-pass/low-pass constrained to 1–4 kHz and drives `sidechaincompress`. A dry-floor plus compressed-wet blend bounds the deepest automatic reduction to the chosen 3–6 dB. Preserve-ambience mode raises the threshold; preserve-scene-sound mode uses 45 ms attack and 500 ms release for smooth recovery.
+- `AudioProtectionOptions` is a per-render, persisted preference contract. Current defaults enable the master switch, smooth voice/sudden-event ducking, distant-crowd preservation, scene-sound preservation, a gentle speech-band EQ, 6 dB maximum ducking, 1.5 dB EQ attenuation and a -1 dB peak ceiling. Accepted ranges are 3–24 dB ducking, 0.5–12 dB EQ (both in 0.5 dB steps) and -1／-2 dB ceiling.
+- The detector is strictly local and acoustic: a 1–4 kHz band-pass of each source-audio stream drives `sidechaincompress`. Only the speech band (180 Hz–8 kHz, split by `acrossover`) is ducked; a dry floor plus the compressed wet path bounds the deepest reduction to the chosen value, and sound outside the band keeps its level. The threshold is 0.005 (-46 dBFS) in preserve-ambience mode and 0.00125 (-58 dBFS) otherwise, so quieter speech is lowered less, and steady ambience above the threshold is lowered even when nobody speaks. Preserve-scene-sound mode uses 45 ms attack and 500 ms release for smooth recovery. Voices are lowered, not removed, and other source sound in the same band is lowered with them.
+- `aiVoiceSeparation` (off by default, ADR 0076) replaces the ducking filters with a local source-separation model: the separated voice is subtracted from the original by the chosen dB, so other sound stays untouched. It runs in a child process, needs a one-time 38 MB model download that is checked against a pinned SHA-256, and never uploads sound. When it is selected without the model, the render stops before it starts.
+- Saved picture masters, audio passes and staged segments that hold ducked sound are keyed on the ducking filter version, so a newer version never reuses sound from older filters. Finished picture-only segments stay reusable. `PRESERVE_MULTICHANNEL` stream-copies the source sound and applies no protection.
 - Optional 2.5 kHz equalization gently reduces speech intelligibility across the requested 1–4 kHz region. Final program audio passes through a compressor and `alimiter` at the selected -1 or -2 dB ceiling, covering broad-band sudden shouts, impacts and clipping risk as well as speech-band events.
 - The App must not label acoustic inference as semantic privacy classification. It cannot understand speech content or reliably distinguish all screams, child cries, laughter, market calls, footsteps and other overlapping spectra. The UI exposes this limitation and requires a post-render listening pass. No audio is uploaded for this feature and no editable detector keyframe list is fabricated.
 - `BgmScopeSelection` independently enables Intro and Main music for `CONCAT`. Both selected preserves the continuous existing mix. Intro-only truncates the MP3 plan at the actual start-card boundary and enforces up to a 1.5-second fade ending before the card. Main-only shifts the saved BGM timeline to the actual first-Main start after the card. Boundaries consume the selected 0.3／0.5／0.7-second transition style, including hard-cut behavior.
@@ -296,7 +321,7 @@ Windows-first read-only source organizer. The first visible workflow remains sou
 
 All millisecond fields use the shared minute/second/millisecond editor. The renderer exposes autosave state and protects dirty Subtitle/BGM drafts when a canonical project snapshot arrives from another window or background job.
 
-The main screen exposes eight primary workspaces: sources/order, Intro, BGM, subtitles, project watermark, preview/output library, publishing settings, and AI publishing assets. Per-material edits enter a single Material Editor workspace before opening the detailed safe editor. Output pages use the shared compact OutputLibrary provider for recent files and actions. As of v0.41.0, `useOutputLibrary` and `OutputRecordActions` are the shared query/action layer for Concat, Intro, subtitle and global output views; global registration/removal and platform handoff remain owned by OutputHistoryModal.
+The main screen exposes eight workspaces grouped into five tabs (see 剪輯畫面 above): sources/order, Intro, BGM, subtitles, project watermark, preview/output library, publishing settings, and AI publishing assets. Per-material edits are made under the player or in 更多設定, which opens the detailed safe editors. Output pages use the shared compact OutputLibrary provider for recent files and actions. As of v0.41.0, `useOutputLibrary` and `OutputRecordActions` are the shared query/action layer for Concat, Intro, subtitle and global output views; global registration/removal and platform handoff remain owned by OutputHistoryModal.
 
 On the Subtitle workspace, the shared Intro preview history is collapsible and defaults to collapsed so it cannot consume the synchronized video review area. The Intro workspace keeps the history expanded as before. Expanding the Subtitle history mounts the same shared `OutputLibrary`, so playback, reveal and copy actions remain canonical.
 

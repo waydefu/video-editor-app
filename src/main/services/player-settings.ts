@@ -53,7 +53,7 @@ export class PlayerSettingsStore {
   private writeChain: Promise<void> = Promise.resolve();
 
   constructor(
-    private readonly dataRoot: string,
+    dataRoot: string,
     private readonly discoverPlayers: () => Promise<ExternalPlayerOption[]> = discoverKnownPlayers,
   ) {
     this.settingsPath = path.join(dataRoot, "settings", "external-players.json");

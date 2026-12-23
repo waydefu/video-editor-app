@@ -8,6 +8,7 @@ import type {
   RenderHardwareCapabilities,
   RenderVideoCodec,
 } from "../../shared/domain";
+import { asBackgroundChild, watchBackgroundChildPids } from "./child-registry";
 import { ProcessFailure, runProcess } from "./process-runner";
 
 type ProcessRunner = typeof runProcess;
@@ -94,13 +95,17 @@ function recommendation(encoders: RenderEncoderCapability[]): {
 
 export class RenderHardwareService {
   private readonly profilePath: string;
+  private readonly runner: ProcessRunner;
   private cached?: RenderHardwareCapabilities;
+  private probeTimedOut = false;
 
   constructor(
     dataRoot: string,
     private readonly ffmpegExecutable = process.env.FFMPEG_PATH || "ffmpeg",
-    private readonly runner: ProcessRunner = runProcess,
+    runner: ProcessRunner = runProcess,
   ) {
+    // Probes of a concurrent capability check must not look like a render either.
+    this.runner = (...args) => asBackgroundChild(() => runner(...args));
     this.profilePath = path.join(dataRoot, "performance", "render-hardware-profile.json");
   }
 
@@ -139,8 +144,10 @@ export class RenderHardwareService {
     };
   }
 
+  /** True for foreign FFmpeg processes and the App's own renders; its background jobs do not count. */
   private async hasActiveFfmpeg(): Promise<boolean> {
     if (process.platform !== "win32") return false;
+    const own = watchBackgroundChildPids();
     try {
       const result = await this.runner(
         "powershell.exe",
@@ -148,13 +155,16 @@ export class RenderHardwareService {
           "-NoProfile",
           "-NonInteractive",
           "-Command",
-          "if(Get-Process ffmpeg -ErrorAction SilentlyContinue){'YES'}else{'NO'}",
+          "@(Get-Process ffmpeg -ErrorAction SilentlyContinue | ForEach-Object { $_.Id }) -join ','",
         ],
         AbortSignal.timeout(PROBE_TIMEOUT_MS),
       );
-      return result.stdout.trim() === "YES";
+      const pids = result.stdout.trim();
+      return pids !== "" && pids.split(",").some((pid) => !own.pids.has(Number(pid)));
     } catch {
       return true;
+    } finally {
+      own.stop();
     }
   }
 
@@ -209,6 +219,7 @@ export class RenderHardwareService {
       );
       return { available: true };
     } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") this.probeTimedOut = true;
       return { available: false, failureReason: compactFailure(error) || "編碼器未能實際啟動。" };
     }
   }
@@ -245,6 +256,7 @@ export class RenderHardwareService {
       );
       return { available: true };
     } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") this.probeTimedOut = true;
       return { available: false, failureReason: compactFailure(error) || "硬體解碼器未能實際啟動。" };
     }
   }
@@ -256,6 +268,7 @@ export class RenderHardwareService {
       if (cached) return cached;
     }
     const activeFfmpeg = await this.hasActiveFfmpeg();
+    this.probeTimedOut = false;
     const encoderCapabilities: RenderEncoderCapability[] = [];
     for (const candidate of ENCODERS) {
       const isListed = listed(inventory.encoderTable, candidate.ffmpegEncoder);
@@ -363,7 +376,9 @@ export class RenderHardwareService {
       recommendationReason: recommended.reason,
       ...(activeFfmpeg ? { probeDeferredReason: "已有 FFmpeg 轉檔進行中，因此未執行會搶資源的 runtime probe。" } : {}),
     };
-    if (!activeFfmpeg) {
+    // Under load (a long preview job, for example) a working encoder may miss the deadline. Saving that would
+    // keep it switched off until the FFmpeg version or GPU driver changes.
+    if (!activeFfmpeg && !this.probeTimedOut) {
       await this.writeProfile(profile);
       this.cached = profile;
     }

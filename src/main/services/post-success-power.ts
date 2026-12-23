@@ -47,7 +47,7 @@ export function windowsPowerCommand(action: PostSuccessPowerAction): PowerComman
   };
 }
 
-export const executeWindowsPowerAction: PowerExecutor = (command) =>
+const executeWindowsPowerAction: PowerExecutor = (command) =>
   new Promise((resolve, reject) => {
     const child = spawn(command.executable, [...command.args], {
       shell: false,

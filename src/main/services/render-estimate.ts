@@ -1,4 +1,3 @@
-import { statfs } from "node:fs/promises";
 import { freemem, totalmem } from "node:os";
 import path from "node:path";
 import type {
@@ -21,8 +20,8 @@ import {
 } from "../../shared/render-resource";
 
 export const MINIMUM_RENDER_RESERVE_BYTES = 1024 ** 3;
-export const MINIMUM_RENDER_SAFETY_MARGIN_BYTES = 20 * 1024 ** 3;
-export const RENDER_SAFETY_MARGIN_DISK_RATIO = 0.05;
+const MINIMUM_RENDER_SAFETY_MARGIN_BYTES = 20 * 1024 ** 3;
+const RENDER_SAFETY_MARGIN_DISK_RATIO = 0.05;
 
 const VIDEO_MEGABITS_PER_SECOND: Record<PreviewResolution, { h265: number; h264: number }> = {
   "360P": { h265: 0.65, h264: 1.0 },
@@ -44,7 +43,7 @@ const REALTIME_FACTOR: Record<PreviewResolution, Record<RenderVideoCodec, number
 const OUTPUT_FPS = 30_000 / 1_001;
 const LOW_MEMORY_INPUT_LIMIT = 6;
 
-export interface RenderEstimateWorkloadInput {
+interface RenderEstimateWorkloadInput {
   durationMs: number;
   width: number;
   height: number;
@@ -553,33 +552,4 @@ export function buildRenderEstimate(
       transitionSeconds: effectiveWorkload.transitionSeconds,
     },
   };
-}
-
-export async function estimateRenderOnDisk(
-  outputPath: string,
-  expectedDurationMs: number,
-  resolution: PreviewResolution,
-  videoCodec: RenderVideoCodec,
-  lowMemorySegmented = false,
-  workload?: RenderEstimateWorkload,
-): Promise<ConcatRenderEstimate> {
-  const targetDirectory = path.dirname(path.resolve(outputPath));
-  let disk;
-  try {
-    disk = await statfs(targetDirectory);
-  } catch (error) {
-    throw new Error(
-      `無法讀取輸出磁碟的剩餘空間，為避免不完整影片，本次不會開始轉檔：${error instanceof Error ? error.message : String(error)}`,
-    );
-  }
-  const currentFreeBytes = Number(disk.bavail) * Number(disk.bsize);
-  return buildRenderEstimate(
-    path.resolve(outputPath),
-    currentFreeBytes,
-    expectedDurationMs,
-    resolution,
-    videoCodec,
-    lowMemorySegmented,
-    workload,
-  );
 }

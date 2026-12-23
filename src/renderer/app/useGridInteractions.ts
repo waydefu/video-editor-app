@@ -23,7 +23,7 @@ interface GridHandlers {
 }
 
 /**
- * Card-level interactions of the asset grid: long-press drag reorder, up/down
+ * Card-level interactions of the asset grid: drag reorder, up/down
  * moves and the direct external-player open.
  *
  * The `handleCard*` callbacks are intentionally referentially stable: AssetCard
@@ -173,6 +173,7 @@ export function useGridInteractions({
     draggingAssetId,
     dragTargetAssetId,
     resetGridDrag,
+    moveAsset,
     handleCardMove,
     handleCardOpenExternalDirect,
     handleCardGridDragStart,

@@ -14,6 +14,7 @@ import {
   type IntroSuggestion,
   type RenderClipSelection,
   type MainStartCardOptions,
+  type PhotoSoundState,
   type ProjectManifest,
   type ShortsBgmSelection,
   type SourceAsset,
@@ -24,7 +25,7 @@ import { introSegmentsForOutput } from "./intro-duration";
 
 const MAX_FADE_MS = 1_000;
 const MAX_LOOP_CROSSFADE_MS = 500;
-export const MAX_BGM_CROSSFADE_REPEATS = 32;
+const MAX_BGM_CROSSFADE_REPEATS = 32;
 
 export function defaultInsertionAudioSettings(
   kind: SourceAsset["kind"],
@@ -160,6 +161,20 @@ function occurrenceStartTimes(occurrences: PlannedOccurrence[], transitionMs: nu
     cursor += occurrences[index].durationMs - overlap;
   }
   return starts;
+}
+
+const PHOTO_SOUND_MISSING_WARNING = "找不到照片的拍照音效檔，這次輸出的照片不會有拍照聲。";
+
+/** What to tell the user before photos are exported with this sound, or undefined when it is the one they chose. */
+export function photoSoundWarning(sound: Pick<PhotoSoundState, "kind" | "choiceLost">): string | undefined {
+  if (sound.kind === "NONE") return PHOTO_SOUND_MISSING_WARNING;
+  return sound.kind === "DEFAULT" && sound.choiceLost
+    ? "你選的拍照音效檔不見了，這次輸出的照片會改用原本的相機快門聲。"
+    : undefined;
+}
+
+export function usesPhotoSound(plan: Pick<InsertionAudioPlan, "sfxEvents">): boolean {
+  return plan.sfxEvents.some((event) => event.source === "PACKAGED_SHUTTER");
 }
 
 /**

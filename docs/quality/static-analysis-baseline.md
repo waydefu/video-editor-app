@@ -1,5 +1,9 @@
 # 靜態分析基準線（report-only）
 
+> **2026-12-22 現況**：未使用的檔案、套件、export 和型別 0；重複 export 0；邊界違規 0；循環依賴 0（379 個模組、1611 條依賴）；
+> 重複區塊 0（`src`，344 個檔案）。沒有元素使用的樣式也已移除（198 個選擇器）。`tsconfig.main.json` 與 `tsconfig.renderer.json`
+> 啟用 `noUnusedLocals`，未使用的變數會讓型別檢查失敗。以下是 2026-12-07 的原始紀錄，保留作為對照。
+
 對應 issue #61（M0-01／M0-02）。目的：先把現況記錄下來，不讓 CI 失敗、不在這個 commit 修任何 finding。
 擷取日期：2026-12-07，基準 commit `f1bb713`（`main`）之上，Linux 容器，Node >= 22。
 

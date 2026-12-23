@@ -2,6 +2,7 @@ import type { ConcatRenderProgress } from "../../../shared/domain";
 import { formatRenderClock } from "../../format";
 
 export interface RenderStatusNoticesProps {
+  blocker: string | undefined;
   error: string | undefined;
   progress: ConcatRenderProgress | undefined;
   displayedAttemptElapsedMs: number | undefined;
@@ -10,6 +11,7 @@ export interface RenderStatusNoticesProps {
 }
 
 export function RenderStatusNotices({
+  blocker,
   error,
   progress,
   displayedAttemptElapsedMs,
@@ -18,6 +20,11 @@ export function RenderStatusNotices({
 }: RenderStatusNoticesProps) {
   return (
     <>
+      {blocker && (
+        <div className="notice warning" role="alert">
+          {blocker}
+        </div>
+      )}
       {error && (
         <div className="notice error concat-error" role="alert">
           {(progress?.timingStatus === "CANCELLED" || progress?.timingStatus === "FAILED") && (

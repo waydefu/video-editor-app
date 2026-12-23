@@ -168,53 +168,6 @@
   color: #ff8f87;
   white-space: nowrap;
 }
-.material-analysis-card-button {
-  width: 100%;
-  margin-top: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  color: var(--t1);
-  background: var(--s3);
-  cursor: pointer;
-}
-.material-analysis-card-button:hover:not(:disabled) {
-  border-color: rgba(120, 215, 221, 0.62);
-  background: rgba(120, 215, 221, 0.14);
-}
-.material-analysis-card-button:disabled {
-  opacity: 0.42;
-  cursor: not-allowed;
-}
-.photo-analysis-toggle {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 9px;
-  padding: 8px 10px;
-  border: 1px solid rgba(198, 243, 107, 0.16);
-  border-radius: 8px;
-  color: #cce8a5;
-  background: rgba(198, 243, 107, 0.04);
-  cursor: pointer;
-}
-.photo-analysis-toggle input {
-  accent-color: var(--accent);
-}
-.photo-analysis-toggle span {
-  display: grid;
-  gap: 2px;
-}
-.photo-analysis-toggle strong {
-  font-size: var(--fs-xs);
-}
-.photo-analysis-toggle small {
-  color: #81939d;
-  font-size: var(--fs-xs);
-}
-.video-analysis-card-button {
-  color: #d7c5f7;
-  border-color: rgba(179, 140, 255, 0.25);
-  background: rgba(179, 140, 255, 0.06);
-}
 .render-preflight {
   margin: -8px 0 22px;
   padding: 13px 14px;

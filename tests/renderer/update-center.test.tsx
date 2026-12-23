@@ -21,10 +21,39 @@ describe("UpdateCenter", () => {
     (window as unknown as { sourceApp: unknown }).sourceApp = { checkAppUpdate };
     render(<UpdateCenter version="0.88.0" />);
     fireEvent.click(screen.getByRole("button", { name: "軟體版本 0.88.0" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "準備新版並檢查啟動" })).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole("button", { name: "準備新版" })).toBeTruthy());
     fireEvent.click(screen.getByRole("button", { name: "檢查更新" }));
     await waitFor(() => expect(checkAppUpdate).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(screen.getByRole("button", { name: "準備新版並檢查啟動" })).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole("button", { name: "準備新版" })).toBeTruthy());
+  });
+
+  it("downloads and prepares with one press, then offers the way that fits the update", async () => {
+    const status = { currentVersion: "0.88.0", latestVersion: "0.89.0", message: "" };
+    const applyAppUpdatePage = vi.fn(async () => undefined);
+    const armAppUpdate = vi.fn(async () => ({ ...status, state: "ARMED" }));
+    const prepareAppUpdate = vi.fn(async () => ({ ...status, state: "PREPARED", withoutRestart: true }));
+    (window as unknown as { sourceApp: unknown }).sourceApp = {
+      checkAppUpdate: async () => ({ ...status, state: "AVAILABLE" }),
+      downloadAppUpdate: async () => ({ ...status, state: "READY" }),
+      prepareAppUpdate,
+      applyAppUpdatePage,
+      armAppUpdate,
+    };
+    const close = vi.spyOn(window, "close").mockImplementation(() => undefined);
+    const { unmount } = render(<UpdateCenter version="0.88.0" open />);
+    fireEvent.click(await screen.findByRole("button", { name: "下載並準備更新" }));
+    fireEvent.click(await screen.findByRole("button", { name: "立即套用，不用重新啟動" }));
+    await waitFor(() => expect(applyAppUpdatePage).toHaveBeenCalledOnce());
+    expect(close).not.toHaveBeenCalled();
+    unmount();
+
+    prepareAppUpdate.mockResolvedValue({ ...status, state: "PREPARED", withoutRestart: false });
+    render(<UpdateCenter version="0.88.0" open />);
+    fireEvent.click(await screen.findByRole("button", { name: "下載並準備更新" }));
+    fireEvent.click(await screen.findByRole("button", { name: "重新啟動並更新" }));
+    await waitFor(() => expect(close).toHaveBeenCalledOnce());
+    expect(armAppUpdate).toHaveBeenCalledOnce();
+    close.mockRestore();
   });
 
   it("opens the dialog outside a backdrop-filter ancestor such as the top bar", async () => {

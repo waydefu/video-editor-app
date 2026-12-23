@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
@@ -23,7 +24,11 @@ import type {
   VoiceInputLanguage,
   YoutubePrivacyStatus,
 } from "../../shared/domain";
-import { DEFAULT_AUDIO_PROTECTION_OPTIONS, DEFAULT_MAIN_START_CARD_OPTIONS } from "../../shared/domain";
+import {
+  AUDIO_PROTECTION_RANGES,
+  DEFAULT_AUDIO_PROTECTION_OPTIONS,
+  DEFAULT_MAIN_START_CARD_OPTIONS,
+} from "../../shared/domain";
 import { sanitizeAudioProcessingOptions } from "./audio-processing";
 import { SUBTITLE_WRAP_MANUAL_MAX, SUBTITLE_WRAP_MANUAL_MIN } from "../../shared/subtitle-text";
 import { preserveCorruptFile, writeFileAtomically } from "./atomic-output";
@@ -50,11 +55,28 @@ const SUBTITLE_POSITIONS = new Set<SubtitleRenderPosition>(["TOP", "MIDDLE", "BO
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 const MAIN_START_TRANSITIONS = new Set<MainStartCardTransition>(["DISSOLVE", "FADE_BLACK", "HARD_CUT"]);
 
-function defaultRenderTempLocations(): RenderTempLocationConfig[] {
+const WORK_DRIVE_TEMP = "E:\\temp\\SceneryWalker";
+const SYSTEM_TEMP = path.join(os.tmpdir(), "SceneryWalker");
+
+/** A separate work drive E: is used when the computer has one; otherwise everything goes to the system TEMP. */
+export function defaultRenderTempLocations(
+  primaryPath: string | undefined = existsSync("E:\\") ? WORK_DRIVE_TEMP : undefined,
+): RenderTempLocationConfig[] {
+  if (!primaryPath)
+    return [
+      {
+        id: "primary",
+        path: SYSTEM_TEMP,
+        role: "PRIMARY",
+        enabled: true,
+        allowFallback: true,
+        reserveBytes: 2 * 1024 ** 3,
+      },
+    ];
   return [
     {
       id: "primary",
-      path: "E:\\temp\\SceneryWalker",
+      path: primaryPath,
       role: "PRIMARY",
       enabled: true,
       allowFallback: true,
@@ -62,7 +84,7 @@ function defaultRenderTempLocations(): RenderTempLocationConfig[] {
     },
     {
       id: "fallback",
-      path: path.join(os.tmpdir(), "SceneryWalker"),
+      path: SYSTEM_TEMP,
       role: "FALLBACK",
       enabled: true,
       allowFallback: true,
@@ -115,10 +137,9 @@ function sanitizeTempLocations(value: unknown, legacyPrimaryPath?: string): Rend
     });
   }
   if (!locations.length) {
-    const fallback = defaultRenderTempLocations();
-    if (legacyPrimaryPath && path.isAbsolute(legacyPrimaryPath) && isLocalAbsolutePath(legacyPrimaryPath))
-      fallback[0]!.path = path.resolve(legacyPrimaryPath);
-    return fallback;
+    return legacyPrimaryPath && path.isAbsolute(legacyPrimaryPath) && isLocalAbsolutePath(legacyPrimaryPath)
+      ? defaultRenderTempLocations(path.resolve(legacyPrimaryPath))
+      : defaultRenderTempLocations();
   }
   if (
     legacyPrimaryPath &&
@@ -144,7 +165,12 @@ function validateTempLocations(locations: unknown): RenderTempLocationConfig[] {
   if (!Array.isArray(locations) || locations.length < 1 || locations.length > 8)
     throw new Error("Render TEMP 位置數量無效。");
   const normalized = sanitizeTempLocations(locations);
-  if (normalized.length !== locations.length) throw new Error("Render TEMP 位置格式或路徑無效。");
+  // Invalid entries are dropped, and with none left the defaults come back: compare what was asked for, not a count.
+  if (
+    normalized.length !== locations.length ||
+    normalized.some((item, index) => item.path !== path.resolve(String(locations[index]?.path)))
+  )
+    throw new Error("Render TEMP 位置格式或路徑無效。");
   if (normalized.filter((item) => item.role === "PRIMARY").length !== 1)
     throw new Error("必須指定一個主要 TEMP 磁碟。");
   if (new Set(normalized.map((item) => item.id)).size !== normalized.length)
@@ -172,18 +198,20 @@ export function sanitizeAudioProtectionOptions(value: unknown): AudioProtectionO
   const fallback = DEFAULT_AUDIO_PROTECTION_OPTIONS;
   if (!value || typeof value !== "object") return { ...fallback };
   const candidate = value as Partial<AudioProtectionOptions>;
-  const halfStep = (input: unknown, minimum: number, maximum: number, defaultValue: number) => {
-    const parsed = Number(input);
-    return Number.isFinite(parsed) ? Math.max(minimum, Math.min(maximum, Math.round(parsed * 2) / 2)) : defaultValue;
+  const halfStep = (key: keyof typeof AUDIO_PROTECTION_RANGES) => {
+    const parsed = Number(candidate[key]);
+    const { min, max } = AUDIO_PROTECTION_RANGES[key];
+    return Number.isFinite(parsed) ? Math.max(min, Math.min(max, Math.round(parsed * 2) / 2)) : fallback[key];
   };
   return {
     enabled: candidate.enabled !== false,
     autoDuckVoiceAndSuddenSounds: candidate.autoDuckVoiceAndSuddenSounds !== false,
+    ...(candidate.aiVoiceSeparation === true ? { aiVoiceSeparation: true as const } : {}),
     preserveDistantCrowdAmbience: candidate.preserveDistantCrowdAmbience !== false,
     preserveSceneMatchedSounds: candidate.preserveSceneMatchedSounds !== false,
     eqEnabled: candidate.eqEnabled !== false,
-    maxDuckingDb: halfStep(candidate.maxDuckingDb, 3, 6, fallback.maxDuckingDb),
-    eqReductionDb: halfStep(candidate.eqReductionDb, 0.5, 4, fallback.eqReductionDb),
+    maxDuckingDb: halfStep("maxDuckingDb"),
+    eqReductionDb: halfStep("eqReductionDb"),
     peakCeilingDb: candidate.peakCeilingDb === -2 ? -2 : -1,
   };
 }
@@ -196,7 +224,7 @@ export function sanitizeBgmScopeSelection(value: unknown): BgmScopeSelection {
   };
 }
 
-export function sanitizeMainStartCardOptions(value: unknown): MainStartCardOptions {
+function sanitizeMainStartCardOptions(value: unknown): MainStartCardOptions {
   const fallback = DEFAULT_MAIN_START_CARD_OPTIONS;
   if (!value || typeof value !== "object") return { ...fallback };
   const candidate = value as Partial<MainStartCardOptions>;
@@ -232,14 +260,14 @@ export function sanitizeMainStartCardOptions(value: unknown): MainStartCardOptio
   };
 }
 
-export function sanitizeSubtitleGenerationScope(value: unknown): SubtitleGenerationScope {
+function sanitizeSubtitleGenerationScope(value: unknown): SubtitleGenerationScope {
   if (!value || typeof value !== "object") return { intro: false, main: true };
   const candidate = value as Partial<SubtitleGenerationScope>;
   const scope = { intro: candidate.intro === true, main: candidate.main !== false };
   return scope.intro || scope.main ? scope : { intro: false, main: true };
 }
 
-export function sanitizeSubtitlePreviewStyle(value: unknown): SubtitlePreviewStyle {
+function sanitizeSubtitlePreviewStyle(value: unknown): SubtitlePreviewStyle {
   const fallback: SubtitlePreviewStyle = {
     verticalPositionPercent: 82,
     fontSizePx: 28,
@@ -494,6 +522,8 @@ function sanitize(value: unknown): UserPreferences {
       includeTikTokTrending: candidate.musicSuggestionDefaults?.includeTikTokTrending === true,
       royaltyFreeOnly: candidate.musicSuggestionDefaults?.royaltyFreeOnly === true,
     },
+    agentControlEnabled: candidate.agentControlEnabled === true,
+    remoteControlRemember: candidate.remoteControlRemember === true,
     lastDirectories: directories,
     updatedAt: typeof candidate.updatedAt === "string" ? candidate.updatedAt : fallback.updatedAt,
   };
@@ -633,9 +663,13 @@ export class UserPreferencesStore {
           )
             throw new Error("Render Temporary Folder 必須是絕對路徑。");
           next.renderDefaults.renderTemporaryFolder = path.resolve(render.renderTemporaryFolder);
-          next.renderDefaults.tempLocations = sanitizeTempLocations(next.renderDefaults.tempLocations).map((item) =>
-            item.role === "PRIMARY" ? { ...item, path: path.resolve(render.renderTemporaryFolder!) } : item,
-          );
+          const chosen = path.resolve(render.renderTemporaryFolder);
+          const locations = sanitizeTempLocations(next.renderDefaults.tempLocations);
+          // Choosing another folder on a computer that only used the system TEMP keeps the system TEMP as fallback.
+          const onlySystemTemp = locations.length === 1 && locations[0].path === SYSTEM_TEMP && chosen !== SYSTEM_TEMP;
+          next.renderDefaults.tempLocations = onlySystemTemp
+            ? defaultRenderTempLocations(chosen)
+            : locations.map((item) => (item.role === "PRIMARY" ? { ...item, path: chosen } : item));
         }
         if (render.tempLocations !== undefined) {
           const locations = validateTempLocations(render.tempLocations);
@@ -661,6 +695,9 @@ export class UserPreferencesStore {
         if (!PRIVACY.has(update.youtubeUploadDefaults.privacyStatus)) throw new Error("YouTube 可見度設定無效。");
         next.youtubeUploadDefaults.privacyStatus = update.youtubeUploadDefaults.privacyStatus;
       }
+      if (update.agentControlEnabled !== undefined) next.agentControlEnabled = update.agentControlEnabled === true;
+      if (update.remoteControlRemember !== undefined)
+        next.remoteControlRemember = update.remoteControlRemember === true;
       if (update.voiceInputLanguage !== undefined) {
         if (!VOICE_LANGUAGES.has(update.voiceInputLanguage)) throw new Error("語音輸入語言無效。");
         next.voiceInputLanguage = update.voiceInputLanguage;

@@ -8,7 +8,14 @@ import type {
   OutputSelection,
   RenderResumeOffer,
 } from "../../../shared/domain";
-import { buildEstimateRequest, renderFailureMessage, resourceWarningPrompt, selectedModeEstimate } from "./render-plan";
+import {
+  buildEstimateRequest,
+  cancelledWithProgressMessage,
+  renderFailureMessage,
+  replaceResumePrompt,
+  resourceWarningPrompt,
+  selectedModeEstimate,
+} from "./render-plan";
 import type { RenderRequestSettings } from "./render-plan";
 import { userErrorMessage } from "../../user-error";
 import { useConfirm } from "../../ui/ConfirmProvider";
@@ -25,6 +32,7 @@ export function useRenderStart({
   currentRenderRequest,
   mainStartCardConfirmed,
   autoUploadEnabled,
+  resumeOffer,
   setShowMainStartCard,
   setError,
   setRenderEstimate,
@@ -45,6 +53,7 @@ export function useRenderStart({
   currentRenderRequest: (resourceWarningAcknowledged?: boolean) => ConcatRenderRequest;
   mainStartCardConfirmed: boolean;
   autoUploadEnabled: boolean;
+  resumeOffer?: RenderResumeOffer;
   setShowMainStartCard: Dispatch<SetStateAction<boolean>>;
   setError: Dispatch<SetStateAction<string | undefined>>;
   setRenderEstimate: Dispatch<SetStateAction<ConcatRenderEstimate | undefined>>;
@@ -96,6 +105,15 @@ export function useRenderStart({
       setError("請先確認 3–7 秒的正片開始提示頁設定，才會開始串連輸出。");
       setShowMainStartCard(true);
       return;
+    }
+    if (resumeOffer && resumeOffer.completedSegmentCount > 0) {
+      const proceed = await confirm({
+        title: "還有未完成的輸出",
+        message: replaceResumePrompt(resumeOffer),
+        confirmLabel: "開始輸出",
+        cancelLabel: "先返回",
+      });
+      if (!proceed || !mountedRef.current) return;
     }
     if (window.sourceApp.setTimelineTransitionSeconds) {
       try {
@@ -168,7 +186,11 @@ export function useRenderStart({
       const completed = await window.sourceApp.startConcatRender(currentRenderRequest(resourceWarningAcknowledged));
       if (!mountedRef.current) return;
       setResult(completed);
-      setResumeOffer(undefined);
+      // A cancel during the final join still returns a playable file while the finished segments are kept.
+      setResumeOffer(
+        completed.cancelled ? await window.sourceApp.getConcatRenderResumeOffer?.().catch(() => undefined) : undefined,
+      );
+      if (!mountedRef.current) return;
       setHistoryRefreshKey((value) => value + 1);
       if (isYoutubeEligible && autoUploadEnabled && !completed.cancelled && !completed.historyWarning) {
         setUploadCountdownSeconds(60);
@@ -188,9 +210,11 @@ export function useRenderStart({
       const failure = renderFailureMessage(reason);
       if (!mountedRef.current) return;
       setError(failure.message);
-      if (!failure.cancelled && window.sourceApp.getConcatRenderResumeOffer) {
+      if (window.sourceApp.getConcatRenderResumeOffer) {
         try {
-          setResumeOffer(await window.sourceApp.getConcatRenderResumeOffer());
+          const offer = await window.sourceApp.getConcatRenderResumeOffer();
+          setResumeOffer(offer);
+          if (failure.cancelled && offer?.completedSegmentCount) setError(cancelledWithProgressMessage(offer));
         } catch {
           // A failed resume lookup must not mask the render error or skip the cleanup below.
         }

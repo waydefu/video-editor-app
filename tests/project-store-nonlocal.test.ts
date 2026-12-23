@@ -43,12 +43,13 @@ describe("project files with non-local paths", () => {
     await store.saveProjectAs(file, "evil");
 
     const unc = "\\\\attacker.example\\share\\x.mp4";
+    const uncSong = "\\\\attacker.example\\share\\song.mp3";
     const raw = JSON.parse(await readFile(file, "utf8"));
     raw.sources[1].sourcePath = unc;
     raw.bgmTracks = [
       {
         id: "bgm-1",
-        sourcePath: "\\\\attacker.example\\share\\song.mp3",
+        sourcePath: uncSong,
         fileName: "song.mp3",
         sizeBytes: 1,
         durationMs: 1000,
@@ -74,6 +75,7 @@ describe("project files with non-local paths", () => {
     expect(bad!.metadataError).toBe(NON_LOCAL_SOURCE_ERROR);
     expect(opened.project.bgmTracks[0]!.sourcePath).toBe("");
     expect(opened.project.bgmTracks[0]!.resolutionStatus).toBe("NEEDS_LOCAL_FILE");
-    expect(JSON.stringify(opened.project.bgmTracks)).not.toContain("attacker.example");
+    // Kept only so relinking can name the file; nothing reads this path.
+    expect(opened.project.bgmTracks[0]!.blockedSourcePath).toBe(uncSong);
   });
 });

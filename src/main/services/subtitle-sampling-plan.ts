@@ -1,7 +1,7 @@
 /** Frame-analysis sampling only. These timestamps must never be used as subtitle cue cadence. */
-export type SubtitleSamplingSegmentType = "INTRO" | "MAIN" | "PHOTO" | "INSERT" | "OUTRO";
+type SubtitleSamplingSegmentType = "INTRO" | "MAIN" | "PHOTO" | "INSERT" | "OUTRO";
 
-export interface SubtitleSamplingCandidate {
+interface SubtitleSamplingCandidate {
   timeMs: number;
   usable: boolean;
 }
@@ -14,9 +14,9 @@ export interface SubtitleSamplingSegment {
   usableCandidates?: SubtitleSamplingCandidate[];
 }
 
-export type SubtitleSamplingSource = "INTERVAL" | "SCENE_CHANGE" | "FIRST_USABLE";
+type SubtitleSamplingSource = "INTERVAL" | "SCENE_CHANGE" | "FIRST_USABLE";
 
-export interface SubtitleSamplingSample {
+interface SubtitleSamplingSample {
   timeMs: number;
   segmentType: SubtitleSamplingSegmentType;
   source: SubtitleSamplingSource;
@@ -36,7 +36,7 @@ export interface SubtitleSamplingPlanInput {
   batchSize?: number;
 }
 
-export interface SubtitleSamplingPerformanceCounters {
+interface SubtitleSamplingPerformanceCounters {
   raw: number;
   scene: number;
   dedup: number;

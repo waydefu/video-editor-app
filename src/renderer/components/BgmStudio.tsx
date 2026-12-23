@@ -7,7 +7,7 @@ import {
   type MusicSuggestionResult,
   type ProjectManifest,
 } from "../../shared/domain";
-import { formatDuration } from "../format";
+import { formatDuration, musicImportSummary } from "../format";
 import { useProjectOperationLifetime } from "../project-operation-lifetime";
 import { TimecodeInput } from "./TimecodeInput";
 import { useConfirm, useConfirmChoice } from "../ui/ConfirmProvider";
@@ -84,7 +84,7 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated }: Pro
     try {
       const result = await window.sourceApp.chooseBgmFiles();
       onProjectUpdated(result.project);
-      if (!result.cancelled) setNotice(`已加入 ${result.addedCount} 首 MP3；新配樂預設 35%。`);
+      if (!result.cancelled) setNotice(`${musicImportSummary(result) || "沒有加入配樂"}。`);
       if (result.errors.length) setError(result.errors.join("\n"));
     } catch (reason) {
       report(reason);
@@ -145,7 +145,7 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated }: Pro
   const remove = async (track: BgmTrack) => {
     const proceed = await confirm({
       title: "從專案移除配樂",
-      message: `只從專案移除配樂「${track.fileName}」。\n本機 MP3 不會刪除。`,
+      message: `只從專案移除配樂「${track.fileName}」。\n本機 MP3 不會刪除；之後再加入同一首，會接回原本使用它的片頭與插入片段。`,
       confirmLabel: "移除",
       cancelLabel: "保留",
       tone: "danger",
@@ -509,7 +509,9 @@ export function BgmStudio({ project, timelineDurationMs, onProjectUpdated }: Pro
                   <small title={track.sourcePath || track.sourceUrl}>{track.sourcePath || track.sourceUrl}</small>
                   <span>
                     {track.resolutionStatus === "NEEDS_LOCAL_FILE"
-                      ? "待指定授權 MP3 · 尚不可輸出"
+                      ? track.sourceKind === "YOUTUBE_REFERENCE"
+                        ? "待指定授權 MP3 · 尚不可輸出"
+                        : "找不到原本的檔案 · 請按上方「重新連結」"
                       : `曲長 ${formatDuration(track.durationMs)} · 來源唯讀 · 音量 ${track.volumePercent}%`}
                   </span>
                   {track.resolutionStatus !== "NEEDS_LOCAL_FILE" && (

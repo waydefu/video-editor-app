@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { hashPortableTree, preparePortableVersion } from "../src/main/services/portable-update-install";
-import type { PortableManifest } from "../src/main/services/portable-update";
+import type { PortableManifest } from "../src/main/services/portable-manifest";
 
 const manifest: PortableManifest = {
   schemaVersion: 1,

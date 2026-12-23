@@ -2,11 +2,11 @@ export type UiZoomPercent = 90 | 100 | 110 | 125 | 150;
 
 /** Overall zoom is the single scaling mechanism (the html font size is fixed at 14px). */
 export const UI_ZOOM_LEVELS: UiZoomPercent[] = [90, 100, 110, 125, 150];
-export const DEFAULT_UI_ZOOM_PERCENT: UiZoomPercent = 100;
+const DEFAULT_UI_ZOOM_PERCENT: UiZoomPercent = 100;
 export const UI_ZOOM_STORAGE_KEY = "scenerywalker.ui-zoom.v2";
 /** Pre-0.89 preferences: 6-level text size (html font size px, default 18) and a 75-200% zoom. */
-export const LEGACY_UI_TEXT_SIZE_STORAGE_KEY = "scenerywalker.ui-text-size.v1";
-export const LEGACY_UI_ZOOM_STORAGE_KEY = "scenerywalker.ui-zoom.v1";
+const LEGACY_UI_TEXT_SIZE_STORAGE_KEY = "scenerywalker.ui-text-size.v1";
+const LEGACY_UI_ZOOM_STORAGE_KEY = "scenerywalker.ui-zoom.v1";
 const LEGACY_DEFAULT_TEXT_SIZE = 18;
 
 function nearestZoomLevel(percent: number): UiZoomPercent {
@@ -60,8 +60,8 @@ export function stepUiZoom(current: UiZoomPercent, direction: -1 | 1): UiZoomPer
   return UI_ZOOM_LEVELS[Math.max(0, Math.min(UI_ZOOM_LEVELS.length - 1, index + direction))];
 }
 
-export const GRID_OUTPUT_TIMES_VISIBLE_KEY = "scenerywalker.grid-output-times-visible.v1";
-export const GRID_OUTPUT_INCLUDE_INTRO_KEY = "scenerywalker.grid-output-include-intro.v1";
+const GRID_OUTPUT_TIMES_VISIBLE_KEY = "scenerywalker.grid-output-times-visible.v1";
+const GRID_OUTPUT_INCLUDE_INTRO_KEY = "scenerywalker.grid-output-include-intro.v1";
 
 function readFlag(storage: Pick<Storage, "getItem">, key: string, fallback: boolean): boolean {
   try {

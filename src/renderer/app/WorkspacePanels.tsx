@@ -6,7 +6,6 @@ import type {
   UserPreferences,
 } from "../../shared/domain";
 import { ConcatRenderModal } from "../components/ConcatRenderModal";
-import { MaterialEditorModal } from "../components/MaterialEditorModal";
 import { MaterialSubtitleAnalysisModal } from "../components/MaterialSubtitleAnalysisModal";
 import { PlacementModal } from "../components/PlacementModal";
 import { PreviewModal } from "../components/PreviewModal";
@@ -44,50 +43,6 @@ export function PreviewPanel({ project, views, renderDefaults, onAssetUpdated, o
       }}
       outputAspect="LANDSCAPE_16_9"
       outputResolution={renderDefaults?.resolution ?? "1080P"}
-    />
-  );
-}
-
-interface MaterialEditorPanelProps {
-  project: ProjectManifest;
-  views: ProjectViews;
-  assets: SourceAsset[];
-}
-
-export function MaterialEditorPanel({ project, views, assets }: MaterialEditorPanelProps) {
-  const {
-    materialEditorAsset,
-    materialEditorSection,
-    setMaterialEditorAsset,
-    setMaterialEditorSection,
-    setVolumeAsset,
-    setMediaInsertionVideo,
-    setSelectedAsset,
-  } = views;
-  if (!materialEditorAsset) return null;
-  return (
-    <MaterialEditorModal
-      asset={liveAsset(project, materialEditorAsset)}
-      assets={assets}
-      initialSection={materialEditorSection}
-      onClose={() => setMaterialEditorAsset(undefined)}
-      onSelectAsset={(assetId) => {
-        const next = project.sources.find((asset) => asset.id === assetId);
-        if (next) setMaterialEditorAsset(next);
-      }}
-      onOpenSection={(section) => {
-        setMaterialEditorSection(section);
-        if (section === "VOLUME") {
-          setMaterialEditorAsset(undefined);
-          setVolumeAsset(materialEditorAsset);
-        } else if (section === "INSERT") {
-          setMaterialEditorAsset(undefined);
-          setMediaInsertionVideo(materialEditorAsset);
-        } else if (section === "CLIP" || section === "PREVIEW") {
-          setMaterialEditorAsset(undefined);
-          setSelectedAsset(materialEditorAsset);
-        }
-      }}
     />
   );
 }

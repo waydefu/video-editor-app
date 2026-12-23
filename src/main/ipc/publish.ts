@@ -17,6 +17,7 @@ import { completedYoutubeUploadQualifies, type PostSuccessPowerScheduler } from 
 import { protectedProjectPaths } from "../services/protected-output-path";
 import type { ProjectContext, ProjectStore } from "../services/project-store";
 import type { RenderPowerGuard } from "../services/render-power-guard";
+import type { SourceService } from "../services/source-service";
 import { renderThumbnail } from "../services/thumbnail-render";
 import type { UserPreferencesStore } from "../services/user-preferences";
 import type { YoutubeSettingsStore, YoutubeUploadService } from "../services/youtube-upload";
@@ -35,6 +36,7 @@ export type ThumbnailTokenMap = Map<
 export interface PublishIpcDeps {
   ipcMain: TypedIpcMain;
   store: ProjectStore;
+  sources: SourceService;
   admission: ProjectAdmission;
   backgroundJobs: BackgroundJobRegistry;
   renderCoordinator: RenderCoordinator;
@@ -59,6 +61,7 @@ export function registerPublishIpc(deps: PublishIpcDeps): PublishIpcStatus {
   const {
     ipcMain,
     store,
+    sources,
     admission,
     backgroundJobs,
     renderCoordinator,
@@ -215,6 +218,7 @@ export function registerPublishIpc(deps: PublishIpcDeps): PublishIpcStatus {
     const result = await renderThumbnail(asset, candidate, token.outputPath, request.format, undefined, {
       protectedPaths: protectedProjectPaths(project),
       getProtectedPaths: () => protectedProjectPaths(store.getProject()),
+      readablePath: await sources.readablePath(asset),
     });
     return {
       candidateId: candidate.id,

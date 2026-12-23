@@ -167,9 +167,7 @@ describe("AI publish visual candidate selection", () => {
         const previews = { cacheRoot: root, ensure: vi.fn(async () => ({ url: "preview" })) };
         const service = new AiPublishAssetsService(
           store as never,
-          {} as never,
           previews as never,
-          {} as never,
           settings as never,
           openAi as never,
           codex as never,

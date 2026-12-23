@@ -30,6 +30,14 @@ export function isFileVersion(value: unknown): value is FileVersion {
   ].every((field) => typeof field === "number" && Number.isFinite(field));
 }
 
+/**
+ * Same file with the same written bytes. A change of ctime alone (permissions, attributes, a rename) does not make
+ * the user's edits or an already measured duration wrong; caches still use the stricter `sameFileVersion`.
+ */
+export function sameFileContent(a: FileVersion, b: FileVersion): boolean {
+  return sameFileVersion({ ...a, ctimeMs: b.ctimeMs }, b);
+}
+
 export function sameFileVersion(a: FileVersion, b: FileVersion): boolean {
   return (
     a.size === b.size &&

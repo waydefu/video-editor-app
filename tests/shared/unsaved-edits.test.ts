@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ProjectManifest } from "../../src/shared/domain";
-import { hasUnsavedUserEdits } from "../../src/renderer/project-leave-guard";
+import { hasUnsavedUserEdits } from "../../src/shared/unsaved-edits";
 
 /** A fresh default project, mirroring main-process createProject() on user-editable fields. */
 function freshProject(): ProjectManifest {

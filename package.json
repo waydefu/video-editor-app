@@ -1,6 +1,6 @@
 {
   "name": "scenerywalker-source-organizer",
-  "version": "0.88.0",
+  "version": "0.92.0",
   "private": true,
   "engines": {
     "node": ">=22"
@@ -33,17 +33,14 @@
   },
   "dependencies": {
     "jpeg-js": "^0.4.4",
-    "lucide-react": "1.73.0",
-    "qrcode": "^1.5.4",
-    "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "qrcode": "^1.5.4"
   },
   "devDependencies": {
+    "@electron/asar": "4.3.2",
     "@electron/packager": "20.3.0",
     "@swc/core": "1.16.30",
     "@testing-library/jest-dom": "8.0.0",
     "@testing-library/react": "16.3.3",
-    "@testing-library/user-event": "14.6.13",
     "@types/node": "26.6.11",
     "@types/qrcode": "^1.5.6",
     "@types/react": "19.3.3",
@@ -55,9 +52,15 @@
     "jscpd": "5.4.3",
     "jsdom": "31.0.1",
     "knip": "6.53.0",
+    "lucide-react": "1.73.0",
     "prettier": "^3.10.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "typescript": "7.0.2",
     "vite": "8.4.0",
     "vitest": "5.1.2"
+  },
+  "optionalDependencies": {
+    "sherpa-onnx-node": "2.0.4"
   }
 }

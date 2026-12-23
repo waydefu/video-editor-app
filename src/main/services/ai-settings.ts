@@ -7,15 +7,15 @@ import type {
   AiSettingsSnapshot,
   GeminiReviewSettingsUpdate,
 } from "../../shared/domain";
-import { preserveCorruptFile, writeFileAtomically } from "./atomic-output";
-import { SettingsTransaction } from "./settings-transaction";
+import { preserveCorruptFile } from "./atomic-output";
+import { SettingsTransaction, writeSettingsJson } from "./settings-transaction";
 import { findCodexExecutableSync } from "./codex-cli-provider";
 
 export const DEFAULT_AI_ACCOUNT_ID = "openai-default";
-export const DEFAULT_VISION_MODEL = "auto";
-export const DEFAULT_TRANSCRIPTION_MODEL = "gpt-4o-transcribe-diarize";
+const DEFAULT_VISION_MODEL = "auto";
+const DEFAULT_TRANSCRIPTION_MODEL = "gpt-4o-transcribe-diarize";
 export const GEMINI_REVIEW_CREDENTIAL_ID = "gemini-publish-review";
-export const DEFAULT_GEMINI_REVIEW_MODEL = "auto";
+const DEFAULT_GEMINI_REVIEW_MODEL = "auto";
 
 interface StoredAccount {
   id: string;
@@ -93,11 +93,10 @@ export class AiSettingsStore {
     geminiReview: { enabled: false, model: DEFAULT_GEMINI_REVIEW_MODEL },
   };
   private credentials: CredentialFile = { schemaVersion: 1, encryptedKeys: {} };
-  private writeChain: Promise<void> = Promise.resolve();
   private readonly transaction: SettingsTransaction;
 
   constructor(
-    private readonly dataRoot: string,
+    dataRoot: string,
     private readonly protector: CredentialProtector,
     private readonly environmentApiKey = process.env.OPENAI_API_KEY?.trim() || "",
     private readonly codexLoginReusable = Boolean(findCodexExecutableSync()),
@@ -109,7 +108,6 @@ export class AiSettingsStore {
       this.settingsPath,
       this.credentialsPath,
       (settings, credentials) => looksLikeSettings(settings) && looksLikeCredentials(credentials),
-      (filePath, value) => this.writeJson(filePath, value),
     );
   }
 
@@ -137,7 +135,7 @@ export class AiSettingsStore {
         accounts: [defaultAccount()],
         geminiReview: { enabled: false, model: DEFAULT_GEMINI_REVIEW_MODEL },
       };
-      await this.writeJson(this.settingsPath, this.settings);
+      await writeSettingsJson(this.settingsPath, this.settings);
     }
     try {
       const parsed: unknown = JSON.parse(await readFile(this.credentialsPath, "utf8"));
@@ -164,7 +162,7 @@ export class AiSettingsStore {
       if (error instanceof SyntaxError || String(error).includes("不相容"))
         await preserveCorruptFile(this.credentialsPath);
       this.credentials = { schemaVersion: 1, encryptedKeys: {} };
-      await this.writeJson(this.credentialsPath, this.credentials);
+      await writeSettingsJson(this.credentialsPath, this.credentials);
     }
   }
 
@@ -354,29 +352,14 @@ export class AiSettingsStore {
     };
   }
 
-  private async mutate(mutator: () => void): Promise<void> {
-    const operation = this.writeChain.then(async () => {
-      const previousSettings = structuredClone(this.settings);
-      const previousCredentials = structuredClone(this.credentials);
-      let nextSettings: typeof this.settings;
-      let nextCredentials: typeof this.credentials;
-      try {
-        mutator();
-        nextSettings = this.settings;
-        nextCredentials = this.credentials;
-      } finally {
-        this.settings = previousSettings;
-        this.credentials = previousCredentials;
-      }
-      await this.transaction.commit(nextSettings, nextCredentials);
-      this.settings = nextSettings;
-      this.credentials = nextCredentials;
-    });
-    this.writeChain = operation.catch(() => undefined);
-    await operation;
-  }
-
-  private async writeJson(filePath: string, value: unknown): Promise<void> {
-    await writeFileAtomically(filePath, `${JSON.stringify(value, null, 2)}\n`);
+  private mutate(mutator: () => void): Promise<void> {
+    return this.transaction.update(
+      () => ({ settings: this.settings, credentials: this.credentials }),
+      ({ settings, credentials }) => {
+        this.settings = settings;
+        this.credentials = credentials;
+      },
+      mutator,
+    );
   }
 }

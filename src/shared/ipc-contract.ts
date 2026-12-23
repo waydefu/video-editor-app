@@ -11,6 +11,7 @@
  * Types only describe the shapes; argument shapes are checked at runtime in `src/main/ipc/arg-guards.ts`.
  */
 import type {
+  AgentControlStatus,
   AiAccountSaveInput,
   AiAnalysisProgress,
   AiPublishAssets,
@@ -75,7 +76,7 @@ import type {
 
 type Api<K extends keyof AppApi> = Awaited<ReturnType<Required<AppApi>[K]>>;
 
-export interface IpcInvokeContract {
+interface IpcInvokeContract {
   "ai:models:refresh": { args: [provider: "OPENAI" | "GEMINI", accountId?: string]; result: Api<"refreshAiModels"> };
   "ai:vision:test": {
     args: [provider: "OPENAI" | "GEMINI", accountId?: string, modelId?: string];
@@ -84,10 +85,15 @@ export interface IpcInvokeContract {
   "app:get-info": { args: []; result: Api<"getAppInfo"> };
   "power-action:get-status": { args: []; result: Api<"getPostSuccessPowerStatus"> };
   "power-action:cancel": { args: []; result: Api<"cancelPostSuccessPower"> };
+  "voice-model:get-status": { args: []; result: Api<"getVoiceModelStatus"> };
+  "voice-model:install": { args: []; result: Api<"installVoiceModel"> };
+  "agent-control:get-status": { args: []; result: Api<"getAgentControlStatus"> };
+  "agent-control:set-enabled": { args: [enabled: boolean]; result: Api<"setAgentControlEnabled"> };
   "remote-control:get-status": { args: []; result: Api<"getRemoteControlStatus"> };
   "remote-control:enable": { args: []; result: Api<"enableRemoteControl"> };
   "remote-control:disable": { args: []; result: Api<"disableRemoteControl"> };
   "remote-control:rotate-pairing": { args: []; result: Api<"rotateRemotePairing"> };
+  "remote-control:set-remember": { args: [remember: boolean]; result: Api<"setRemoteControlRemember"> };
   "preferences:get": { args: []; result: Api<"getUserPreferences"> };
   "background:get-jobs": { args: []; result: Api<"getBackgroundJobs"> };
   "preferences:update": { args: [update: UserPreferencesUpdate]; result: Api<"updateUserPreferences"> };
@@ -110,7 +116,11 @@ export interface IpcInvokeContract {
   "project:save-as": { args: []; result: Api<"saveProjectAs"> };
   "project:new": { args: []; result: Api<"newProject"> };
   "project:open": { args: []; result: Api<"openProject"> };
+  "project:open-backup": { args: []; result: Api<"openProjectBackup"> };
   "source:choose-files": { args: []; result: Api<"chooseFiles"> };
+  "source:import-dropped": { args: [paths: string[]]; result: Api<"importDropped"> };
+  "source:list-missing": { args: []; result: Api<"listMissingMedia"> };
+  "source:relink": { args: [mediaId?: string]; result: Api<"relinkMedia"> };
   "source:choose-folder": { args: []; result: Api<"chooseFolder"> };
   "intro:choose-files": { args: []; result: Api<"chooseIntroFiles"> };
   "source:cancel-import": { args: []; result: Api<"cancelImport"> };
@@ -126,6 +136,9 @@ export interface IpcInvokeContract {
   "source:set-preview-range": { args: [assetId: string, inMs: number, outMs: number]; result: Api<"setPreviewRange"> };
   "source:set-image-duration": { args: [assetId: string, durationMs: number]; result: Api<"setImageDuration"> };
   "source:set-photo-sound": { args: [assetId: string, enabled: boolean]; result: Api<"setPhotoSoundEnabled"> };
+  "photo-sound:get-state": { args: []; result: Api<"getPhotoSoundState"> };
+  "photo-sound:choose": { args: []; result: Api<"choosePhotoSound"> };
+  "photo-sound:use-default": { args: []; result: Api<"useDefaultPhotoSound"> };
   "source:set-dub-with-bgm": { args: [assetId: string, enabled: boolean]; result: Api<"setDubWithBgm"> };
   "main:set-audio-gates": { args: [assetId: string, gates: AudioTrackGates]; result: Api<"setMainAudioGates"> };
   "main:set-start-cue": { args: [settings: MainStartCueSettings]; result: Api<"setMainStartCue"> };
@@ -159,6 +172,7 @@ export interface IpcInvokeContract {
   "main:set-zoom-segments": { args: [assetId: string, segments: ZoomSegment[]]; result: Api<"setZoomSegments"> };
   "project:place-asset": { args: [assetId: string, placement: PlacementRequest]; result: Api<"placeAsset"> };
   "project:move-asset": { args: [assetId: string, toIndex: number]; result: Api<"moveTimelineAsset"> };
+  "project:copy-asset": { args: [assetId: string, splitAtMs?: number]; result: Api<"copyTimelineAsset"> };
   "project:set-timeline-transition": {
     args: [seconds: TransitionDurationSec];
     result: Api<"setTimelineTransitionSeconds">;
@@ -334,6 +348,7 @@ export interface IpcInvokeContract {
   "app:update-prepare": { args: []; result: Api<"prepareAppUpdate"> };
   "app:update-arm": { args: []; result: Api<"armAppUpdate"> };
   "app:update-disarm": { args: []; result: Api<"disarmAppUpdate"> };
+  "app:update-apply-page": { args: []; result: Api<"applyAppUpdatePage"> };
   "app:update-open-release": { args: []; result: Api<"openAppUpdateRelease"> };
   "app:update-show-archive": { args: []; result: Api<"showAppUpdateArchive"> };
 }
@@ -348,10 +363,15 @@ export const IPC_CHANNELS = {
   "app:get-info": "handle",
   "power-action:get-status": "handle",
   "power-action:cancel": "handle",
+  "voice-model:get-status": "handle",
+  "voice-model:install": "handle",
+  "agent-control:get-status": "handle",
+  "agent-control:set-enabled": "handle",
   "remote-control:get-status": "handle",
   "remote-control:enable": "handle",
   "remote-control:disable": "handle",
   "remote-control:rotate-pairing": "handle",
+  "remote-control:set-remember": "handle",
   "preferences:get": "handle",
   "background:get-jobs": "handle",
   "preferences:update": "handle",
@@ -371,7 +391,11 @@ export const IPC_CHANNELS = {
   "project:save-as": "handle",
   "project:new": "handle",
   "project:open": "handle",
+  "project:open-backup": "handle",
   "source:choose-files": "handle",
+  "source:import-dropped": "handle",
+  "source:list-missing": "handle",
+  "source:relink": "handle",
   "source:choose-folder": "handle",
   "intro:choose-files": "handle",
   "source:cancel-import": "handle",
@@ -387,6 +411,9 @@ export const IPC_CHANNELS = {
   "source:set-preview-range": "project",
   "source:set-image-duration": "project",
   "source:set-photo-sound": "project",
+  "photo-sound:get-state": "handle",
+  "photo-sound:choose": "handle",
+  "photo-sound:use-default": "handle",
   "source:set-dub-with-bgm": "project",
   "main:set-audio-gates": "project",
   "main:set-start-cue": "project",
@@ -399,6 +426,7 @@ export const IPC_CHANNELS = {
   "main:set-exclusion-ranges": "project",
   "main:set-zoom-segments": "project",
   "project:place-asset": "project",
+  "project:copy-asset": "project",
   "project:move-asset": "project",
   "project:set-timeline-transition": "project",
   "subtitle:force-re-review": "project",
@@ -530,6 +558,7 @@ export const IPC_CHANNELS = {
   "app:update-prepare": "handle",
   "app:update-arm": "handle",
   "app:update-disarm": "handle",
+  "app:update-apply-page": "handle",
   "app:update-open-release": "handle",
   "app:update-show-archive": "handle",
 } as const satisfies Record<IpcChannel, "handle" | "project">;
@@ -542,6 +571,7 @@ export type IpcPlainChannel = Exclude<IpcChannel, IpcProjectChannel>;
 /** Main -> renderer events. Each entry is the argument tuple passed to `webContents.send`. */
 export interface IpcEventContract {
   "project:changed": [event: ProjectChangedEvent];
+  "agent-control:status": [status: AgentControlStatus];
   "remote-control:status": [status: RemoteControlStatus];
   "background:jobs": [jobs: BackgroundJobSnapshot[]];
   "import:progress": [progress: ImportProgress];
@@ -560,6 +590,7 @@ export type IpcEventChannel = keyof IpcEventContract;
 
 export const IPC_EVENT_CHANNELS = {
   "project:changed": true,
+  "agent-control:status": true,
   "remote-control:status": true,
   "background:jobs": true,
   "import:progress": true,
